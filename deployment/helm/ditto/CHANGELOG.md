@@ -25,6 +25,10 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
   enables `alternative-thing-definitions`: writes failing WoT validation against the Thing's definition are
   accepted if they pass one of the listed alternative Thing definitions
   ([#2598](https://github.com/eclipse-ditto/ditto/pull/2598))
+- New optional `timeseries` service (`timeseries.enabled`, default `false`) with its Deployment, ConfigMap,
+  PodDisruptionBudget and PodMonitor. Enabling it also sets `DITTO_DEVOPS_FEATURE_TIMESERIES_ENABLED` on the things,
+  gateway and connectivity services, which switches on the ingest of WoT-annotated properties and the
+  `/api/2/timeseries` endpoints.
 
 ## [4.11.0]
 
