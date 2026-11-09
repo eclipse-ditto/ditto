@@ -19,6 +19,10 @@
 global:
   jwtOnly: true
 
+global:
+  featureFlags:
+    timeseriesEnabled: true
+
 ## ingress configuration
 ingress:
   enabled: true
