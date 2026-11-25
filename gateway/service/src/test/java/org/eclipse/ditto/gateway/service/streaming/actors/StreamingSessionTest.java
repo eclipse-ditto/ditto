@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 
 import javax.annotation.Nullable;
 
@@ -120,6 +121,24 @@ public final class StreamingSessionTest {
     }
 
     @Test
+    public void withoutThingIdsEverySignalMatches() {
+        final StreamingSession underTest = sessionWithFilter(null);
+
+        assertThat(underTest.matchesThingIds(thingDeleted(DittoHeaders.empty()))).isTrue();
+    }
+
+    @Test
+    public void matchesOnlySignalsOfGivenThingIds() {
+        final StreamingSession underTest = StreamingSession.of(List.of(), Set.of(THING_ID), null, null, null,
+                ActorRef.noSender(), Mockito.mock(ThreadSafeDittoLoggingAdapter.class));
+        final Signal<?> otherThingDeleted =
+                ThingDeleted.of(ThingId.of("org.eclipse.ditto:other-thing"), 1L, null, DittoHeaders.empty(), null);
+
+        assertThat(underTest.matchesThingIds(thingDeleted(DittoHeaders.empty()))).isTrue();
+        assertThat(underTest.matchesThingIds(otherThingDeleted)).isFalse();
+    }
+
+    @Test
     public void rejectsPlaceholdersWhichAreNotResolved() {
         assertThatExceptionOfType(InvalidRqlExpressionException.class)
                 .isThrownBy(() -> StreamingSession.getFilterCriteriaFactory()
@@ -133,7 +152,7 @@ public final class StreamingSessionTest {
     }
 
     private static StreamingSession sessionWithFilter(final String filter) {
-        return StreamingSession.of(List.of(),
+        return StreamingSession.of(List.of(), Set.of(),
                 filter == null ? null :
                         StreamingSession.getFilterCriteriaFactory().filterCriteria(filter, DittoHeaders.empty()),
                 null,
@@ -204,8 +223,9 @@ public final class StreamingSessionTest {
     public void failingChangeFilterEvaluationIsTreatedAsNonMatch() {
         final Criteria failingCriteria = Mockito.mock(Criteria.class);
         Mockito.when(failingCriteria.accept(Mockito.any())).thenThrow(new IllegalStateException("boom"));
-        final StreamingSession underTest = StreamingSession.of(List.of(), null, failingCriteria, EXTRA_FIELDS,
-                ActorRef.noSender(), Mockito.mock(ThreadSafeDittoLoggingAdapter.class, Mockito.RETURNS_SELF));
+        final StreamingSession underTest = StreamingSession.of(List.of(), Set.of(), null, failingCriteria,
+                EXTRA_FIELDS, ActorRef.noSender(),
+                Mockito.mock(ThreadSafeDittoLoggingAdapter.class, Mockito.RETURNS_SELF));
 
         assertThat(underTest.matchChangeFilter(featurePropertyModified("otherFeature"))).isEmpty();
     }
@@ -236,7 +256,7 @@ public final class StreamingSessionTest {
 
     private static StreamingSession session(@Nullable final Criteria filter,
             @Nullable final Criteria changeFilter) {
-        return StreamingSession.of(List.of(), filter, changeFilter, EXTRA_FIELDS, ActorRef.noSender(),
+        return StreamingSession.of(List.of(), Set.of(), filter, changeFilter, EXTRA_FIELDS, ActorRef.noSender(),
                 Mockito.mock(ThreadSafeDittoLoggingAdapter.class));
     }
 
