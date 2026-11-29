@@ -14,7 +14,7 @@ package org.eclipse.ditto.placeholders;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
-import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.Arrays;
@@ -323,12 +323,24 @@ public class PipelineFunctionFormatTest {
     }
 
     @Test
-    public void unclosedSectionTagThrowsIllegalArgument() {
+    public void unclosedSectionTagThrowsSignatureInvalid() {
         final PipelineElement input = PipelineElement.resolved("{\"items\":[1]}");
 
-        assertThatIllegalArgumentException().isThrownBy(() ->
-                function.apply(input, "('{#items}{.}')", expressionResolver)
-        ).withMessageContaining("Unclosed section tag");
+        final PlaceholderFunctionSignatureInvalidException exception =
+                catchThrowableOfType(PlaceholderFunctionSignatureInvalidException.class,
+                        () -> function.apply(input, "('{#items}{.}')", expressionResolver));
+
+        assertThat(exception).isNotNull();
+        assertThat(exception.getDescription()).contains("Unclosed section tag {#items} in format template");
+    }
+
+    @Test
+    public void sectionClosedWithOtherNameThrowsSignatureInvalid() {
+        final PipelineElement input = PipelineElement.resolved("{\"items\":[1]}");
+
+        assertThatExceptionOfType(PlaceholderFunctionSignatureInvalidException.class).isThrownBy(() ->
+                function.apply(input, "('{#items}{.}{/other}')", expressionResolver)
+        );
     }
 
     @Test
