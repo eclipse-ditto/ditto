@@ -88,7 +88,7 @@ final class PipelineFunctionFormat implements PipelineFunction {
             final ExpressionResolver expressionResolver) {
 
         final String template = parseAndResolve(paramsIncludingParentheses, expressionResolver);
-        final List<TemplatePart> templateParts = parseTemplate(template);
+        final List<TemplatePart> templateParts = parseTemplateOrThrow(template, paramsIncludingParentheses);
 
         final List<String> allResults = new ArrayList<>();
         for (final String inputValue : value) {
@@ -119,6 +119,17 @@ final class PipelineFunctionFormat implements PipelineFunction {
                 .orElseThrow(
                         () -> PlaceholderFunctionSignatureInvalidException.newBuilder(paramsIncludingParentheses, this)
                                 .build());
+    }
+
+    private List<TemplatePart> parseTemplateOrThrow(final String template, final String paramsIncludingParentheses) {
+        try {
+            return parseTemplate(template);
+        } catch (final IllegalArgumentException e) {
+            throw PlaceholderFunctionSignatureInvalidException.newBuilder(paramsIncludingParentheses, this)
+                    .description(e.getMessage())
+                    .cause(e)
+                    .build();
+        }
     }
 
     /**
