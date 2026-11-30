@@ -22,6 +22,8 @@ import org.eclipse.ditto.internal.utils.persistence.api.ExtensionVersionMarkers;
  * {@link #verify()} first checks that the persistence JAR is there, by looking up one of its classes by name (a class
  * literal would fail with a bare {@code NoClassDefFoundError} before the check could run), and then that all MongoDB
  * extension JARs come from the same Ditto release, using their version markers {@value #MARKER_RESOURCE}.
+ *
+ * @since 4.0.0
  */
 public final class MongoSearchExtensionSelfCheck {
 

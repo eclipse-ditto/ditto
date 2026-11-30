@@ -29,6 +29,8 @@ import com.typesafe.config.Config;
  * {@code META-INF/services/org.eclipse.ditto.internal.utils.persistence.api.PersistenceBackendBootstrap}. They must
  * be stateless, have a public no-arg constructor and must not change anything except by returning a new
  * {@link Config}.
+ *
+ * @since 4.0.0
  */
 public interface PersistenceBackendBootstrap {
 

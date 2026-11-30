@@ -44,6 +44,8 @@ import scala.util.Try;
  * A concrete adapter is a one-line subclass naming its serializer class; the serializer is instantiated by name
  * through its public {@code (ExtendedActorSystem)} constructor, so this module does not compile against the service
  * modules that provide the serializers.
+ *
+ * @since 4.0.0
  */
 public abstract class DelegatingMongoEventAdapter implements EventAdapter {
 

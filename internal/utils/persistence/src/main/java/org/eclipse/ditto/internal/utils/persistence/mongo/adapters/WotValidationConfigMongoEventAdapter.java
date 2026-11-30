@@ -16,6 +16,8 @@ import org.apache.pekko.actor.ExtendedActorSystem;
 
 /**
  * MongoDB event adapter delegating to {@code WotValidationConfigEventSerializer}.
+ *
+ * @since 4.0.0
  */
 public final class WotValidationConfigMongoEventAdapter extends DelegatingMongoEventAdapter {
 

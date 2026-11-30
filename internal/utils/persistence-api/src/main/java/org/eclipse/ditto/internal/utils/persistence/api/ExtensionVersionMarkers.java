@@ -31,6 +31,8 @@ import java.util.Set;
  * copy of the named marker that the given class loader sees and fails when they declare more than one version. Two
  * copies of the same JAR from different releases fail as well: every marker counts, not every component. No marker
  * or a single marker passes; a development run from the plain module JARs carries none.
+ *
+ * @since 4.0.0
  */
 public final class ExtensionVersionMarkers {
 

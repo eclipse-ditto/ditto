@@ -19,6 +19,8 @@ import org.eclipse.ditto.internal.utils.persistence.api.config.ReadPreference;
 
 /**
  * Maps Ditto's backend-neutral read preference / read concern to the MongoDB driver values.
+ *
+ * @since 4.0.0
  */
 public final class MongoReadSettings {
 

@@ -34,6 +34,8 @@ import com.typesafe.config.ConfigValueFactory;
  * The configuration the MongoDB search backend reads, built from the raw actor-system config: the
  * {@code ditto.mongodb} connection settings and the MongoDB specific settings below {@code ditto.search}, together
  * with the backend-neutral persistence settings the backend needs.
+ *
+ * @since 4.0.0
  */
 @Immutable
 public interface MongoSearchConfig {

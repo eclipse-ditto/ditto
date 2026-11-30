@@ -26,6 +26,8 @@ import com.typesafe.config.ConfigValueFactory;
 /**
  * MongoDB implementation of {@link PersistenceBackendBootstrap}: injects the MongoDB URI built from the
  * {@code ditto.mongodb} configuration into the configuration of the Pekko MongoDB persistence plugin.
+ *
+ * @since 4.0.0
  */
 @Immutable
 public final class MongoPersistenceBackendBootstrap implements PersistenceBackendBootstrap {

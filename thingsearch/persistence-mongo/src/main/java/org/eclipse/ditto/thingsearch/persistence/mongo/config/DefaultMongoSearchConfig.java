@@ -49,6 +49,8 @@ import com.typesafe.config.ConfigFactory;
 
 /**
  * This class is the default implementation of {@link MongoSearchConfig}.
+ *
+ * @since 4.0.0
  */
 @Immutable
 public final class DefaultMongoSearchConfig implements MongoSearchConfig {

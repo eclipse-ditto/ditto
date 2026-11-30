@@ -16,6 +16,8 @@ import org.apache.pekko.actor.ExtendedActorSystem;
 
 /**
  * PostgreSQL event adapter delegating to {@code PolicyEventSerializer}.
+ *
+ * @since 4.0.0
  */
 public final class PolicyPostgresEventAdapter extends DelegatingPostgresEventAdapter {
 

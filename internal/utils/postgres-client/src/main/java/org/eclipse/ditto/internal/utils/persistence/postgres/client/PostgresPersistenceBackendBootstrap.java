@@ -27,6 +27,8 @@ import com.typesafe.config.Config;
  * argument. The class exists so that the boot check of the persistence services counts PostgreSQL as a backend. It
  * ships in the PostgreSQL client JAR, which every PostgreSQL deployment carries.
  * </p>
+ *
+ * @since 4.0.0
  */
 @Immutable
 public final class PostgresPersistenceBackendBootstrap implements PersistenceBackendBootstrap {
