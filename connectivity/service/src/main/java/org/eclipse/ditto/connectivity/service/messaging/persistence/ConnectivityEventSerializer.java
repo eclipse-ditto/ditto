@@ -45,35 +45,25 @@ import org.slf4j.LoggerFactory;
  */
 public final class ConnectivityEventSerializer extends EventSerializer<ConnectivityEvent<?>> {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ConnectivityEventSerializer.class);
+
     private final FieldsEncryptionConfig encryptionConfig;
-    private final Logger logger;
 
     /**
-     * Constructs a new {@code ConnectivityEventSerializer} that logs with its own class logger.
+     * Constructs a new {@code ConnectivityEventSerializer}.
      *
      * @param system the actor system whose config provides the connectivity event and encryption config.
      */
     public ConnectivityEventSerializer(final ExtendedActorSystem system) {
-        this(system, LoggerFactory.getLogger(ConnectivityEventSerializer.class));
-    }
-
-    /**
-     * Constructs a new {@code ConnectivityEventSerializer} that logs the encryption settings with the given logger.
-     *
-     * @param system the actor system whose config provides the connectivity event and encryption config.
-     * @param logger the logger to log the encryption settings with.
-     */
-    public ConnectivityEventSerializer(final ExtendedActorSystem system, final Logger logger) {
         super(system, createEventRegistry(), DefaultConnectionConfig.of(
                         DittoServiceConfig.of(DefaultScopedConfig.dittoScoped(system.settings().config()), "connectivity"))
                 .getEventConfig());
-        this.logger = logger;
         final DittoConnectivityConfig connectivityConfig = DittoConnectivityConfig.of(
                 DefaultScopedConfig.dittoScoped(system.settings().config()));
         encryptionConfig = connectivityConfig.getConnectionConfig().getFieldsEncryptionConfig();
-        logger.info("Connections fields encryption: {}", encryptionConfig.isEncryptionEnabled());
+        LOGGER.info("Connections fields encryption: {}", encryptionConfig.isEncryptionEnabled());
         if (encryptionConfig.isEncryptionEnabled()) {
-            logger.debug("Connections fields that will be encryption: {}", encryptionConfig.getJsonPointers());
+            LOGGER.debug("Connections fields that will be encryption: {}", encryptionConfig.getJsonPointers());
         }
     }
 

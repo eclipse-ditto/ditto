@@ -58,8 +58,8 @@ import scala.jdk.javaapi.CollectionConverters;
 
 /**
  * Tests {@link ConnectivityEventSerializer}: field encryption on write, decryption with the current or the old key on
- * read through both {@code fromJournalJson} overloads, and the {@link ConnectionMigrationUtil} parse strategies of its
- * event registry.
+ * read through both {@code fromJournalJson} overloads, the {@link ConnectionMigrationUtil} parse strategies of its
+ * event registry, and the logger name of its encryption line.
  */
 public final class ConnectivityEventSerializerTest {
 
@@ -175,28 +175,17 @@ public final class ConnectivityEventSerializerTest {
     }
 
     @Test
-    public void theLoggerConstructorLogsTheEncryptionFlagWithTheGivenLogger() {
-        final String givenLoggerName = "org.eclipse.ditto.connectivity.service.messaging.persistence.GivenLogger";
-        final Logger givenLogger = (Logger) LoggerFactory.getLogger(givenLoggerName);
+    public void logsTheEncryptionFlagWithItsClassLogger() {
         final Logger classLogger = (Logger) LoggerFactory.getLogger(ConnectivityEventSerializer.class);
-        final Level givenLevel = givenLogger.getLevel();
         final Level classLevel = classLogger.getLevel();
         final ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
-        givenLogger.setLevel(Level.INFO);
         classLogger.setLevel(Level.INFO);
-        givenLogger.addAppender(appender);
         classLogger.addAppender(appender);
         try {
-            final ActorSystem system = ActorSystem.create("ConnectivityEventSerializerTest",
-                    ConfigFactory.parseString(encryptionBlock(true, K_OLD, null))
-                            .withFallback(ConfigFactory.load("test")));
-            systems.add(system);
-            new ConnectivityEventSerializer((ExtendedActorSystem) system, givenLogger);
+            serializer(true, K_OLD, null);
         } finally {
-            givenLogger.detachAppender(appender);
             classLogger.detachAppender(appender);
-            givenLogger.setLevel(givenLevel);
             classLogger.setLevel(classLevel);
             appender.stop();
         }
@@ -204,7 +193,8 @@ public final class ConnectivityEventSerializerTest {
         assertThat(appender.list)
                 .filteredOn(event -> event.getLevel() == Level.INFO)
                 .extracting(ILoggingEvent::getLoggerName, ILoggingEvent::getFormattedMessage)
-                .containsExactly(tuple(givenLoggerName, "Connections fields encryption: true"));
+                .containsExactly(tuple(ConnectivityEventSerializer.class.getName(),
+                        "Connections fields encryption: true"));
     }
 
     private ConnectivityEventSerializer serializer(final boolean enabled, @Nullable final String key,

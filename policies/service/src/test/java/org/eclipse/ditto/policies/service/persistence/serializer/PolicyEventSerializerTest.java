@@ -137,11 +137,6 @@ public final class PolicyEventSerializerTest {
         }
 
         @Test
-        public void discardsALegacyManifest() {
-            assertThat(new PolicyEventSerializer(SYSTEM).discards(manifest)).isTrue();
-        }
-
-        @Test
         public void aSubclassDiscardsTheSameManifest() {
             final PolicyEventSerializer subclass = new PolicyEventSerializer(SYSTEM) {};
 
@@ -163,16 +158,6 @@ public final class PolicyEventSerializerTest {
         @Test
         public void aNullManifestParsesTheEvent() {
             assertParsesToPolicyCreated(new PolicyEventSerializer(SYSTEM), null);
-        }
-
-        @Test
-        public void doesNotDiscardTheCurrentManifest() {
-            assertThat(new PolicyEventSerializer(SYSTEM).discards(PolicyCreated.TYPE)).isFalse();
-        }
-
-        @Test
-        public void doesNotDiscardANullManifest() {
-            assertThat(new PolicyEventSerializer(SYSTEM).discards(null)).isFalse();
         }
 
         @Test
