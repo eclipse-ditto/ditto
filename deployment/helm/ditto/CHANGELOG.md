@@ -56,7 +56,10 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
   `/opt/ditto/backends/`. A deployment that keeps the staging with the default value refuses to boot, because the
   services find two backends on the classpath (the `mongodb` folder and the staged JARs).
 - The default search-provider, event-adapter and metrics-builder class names changed. Only deployments that pinned
-  them, for example through `systemProps` or extension confs, are affected.
+  them, for example through `systemProps` or extension confs, are affected. Two log lines of connectivity and policies
+  come from the loggers `ConnectivityEventSerializer` and `PolicyEventSerializer` instead of
+  `ConnectivityMongoEventAdapter` and `AbstractPolicyMongoEventAdapter`. The old and new names are listed in
+  [Upgrading a deployment that names backend classes in its configuration](https://www.eclipse.dev/ditto/installation-extending.html#upgrading-a-deployment-that-names-backend-classes-in-its-configuration).
 
 ## [4.10.0]
 

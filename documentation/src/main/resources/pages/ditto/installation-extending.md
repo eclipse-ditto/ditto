@@ -194,6 +194,46 @@ init container and a shared volume) must change three things when they move to a
 A deployment that keeps the staging and leaves the variable unset gets the default `mongodb` folder plus the staged
 PostgreSQL JARs: the services refuse to boot because they find two backends, and the message names the fix.
 
+#### Upgrading a deployment that names backend classes in its configuration
+
+The MongoDB backend classes live in the backend JARs, so their fully qualified names changed. A deployment on the
+defaults needs no change. A deployment that sets one of the following keys itself, for example through `systemProps`,
+a `<service>-extension.conf` or an environment variable, must change it to the new name:
+
+| Config key                                                                                     | Class                                  | Old package                                                    | New package                                                   |
+|------------------------------------------------------------------------------------------------|----------------------------------------|----------------------------------------------------------------|---------------------------------------------------------------|
+| `pekko-contrib-mongodb-persistence-things-journal.event-adapters.mongodbobject`                | `ThingMongoEventAdapter`               | `org.eclipse.ditto.things.service.persistence.serializer`      | `org.eclipse.ditto.internal.utils.persistence.mongo.adapters` |
+| `pekko-contrib-mongodb-persistence-things-journal.event-adapters.wotvalidation`                | `WotValidationConfigMongoEventAdapter` | `org.eclipse.ditto.things.service.persistence.serializer`      | `org.eclipse.ditto.internal.utils.persistence.mongo.adapters` |
+| `pekko-contrib-mongodb-persistence-wot-validation-config-journal.event-adapters.mongodbobject` | `ThingMongoEventAdapter`               | `org.eclipse.ditto.things.service.persistence.serializer`      | `org.eclipse.ditto.internal.utils.persistence.mongo.adapters` |
+| `pekko-contrib-mongodb-persistence-wot-validation-config-journal.event-adapters.wotvalidation` | `WotValidationConfigMongoEventAdapter` | `org.eclipse.ditto.things.service.persistence.serializer`      | `org.eclipse.ditto.internal.utils.persistence.mongo.adapters` |
+| `pekko-contrib-mongodb-persistence-policies-journal.event-adapters.mongodbobject`              | `DefaultPolicyMongoEventAdapter`       | `org.eclipse.ditto.policies.service.persistence.serializer`    | `org.eclipse.ditto.internal.utils.persistence.mongo.adapters` |
+| `pekko-contrib-mongodb-persistence-connection-journal.event-adapters.mongodbobject`            | `ConnectivityMongoEventAdapter`        | `org.eclipse.ditto.connectivity.service.messaging.persistence` | `org.eclipse.ditto.internal.utils.persistence.mongo.adapters` |
+| `pekko.contrib.persistence.mongodb.mongo.metrics-builder.class`                                | `MongoMetricsBuilder`                  | `org.eclipse.ditto.internal.utils.metrics.service.mongo`       | `org.eclipse.ditto.internal.utils.persistence.mongo.metrics`  |
+| `ditto.extensions.search-persistence-provider` (things-search)                                 | `MongoSearchPersistenceProvider`       | `org.eclipse.ditto.thingsearch.service.persistence`            | `org.eclipse.ditto.thingsearch.persistence.mongo`             |
+
+The environment variable `MONGO_METRICS_BUILDER_CLASS` overrides the metrics-builder class; a deployment that sets it
+to the old name must change it as well.
+
+There are no classes left at the old names. A service configured with an old name logs a
+`java.lang.ClassNotFoundException` naming it, and the actor that needs the class (the persistence actor for a journal
+event adapter, the search root actor for the search provider) does not start.
+
+`org.eclipse.ditto.policies.service.persistence.serializer.AbstractPolicyMongoEventAdapter` no longer exists. A build
+that extended it extends `PolicyEventSerializer` from the same package instead, which serializes the policy events for
+both backends, and adds an event adapter that only names the subclass: a class extending
+`org.eclipse.ditto.internal.utils.persistence.mongo.adapters.DelegatingMongoEventAdapter` whose constructor passes the
+actor system and the class name of the subclass to `super(…)`, the way `DefaultPolicyMongoEventAdapter` names
+`PolicyEventSerializer`. The journal key
+`pekko-contrib-mongodb-persistence-policies-journal.event-adapters.mongodbobject` then names that adapter.
+
+Two log lines come from new loggers. A logback configuration, or a log level set through the DevOps API, that names the
+old logger must name the new one:
+
+| Log line                                                                      | Old logger                                                                                   | New logger                                                                                 |
+|-------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------|
+| `Connections fields encryption: …`                                            | `org.eclipse.ditto.connectivity.service.messaging.persistence.ConnectivityMongoEventAdapter` | `org.eclipse.ditto.connectivity.service.messaging.persistence.ConnectivityEventSerializer` |
+| `Discarding legacy policy event of removed type <…> during journal recovery.` | `org.eclipse.ditto.policies.service.persistence.serializer.AbstractPolicyMongoEventAdapter`  | `org.eclipse.ditto.policies.service.persistence.serializer.PolicyEventSerializer`          |
+
 ## Further reading
 
 * [Operating - Configuration](operating-configuration.html)
