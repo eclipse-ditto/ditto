@@ -109,6 +109,20 @@ public final class AmqpValidatorTest {
     }
 
     @Test
+    public void testInvalidJsonPointerInFormatHeaderMappingThrowsException() {
+        final Map<String, String> mapping = new HashMap<>(TestConstants.HEADER_MAPPING.getMapping());
+        mapping.put("thingId", "{{ header:device_id | fn:format('{/a//b}') }}");
+
+        final Source source = newSourceBuilder()
+                .headerMapping(ConnectivityModelFactory.newHeaderMapping(mapping))
+                .build();
+
+        Assertions.assertThatExceptionOfType(ConnectionConfigurationInvalidException.class)
+                .isThrownBy(() -> UNDER_TEST.validateSource(source, DittoHeaders.empty(), () -> "testSource"))
+                .withCauseInstanceOf(PlaceholderFunctionSignatureInvalidException.class);
+    }
+
+    @Test
     public void testInvalidInputThrowsException() {
         final Source source = newSourceBuilder()
                 .enforcement(ConnectivityModelFactory.newEnforcement("{{ thing:id }}", "{{ thing:namespace }}"))

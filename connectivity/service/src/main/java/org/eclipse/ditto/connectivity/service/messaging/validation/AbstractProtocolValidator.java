@@ -267,6 +267,12 @@ public abstract class AbstractProtocolValidator {
                     .cause(exception)
                     .dittoHeaders(headers)
                     .build();
+        } catch (final RuntimeException exception) {
+            throw ConnectionConfigurationInvalidException
+                    .newBuilder(exception.getMessage())
+                    .cause(exception)
+                    .dittoHeaders(headers)
+                    .build();
         }
     }
 
@@ -295,6 +301,12 @@ public abstract class AbstractProtocolValidator {
                     .description(exception.getDescription()
                             .orElse("Check the spelling and syntax of the placeholder.")
                     )
+                    .cause(exception)
+                    .dittoHeaders(headers)
+                    .build();
+        } catch (final RuntimeException exception) {
+            throw ConnectionConfigurationInvalidException
+                    .newBuilder(exception.getMessage())
                     .cause(exception)
                     .dittoHeaders(headers)
                     .build();
