@@ -89,9 +89,9 @@ Deployment matrix:
 * **things / policies / connectivity:** **base + persistence** (2 JARs).
 * **thing-search on Postgres:** **base + search** (2 JARs).
 * All Postgres extension JARs **must come from the same Ditto release** — the boot self-check
-  (`PostgresExtensionVersions`, a version marker in each JAR) fails fast on a mismatch, and a thin JAR without
-  its base fails at boot with `NoClassDefFoundError … PostgresConfig` (see `installation-postgresql.md`, "A thin JAR
-  without its base").
+  (`PostgresExtensionVersions`, a version marker in each JAR) fails fast on a mismatch. A thin JAR without its
+  base is refused at boot as "No persistence backend", and a base JAR without its thin JAR fails the root actor
+  (see `installation-postgresql.md`, "An incomplete set of JARs").
 
 Where they run:
 

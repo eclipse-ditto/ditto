@@ -95,18 +95,31 @@ whatever image they are put into. Build them from a clean tree (`mvn clean insta
 the extension poms force the thin JAR to be rebuilt, and `build-images.sh` refuses a shaded extension JAR whose
 classes differ from its module JAR, so an incremental build can no longer ship the previous build's classes unnoticed.
 
-### A thin JAR without its base
+### An incomplete set of JARs
 
-A thin JAR on the classpath without the base JAR fails the start of the service with
+A service needs the base JAR and its thin JAR together. The images and `stage-backends.sh` always provide both, so an
+incomplete set only comes from JARs put together by hand. The base JAR registers the PostgreSQL backend for the check
+at start, and the thin JAR carries the backend profile that names the provider, so the two halves fail differently:
 
-```
-java.lang.NoClassDefFoundError: org/eclipse/ditto/internal/utils/persistence/postgres/client/config/PostgresConfig
-```
+* **A thin JAR without the base JAR** counts as no backend. The service exits at once with
 
-(or another class of the `…persistence.postgres.client` package): the provider class links against types of the base
-JAR before any check of its own can run. The fix is to put `ditto-postgres-client-extension` from the same release
-next to the thin JAR. The reverse (the base JAR alone) provides no backend, so the service refuses to start with the
-"No persistence backend" message (see [Selecting the backend](#selecting-the-backend)).
+  ```
+  DittoConfigError: No persistence backend is on the classpath. DITTO_PERSISTENCE_BACKEND is postgresql. Set it to a
+  folder under /opt/ditto/backends/ (default: mongodb) and make sure that folder holds the backend JARs.
+  ```
+
+* **The base JAR without the thin JAR** passes that check (the log shows `Persistence backend: postgresql`), but the
+  root actor of the service fails to start with
+
+  ```
+  DittoConfigError: Could not resolve default extension class at config key <ditto.extensions.persistence-backend-provider>.
+  ```
+
+  (things-search: `<ditto.extensions.search-persistence-provider>`). The process keeps running, but its liveness
+  and readiness checks fail, so Kubernetes restarts the container.
+
+The fix in both cases is to put `ditto-postgres-client-extension` and the thin JAR of the service from the same release
+into the folder.
 
 ## Selecting the backend
 

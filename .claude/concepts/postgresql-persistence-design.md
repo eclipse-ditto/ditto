@@ -458,10 +458,13 @@ Per entity (`things`, `policies`, `connections`, `wot`) and for connectivity's r
   `track_extra_parameters = statement_timeout,plan_cache_mode`; session-bound work (index builds) needs a direct URI.
 - **Same-release check across the JARs:** both providers compare a version marker that every extension JAR carries
   (`META-INF/ditto-postgres-extension.properties`, read through `PostgresExtensionVersions`) and refuse to start on a
-  mismatch with an `IllegalStateException` naming each component. A thin JAR mounted without its base JAR fails the
-  same way where the check can run (the classloading IT, §7); on the real boot path the provider class links against
-  base types first, so the symptom is `NoClassDefFoundError … PostgresConfig`, which the install page documents with
-  its fix (`installation-postgresql.md`, "A thin JAR without its base").
+  mismatch with an `IllegalStateException` naming each component. The providers' self-check also names a missing
+  base JAR (the classloading IT, §7). On the service boot path the backend check of `DittoService` comes first: the
+  PostgreSQL `PersistenceBackendBootstrap` is registered in the base JAR, so a thin JAR without the base is refused
+  as "No persistence backend", while a base JAR without the thin JAR passes the check and the root actor fails with
+  `Could not resolve default extension class at config key <ditto.extensions.persistence-backend-provider>` (search:
+  `search-persistence-provider`), because the backend profile naming the provider is in the thin JAR. The install
+  page documents both with the fix (`installation-postgresql.md`, "An incomplete set of JARs").
 
 ### 3.6 Differences from MongoDB (persistence)
 
