@@ -45,14 +45,18 @@ final class ResourceNode implements PolicyTreeNode {
     private final Map<String, PolicyTreeNode> children;
     private final int hashCode;
 
+    /*
+     * The hash code is computed once in of(...) for looking up a shared node, it must be the one of the given
+     * properties.
+     */
     private ResourceNode(final String name, final JsonPointer absolutePointer, final EffectedPermissions permissions,
-            final Map<String, PolicyTreeNode> children) {
+            final Map<String, PolicyTreeNode> children, final int hashCode) {
 
         this.name = name;
         this.absolutePointer = absolutePointer;
         this.permissions = permissions;
         this.children = children;
-        hashCode = hash(name, absolutePointer, permissions, children);
+        this.hashCode = hashCode;
     }
 
     private static int hash(final String name, final JsonPointer absolutePointer,
@@ -84,7 +88,7 @@ final class ResourceNode implements PolicyTreeNode {
             return cached;
         }
         return SharedTreeNodes.put(new ResourceNode(name, absolutePointer, permissions,
-                children.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(children)));
+                children.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(children), hash));
     }
 
     private boolean hasProperties(final int hash, final String name, final JsonPointer absolutePointer,
