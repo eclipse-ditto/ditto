@@ -45,7 +45,7 @@ global:
   # persistenceBackend selects the persistence backend of policies, things, connectivity and things-search:
   #  "mongodb" or "postgresql". It is the folder name under /opt/ditto/backends/ in the image, which carries both.
   #  Rendered as the DITTO_PERSISTENCE_BACKEND env var; the gateway ignores it. To run a single service on another
-  #  backend, add DITTO_PERSISTENCE_BACKEND to that service's extraEnv (the later entry wins).
+  #  backend, set that service's persistenceBackend (e.g. thingsSearch.persistenceBackend).
   persistenceBackend: mongodb
   # cluster holds the configuration for the Ditto/Pekko cluster
   cluster:
@@ -596,6 +596,9 @@ pekko:
 policies:
   # enabled controls whether policies related resources should be created
   enabled: true
+  # persistenceBackend overrides global.persistenceBackend for policies ("mongodb" or "postgresql"); empty
+  #  uses the global value
+  persistenceBackend: ""
   # replicaCount configuration for policies
   replicaCount: 1
   # updateStrategy configuration for policies
@@ -961,6 +964,9 @@ policies:
 things:
   # enabled controls whether things related resources should be created
   enabled: true
+  # persistenceBackend overrides global.persistenceBackend for things ("mongodb" or "postgresql"); empty
+  #  uses the global value
+  persistenceBackend: ""
   # replicaCount configuration for things
   replicaCount: 1
   # updateStrategy configuration for things
@@ -1539,6 +1545,9 @@ things:
 thingsSearch:
   # enabled controls whether things-search related resources should be created
   enabled: true
+  # persistenceBackend overrides global.persistenceBackend for things-search ("mongodb" or "postgresql"); empty
+  #  uses the global value
+  persistenceBackend: ""
   # replicaCount configuration for things-search
   replicaCount: 1
   # updateStrategy configuration for things-search
@@ -1917,6 +1926,9 @@ thingsSearch:
 connectivity:
   # enabled controls whether connectivity related resources should be created
   enabled: true
+  # persistenceBackend overrides global.persistenceBackend for connectivity ("mongodb" or "postgresql"); empty
+  #  uses the global value
+  persistenceBackend: ""
   # replicaCount configuration for connectivity
   replicaCount: 1
   # updateStrategy configuration for connectivity

@@ -51,7 +51,8 @@ through `extraEnv`. Three exceptions stay in the service confs: the per-service
 `ditto.mongodb { database = … }` blocks, `search.conf`'s `readPreference` / `readConcern`, read
 through optional substitutions over literal defaults, and the `read-journal.entity` of the persistence
 backend provider's `extension-config` (`${?POSTGRES_READ_JOURNAL_ENTITY}`), which names the table set of
-the service's shared read journal. The chart carries `global.persistenceBackend`, `postgres.tls.*` and
+the service's shared read journal. The chart carries `global.persistenceBackend` (with a
+`<service>.persistenceBackend` override per service), `postgres.tls.*` and
 the generic `extraInitContainers` — no backend connection values, by design.
 
 ## Every chart change

@@ -164,7 +164,8 @@ folder under `/opt/ditto/backends/`:
 | gateway                          | none                                                                    | none                                                                         |
 
 The environment variable `DITTO_PERSISTENCE_BACKEND` (default `mongodb`) names the folder that is put on the
-classpath. In the Helm chart it is the value `global.persistenceBackend`. The backend wires itself through a
+classpath. In the Helm chart it is the value `global.persistenceBackend`, or `<service>.persistenceBackend` for a
+single service. The backend wires itself through a
 fixed-name profile in its JARs, including the journals and snapshot stores the service starts, so no
 `<service>-extension.conf` change is needed to switch.
 

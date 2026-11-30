@@ -33,8 +33,8 @@ A running service shows its effective config:
 - `Chart.yaml` `version` is the chart's own semver, `appVersion` the Ditto version; every
   change bumps `version` and gets a `CHANGELOG.md` entry.
 - Backend: `global.persistenceBackend` (default `mongodb`) is rendered as `DITTO_PERSISTENCE_BACKEND`
-  into policies, things, connectivity and things-search (first `env` entry, so `extraEnv` can override
-  it per service). No extension init containers. `POSTGRES_*` go through `extraEnv`;
+  into policies, things, connectivity and things-search; `<service>.persistenceBackend` (default empty)
+  overrides it for one service. No extension init containers. `POSTGRES_*` go through `extraEnv`;
   `postgres.tls.*` (off by default) mounts CA and client certificate.
 - Published as an OCI chart: `oci://registry-1.docker.io/eclipse/ditto`.
 

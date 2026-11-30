@@ -19,7 +19,8 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
 - New `global.persistenceBackend` (default `mongodb`, alternative `postgresql`). It is rendered as the
   `DITTO_PERSISTENCE_BACKEND` env var, the first entry of the container `env`, into the policies, things,
   connectivity and things-search deployments, and selects the image folder `/opt/ditto/backends/<value>/`. The
-  gateway is not changed. A `<service>.extraEnv` entry with the same name overrides it for that service.
+  gateway is not changed. The new `policies.persistenceBackend`, `things.persistenceBackend`,
+  `connectivity.persistenceBackend` and `thingsSearch.persistenceBackend` (default empty) override it for one service.
 - New `global.featureFlags.hideInaccessibleEntityExistenceEnabled` (default `true`), passed to the things and
   policies services. When enabled, requesters without any permission on a thing or policy get the same "not found"
   error for every rejected request, regardless of whether the entity exists. Set it to `false` to restore the

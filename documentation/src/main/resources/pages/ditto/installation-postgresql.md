@@ -343,15 +343,12 @@ the images ship the JARs. Per service:
      persistenceBackend: postgresql
    ```
 
-   A mixed layout overrides the variable per service through `<service>.extraEnv`. The chart renders the global entry
-   first and `extraEnv` after it, and for a duplicate name Kubernetes uses the later entry (the API server warns about
-   the duplicate). For example, to keep things-search on MongoDB:
+   A mixed layout sets `<service>.persistenceBackend` (`policies`, `things`, `connectivity` or `thingsSearch`), which
+   takes precedence over the global value for that service. For example, to keep things-search on MongoDB:
 
    ```yaml
    thingsSearch:
-     extraEnv:
-       - name: DITTO_PERSISTENCE_BACKEND
-         value: "mongodb"
+     persistenceBackend: mongodb
    ```
 
 2. **Connection.** The `POSTGRES_*` variables via `extraEnv`:
@@ -396,8 +393,8 @@ the images ship the JARs. Per service:
    chart's probes (liveness from 60 s, 6 failures 10 s apart) a pod is restarted about 110 s after its container
    started, and the wait for PostgreSQL only begins once the service has joined the cluster.
 
-Things-search on Helm works like the other services: `global.persistenceBackend` (or `thingsSearch.extraEnv`) selects
-the backend, and `thingsSearch.extraEnv` carries the `POSTGRES_*` variables. `postgres.tls.enabled` mounts the CA into
+Things-search on Helm works like the other services: `global.persistenceBackend` (or `thingsSearch.persistenceBackend`)
+selects the backend, and `thingsSearch.extraEnv` carries the `POSTGRES_*` variables. `postgres.tls.enabled` mounts the CA into
 the things-search pod as well.
 
 A deployment that staged the JARs into `/opt/ditto/extensions/` with an earlier chart must remove that staging, see
