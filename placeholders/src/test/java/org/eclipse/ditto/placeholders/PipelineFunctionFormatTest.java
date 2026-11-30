@@ -14,7 +14,6 @@ package org.eclipse.ditto.placeholders;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
-import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.Arrays;
@@ -326,12 +325,10 @@ public class PipelineFunctionFormatTest {
     public void unclosedSectionTagThrowsSignatureInvalid() {
         final PipelineElement input = PipelineElement.resolved("{\"items\":[1]}");
 
-        final PlaceholderFunctionSignatureInvalidException exception =
-                catchThrowableOfType(PlaceholderFunctionSignatureInvalidException.class,
-                        () -> function.apply(input, "('{#items}{.}')", expressionResolver));
-
-        assertThat(exception).isNotNull();
-        assertThat(exception.getDescription()).contains("Unclosed section tag {#items} in format template");
+        assertThatExceptionOfType(PlaceholderFunctionSignatureInvalidException.class)
+                .isThrownBy(() -> function.apply(input, "('{#items}{.}')", expressionResolver))
+                .satisfies(e -> assertThat(e.getDescription())
+                        .hasValueSatisfying(d -> assertThat(d).contains("Unclosed section tag {#items}")));
     }
 
     @Test
@@ -340,6 +337,37 @@ public class PipelineFunctionFormatTest {
 
         assertThatExceptionOfType(PlaceholderFunctionSignatureInvalidException.class).isThrownBy(() ->
                 function.apply(input, "('{#items}{.}{/other}')", expressionResolver)
+        );
+    }
+
+    @Test
+    public void invalidJsonPointerFieldReferenceThrowsSignatureInvalid() {
+        // validation of connections passes a non-JSON dummy value, so the template itself must be checked
+        final PipelineElement input = PipelineElement.resolved("dummy");
+
+        assertThatExceptionOfType(PlaceholderFunctionSignatureInvalidException.class)
+                .isThrownBy(() -> function.apply(input, "('{/a//b}')", expressionResolver))
+                .satisfies(e -> assertThat(e.getDescription())
+                        .hasValueSatisfying(d -> assertThat(d).contains("JSON pointer </a//b> is not valid")));
+    }
+
+    @Test
+    public void invalidFieldReferenceWithoutLeadingSlashThrowsSignatureInvalid() {
+        // a field name is resolved as JSON pointer as well, so {a//b} would fail at runtime like {/a//b}
+        final PipelineElement input = PipelineElement.resolved("dummy");
+
+        assertThatExceptionOfType(PlaceholderFunctionSignatureInvalidException.class)
+                .isThrownBy(() -> function.apply(input, "('{a//b}')", expressionResolver))
+                .satisfies(e -> assertThat(e.getDescription())
+                        .hasValueSatisfying(d -> assertThat(d).contains("JSON pointer <a//b> is not valid")));
+    }
+
+    @Test
+    public void invalidJsonPointerSectionNameThrowsSignatureInvalid() {
+        final PipelineElement input = PipelineElement.resolved("{\"a\":{\"items\":[1]}}");
+
+        assertThatExceptionOfType(PlaceholderFunctionSignatureInvalidException.class).isThrownBy(() ->
+                function.apply(input, "('{#/a//items}{.}{//a//items}')", expressionResolver)
         );
     }
 

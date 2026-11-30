@@ -24,6 +24,7 @@ import javax.annotation.concurrent.Immutable;
 import org.eclipse.ditto.json.JsonArray;
 import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.json.JsonPointer;
+import org.eclipse.ditto.json.JsonPointerInvalidException;
 import org.eclipse.ditto.json.JsonValue;
 
 /**
@@ -126,7 +127,7 @@ final class PipelineFunctionFormat implements PipelineFunction {
             return parseTemplate(template);
         } catch (final IllegalArgumentException e) {
             throw PlaceholderFunctionSignatureInvalidException.newBuilder(paramsIncludingParentheses, this)
-                    .description(e.getMessage())
+                    .description("Invalid format template: " + e.getMessage())
                     .cause(e)
                     .build();
         }
@@ -136,6 +137,8 @@ final class PipelineFunctionFormat implements PipelineFunction {
      * Parses the template into a list of static text parts, field reference parts, and section parts.
      * Sections are detected first via {@code {#name}...{/name}}, then the remaining fragments are
      * parsed for field references and static text.
+     *
+     * @throws IllegalArgumentException if a section is not closed or a field reference is not a valid JSON pointer.
      */
     static List<TemplatePart> parseTemplate(final String template) {
         return parseTemplateRecursive(template);
@@ -159,12 +162,11 @@ final class PipelineFunctionFormat implements PipelineFunction {
                 final int bodyStart = sectionMatcher.end();
                 final int closingIndex = findClosingTag(template, bodyStart, sectionName);
                 if (closingIndex < 0) {
-                    throw new IllegalArgumentException(
-                            "Unclosed section tag {#" + sectionName + "} in format template");
+                    throw new IllegalArgumentException("Unclosed section tag {#" + sectionName + "}");
                 }
                 final String sectionBody = template.substring(bodyStart, closingIndex);
                 final List<TemplatePart> innerParts = parseTemplateRecursive(sectionBody);
-                parts.add(new SectionPart(sectionName, innerParts));
+                parts.add(new SectionPart(checkFieldReference(sectionName), innerParts));
                 pos = closingIndex + closingTag.length();
             } else {
                 // No more sections — parse rest as flat parts
@@ -227,7 +229,7 @@ final class PipelineFunctionFormat implements PipelineFunction {
             if (matcher.start() > lastEnd) {
                 parts.add(new StaticPart(unescapeBraces(fragment.substring(lastEnd, matcher.start()))));
             }
-            parts.add(new FieldReferencePart(matcher.group(1)));
+            parts.add(new FieldReferencePart(checkFieldReference(matcher.group(1))));
             lastEnd = matcher.end();
         }
 
@@ -236,6 +238,21 @@ final class PipelineFunctionFormat implements PipelineFunction {
         }
 
         return parts;
+    }
+
+    /**
+     * Checks a field reference or section name, so that an invalid JSON pointer is rejected when the template is
+     * parsed and not only when a value is extracted. A field name without a leading slash is resolved as JSON
+     * pointer as well by {@code JsonObject.getValue(CharSequence)}.
+     */
+    private static String checkFieldReference(final String fieldReference) {
+        try {
+            JsonPointer.of(fieldReference);
+        } catch (final JsonPointerInvalidException e) {
+            throw new IllegalArgumentException("JSON pointer <" + fieldReference + "> is not valid." +
+                    e.getDescription().map(description -> " " + description).orElse(""), e);
+        }
+        return fieldReference;
     }
 
     private static String unescapeBraces(final String text) {
