@@ -106,23 +106,6 @@ updates:
           - "*"
 
   - package-ecosystem: npm
-    directory: "/benchmark-tool/artillery-test"
-    schedule:
-      interval: monthly
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 3
-    labels:
-      - dependencies
-    commit-message:
-      prefix: ci
-      include: scope
-    groups:
-      benchmark-npm:
-        patterns:
-          - "*"
-
-  - package-ecosystem: npm
     directory: "/documentation/src/main/resources/openapi/sources"
     schedule:
       interval: monthly
