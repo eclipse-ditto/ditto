@@ -69,7 +69,11 @@ jobs:
         env:
           CT_CONFIG: ${{ env.CONFIG_OPTION_CHART_TESTING }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: ct lint $CT_CONFIG --target-branch "$DEFAULT_BRANCH"
+        # the install job below runs without timeseries (no image of the chart's appVersion exists yet), so the
+        # lint renders the timeseries templates by enabling the service, with 2 replicas for its PodDisruptionBudget
+        run: >-
+          ct lint $CT_CONFIG --target-branch "$DEFAULT_BRANCH"
+          --helm-lint-extra-args "--set timeseries.enabled=true --set-json timeseries.replicaCount=2"
 
   kubeval-chart:
     runs-on: ubuntu-latest
