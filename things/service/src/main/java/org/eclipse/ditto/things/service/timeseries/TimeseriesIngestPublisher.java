@@ -410,8 +410,9 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
                     .append(JsonPointer.of(leaf.featureId()))
                     .append(JsonPointer.of("properties"));
             final JsonPointer thingPath = featureProperties.append(leaf.path());
-            final Optional<Instant> timestamp = annotation.getTimePath()
-                    .map(timePath -> times.of(featureProperties.append(timePath), thingPath, leaf.value(), thingJson))
+            final Optional<Instant> timestamp = annotation.resolveTimePath(leaf.featureId(),
+                            featureProperties.append(resolved.get().annotatedProperty()))
+                    .map(timePath -> times.of(timePath, thingPath, leaf.value(), thingJson))
                     .orElse(Optional.of(eventTime));
             if (timestamp.isEmpty()) {
                 continue;
@@ -425,9 +426,9 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
     }
 
     /**
-     * Decides the time of the data points of one event whose annotation declares a {@code time} property. The
-     * property counts only if this event wrote it: a value updated without its time would otherwise carry the time
-     * of an earlier measurement. Falls back to the event time when the event did not write the property, it is
+     * Decides the time of the data points of one event whose annotation declares a {@code time} field. The
+     * field counts only if this event wrote it: a value updated without its time would otherwise carry the time
+     * of an earlier measurement. Falls back to the event time when the event did not write the field, it is
      * missing or no ISO-8601 instant, or it lies after the event (device clocks run ahead) or further back than the
      * maximum measurement age (e.g. a reset device clock). A value and time the Thing already held, re-sent by a
      * device or rewritten by a replace, give no data point at all.
@@ -496,7 +497,7 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
 
         private Instant fallBack(final TimeFallback reason, final JsonPointer timePath) {
             reason.counter.increment();
-            LOGGER.debug("Using the event time for a data point of thing <{}>: time property <{}> is {}.",
+            LOGGER.debug("Using the event time for a data point of thing <{}>: time field <{}> is {}.",
                     thingId, timePath, reason.tag);
             return eventTime;
         }
