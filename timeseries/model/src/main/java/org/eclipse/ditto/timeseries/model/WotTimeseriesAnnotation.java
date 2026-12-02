@@ -65,19 +65,19 @@ public interface WotTimeseriesAnnotation extends Jsonifiable<JsonObject> {
     }
 
     /**
-     * Returns a new {@code WotTimeseriesAnnotation} whose data points take their time from a property of the feature
-     * holding the value.
+     * Returns a new {@code WotTimeseriesAnnotation} whose data points take their time from a field of the Thing.
      *
      * @param ingest the ingestion mode.
      * @param tags the declared tag map. Must not be {@code null}; may be empty.
-     * @param timePath the path of the property holding the measurement time, relative to the properties of the
-     * feature holding the value, or {@code null} to timestamp data points with the time of the event.
+     * @param time the path of the field holding the measurement time, see {@link #getTime()}, or {@code null} to
+     * timestamp data points with the time of the event.
      * @return the new annotation.
      * @throws NullPointerException if {@code ingest} or {@code tags} is {@code null}.
+     * @throws org.eclipse.ditto.base.model.exceptions.DittoJsonException if {@code time} is no valid path.
      */
     static WotTimeseriesAnnotation of(final Ingest ingest, final Map<String, String> tags,
-            @Nullable final JsonPointer timePath) {
-        return ImmutableWotTimeseriesAnnotation.of(ingest, tags, timePath);
+            @Nullable final String time) {
+        return ImmutableWotTimeseriesAnnotation.of(ingest, tags, time);
     }
 
     /**
@@ -89,7 +89,7 @@ public interface WotTimeseriesAnnotation extends Jsonifiable<JsonObject> {
      * @throws NullPointerException if {@code jsonObject} is {@code null}.
      * @throws org.eclipse.ditto.json.JsonMissingFieldException if {@code ingest} is missing.
      * @throws org.eclipse.ditto.json.JsonParseException if {@code ingest} has an unknown value, a tag value is not a
-     * JSON string, or {@code time} is not a non-empty property path.
+     * JSON string, or {@code time} is no valid path.
      */
     static WotTimeseriesAnnotation fromJson(final JsonObject jsonObject) {
         return ImmutableWotTimeseriesAnnotation.fromJson(jsonObject);
@@ -136,11 +136,26 @@ public interface WotTimeseriesAnnotation extends Jsonifiable<JsonObject> {
     Map<String, String> getTags();
 
     /**
-     * @return the path of the property holding the measurement time of the data points, relative to the properties
-     * of the feature holding the value, e.g. {@code status/updatedAt}; empty when the data points take the time of
-     * the event.
+     * @return the declared path of the field holding the measurement time of the data points; empty when they take
+     * the time of the event. The field lies below {@code attributes} or {@code features/<id>/properties}. The path
+     * is either from the Thing root, where a segment {@code {{ feature:id }}} stands for the feature holding the
+     * value, e.g. {@code features/{{ feature:id }}/properties/status/updatedAt}, or relative to the annotated
+     * property, starting with {@code ../}, e.g. {@code ../updatedAt} for a sibling of the annotated property.
      */
-    Optional<JsonPointer> getTimePath();
+    Optional<String> getTime();
+
+    /**
+     * Resolves {@link #getTime()} for one Thing.
+     *
+     * @param featureId the ID of the feature holding the value, replacing {@code {{ feature:id }}}.
+     * @param annotatedPropertyPath the path of the annotated property from the Thing root, e.g.
+     * {@code /features/env/properties/status/temperature}, which a relative time is resolved against.
+     * @return the path of the field holding the measurement time from the Thing root; empty without a declared time.
+     * @throws NullPointerException if any argument is {@code null}.
+     * @throws IllegalArgumentException if a relative time leads above the Thing root or to a field not below
+     * {@code attributes} or {@code features/<id>/properties}.
+     */
+    Optional<JsonPointer> resolveTimePath(CharSequence featureId, JsonPointer annotatedPropertyPath);
 
     /**
      * @return {@code true} when {@link #getIngest()} is {@link Ingest#ALL}; {@code false}
@@ -173,8 +188,7 @@ public interface WotTimeseriesAnnotation extends Jsonifiable<JsonObject> {
                 JsonFactory.newJsonObjectFieldDefinition("tags", FieldType.REGULAR, JsonSchemaVersion.V_2);
 
         /**
-         * The property holding the measurement time, as a path relative to the properties of the feature holding the
-         * value.
+         * The path of the field holding the measurement time, see {@link #getTime()}.
          * Optional; absent means the time of the event.
          */
         public static final JsonFieldDefinition<String> TIME =

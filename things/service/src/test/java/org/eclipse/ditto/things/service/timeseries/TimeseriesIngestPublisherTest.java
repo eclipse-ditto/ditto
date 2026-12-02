@@ -40,6 +40,7 @@ import org.eclipse.ditto.base.model.headers.DittoHeaders;
 import org.eclipse.ditto.json.JsonArray;
 import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonObject;
+import org.eclipse.ditto.json.JsonObjectBuilder;
 import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.json.JsonValue;
 import org.eclipse.ditto.things.model.Feature;
@@ -57,6 +58,7 @@ import org.eclipse.ditto.things.model.signals.events.ThingMerged;
 import org.eclipse.ditto.things.model.signals.events.ThingModified;
 import org.eclipse.ditto.timeseries.api.commands.IngestDataPoints;
 import org.eclipse.ditto.timeseries.api.commands.IngestDataPointsResponse;
+import org.eclipse.ditto.timeseries.model.TimeseriesDataPoint;
 import org.eclipse.ditto.wot.api.resolver.ThingSubmodel;
 import org.eclipse.ditto.wot.api.resolver.WotThingModelResolver;
 import org.eclipse.ditto.wot.model.IRI;
@@ -743,6 +745,15 @@ public final class TimeseriesIngestPublisherTest {
 
     @Test
     public void invalidTimeAnnotationSkipsOnlyItsProperty() {
+        for (final String time : List.of("{{ thing-json:features/env/properties/updatedAt }}", "updatedAt",
+                "../../../../../updatedAt", "../../definition", "../../../../thingId")) {
+            assertThat(ingestWithInvalidHumidityTime(time).getDataPoints()).as(time)
+                    .extracting(point -> (Object) point.getPath())
+                    .containsExactly(JsonPointer.of("/features/env/properties/temperature"));
+        }
+    }
+
+    private static IngestDataPoints ingestWithInvalidHumidityTime(final String time) {
         final JsonObject properties = JsonFactory.newObjectBuilder()
                 .set(PROPERTY_NAME, JsonFactory.newObjectBuilder()
                         .set("type", "number")
@@ -752,7 +763,7 @@ public final class TimeseriesIngestPublisherTest {
                         .set("type", "number")
                         .set("ditto:timeseries", JsonObject.newBuilder()
                                 .set("ingest", "ALL")
-                                .set("time", "{{ thing-json:features/env/properties/updatedAt }}")
+                                .set("time", time)
                                 .build())
                         .build())
                 .build();
@@ -765,11 +776,7 @@ public final class TimeseriesIngestPublisherTest {
                 JsonObject.newBuilder().set(PROPERTY_NAME, 21.5).set("humidity", 40).build(), 1L, EVENT_TIME,
                 DittoHeaders.empty(), null);
 
-        final IngestDataPoints command = ingest(submodel, event, thingWithDefinition());
-
-        assertThat(command.getDataPoints()).hasSize(1);
-        assertThat((Object) command.getDataPoints().get(0).getPath())
-                .isEqualTo(JsonPointer.of("/features/env/properties/temperature"));
+        return ingest(submodel, event, thingWithDefinition());
     }
 
     @Test
@@ -847,20 +854,103 @@ public final class TimeseriesIngestPublisherTest {
         final ThingMerged event = ThingMerged.of(THING_ID, JsonPointer.of("/features/system/properties/status"),
                 status, 1L, EVENT_TIME, DittoHeaders.empty(), null);
 
-        new TestKit(actorSystem) {{
-            final TestProbe shardProbe = new TestProbe(actorSystem);
-            final ActorRef publisher = actorSystem.actorOf(TimeseriesIngestPublisher.props(shardProbe.ref(),
-                    resolverWith("system", timedSubmodel()), INGEST_CONFIG, Duration.ofSeconds(2)));
+        for (final String time : List.of("../updatedAt", "features/{{ feature:id }}/properties/status/updatedAt")) {
+            new TestKit(actorSystem) {{
+                final TestProbe shardProbe = new TestProbe(actorSystem);
+                final ActorRef publisher = actorSystem.actorOf(TimeseriesIngestPublisher.props(shardProbe.ref(),
+                        resolverWith("system", timedSubmodel(time)), INGEST_CONFIG, Duration.ofSeconds(2)));
 
-            publisher.tell(new TimeseriesIngestPublisher.IngestRequest(event, thing), getRef());
+                publisher.tell(new TimeseriesIngestPublisher.IngestRequest(event, thing), getRef());
 
-            final IngestDataPoints command = shardProbe.expectMsgClass(IngestDataPoints.class);
-            shardProbe.reply(IngestDataPointsResponse.of(THING_ID, command.getDittoHeaders()));
-            assertThat((Object) command.getDataPoints().get(0).getPath())
-                    .isEqualTo(JsonPointer.of("/features/system/properties/status/temperature"));
-            assertThat(command.getDataPoints().get(0).getTimestamp())
+                final IngestDataPoints command = shardProbe.expectMsgClass(IngestDataPoints.class);
+                shardProbe.reply(IngestDataPointsResponse.of(THING_ID, command.getDittoHeaders()));
+                assertThat((Object) command.getDataPoints().get(0).getPath())
+                        .isEqualTo(JsonPointer.of("/features/system/properties/status/temperature"));
+                assertThat(command.getDataPoints().get(0).getTimestamp()).as(time)
+                        .isEqualTo(Instant.parse("2025-12-31T23:00:00Z"));
+                actorSystem.stop(publisher);
+            }};
+        }
+    }
+
+    @Test
+    public void timeIsReadFromEveryPathFormNamingTheSameField() {
+        for (final String time : List.of("../updatedAt", "../../status/updatedAt",
+                "features/{{ feature:id }}/properties/status/updatedAt",
+                "/features/{{feature:id}}/properties/status/updatedAt", "features/env/properties/status/updatedAt")) {
+            final IngestDataPoints command =
+                    ingest(timedSubmodel(time), mergeStatus(status(55.0, "2025-12-31T23:00:00Z")));
+
+            assertThat(command.getDataPoints().get(0).getTimestamp()).as(time)
                     .isEqualTo(Instant.parse("2025-12-31T23:00:00Z"));
-        }};
+        }
+    }
+
+    @Test
+    public void relativeTimeIsResolvedAgainstThePropertyCarryingTheAnnotation() {
+        final JsonObject annotation = JsonFactory.newObjectBuilder()
+                .set("ingest", "ALL")
+                .set("time", "../status/updatedAt")
+                .build();
+        final ThingModel submodel = ThingModel.fromJson(JsonObject.newBuilder()
+                .set("@context", DITTO_CONTEXT)
+                .set("@type", "tm:ThingModel")
+                .set("properties", JsonFactory.newObjectBuilder()
+                        .set(NESTED_FEATURE_PROPERTY, JsonFactory.newObjectBuilder()
+                                .set("type", "object")
+                                .set("ditto:timeseries", annotation)
+                                .set("properties", JsonFactory.newObjectBuilder()
+                                        .set("temperature", JsonFactory.newObjectBuilder().set("type", "number").build())
+                                        .build())
+                                .build())
+                        .build())
+                .build());
+        final JsonObject status = JsonFactory.newObjectBuilder().set("temperature", 55.0)
+                .set("updatedAt", "2025-12-31T23:00:00Z").build();
+
+        final IngestDataPoints command = ingest(submodel, mergeStatus(status));
+
+        assertThat(command.getDataPoints())
+                .filteredOn(point -> point.getPath().equals(JsonPointer.of("/features/env/properties/status/temperature")))
+                .extracting(TimeseriesDataPoint::getTimestamp)
+                .containsExactly(Instant.parse("2025-12-31T23:00:00Z"));
+    }
+
+    @Test
+    public void relativeTimeOfACategorisedPropertyIsResolvedBelowItsCategory() {
+        final JsonObject flowTemperature = status(55.0, "2025-12-31T23:00:00Z");
+        final Thing thing = ThingsModelFactory.newThingBuilder()
+                .setId(THING_ID)
+                .setDefinition(ThingsModelFactory.newDefinition(TM_IRI.toString()))
+                .setFeature(ThingsModelFactory.newFeatureBuilder()
+                        .properties(ThingsModelFactory.newFeaturePropertiesBuilder()
+                                .set(JsonPointer.of("status/flowTemperature"), flowTemperature)
+                                .build())
+                        .withId(FEATURE_ID)
+                        .build())
+                .build();
+        final ThingMerged event = ThingMerged.of(THING_ID,
+                JsonPointer.of("/features/env/properties/status/flowTemperature"), flowTemperature, 1L, EVENT_TIME,
+                DittoHeaders.empty(), null);
+
+        final IngestDataPoints command = ingest(categorisedAnnotatedSubmodel("../updatedAt"), event, thing);
+
+        assertThat(command.getDataPoints().get(0).getTimestamp()).isEqualTo(Instant.parse("2025-12-31T23:00:00Z"));
+    }
+
+    @Test
+    public void timeIsReadFromAnAttributeWrittenByTheSameEvent() {
+        final Thing thing = ThingsModelFactory.newThingBuilder(
+                        thingWithStatus(JsonFactory.newObjectBuilder().set("temperature", 55.0).build()))
+                .setAttribute(JsonPointer.of("measuredAt"), JsonValue.of("2025-12-31T23:00:00Z"))
+                .build();
+        final ThingMerged event =
+                ThingMerged.of(THING_ID, JsonPointer.empty(), thing.toJson(), 1L, EVENT_TIME, DittoHeaders.empty(),
+                        null);
+
+        final IngestDataPoints command = ingest(timedSubmodel("attributes/measuredAt"), event, thing);
+
+        assertThat(command.getDataPoints().get(0).getTimestamp()).isEqualTo(Instant.parse("2025-12-31T23:00:00Z"));
     }
 
     private static IngestDataPoints ingest(final ThingModel submodel, final ThingMerged event) {
@@ -912,9 +1002,13 @@ public final class TimeseriesIngestPublisherTest {
     }
 
     private static ThingModel timedSubmodel() {
+        return timedSubmodel("../updatedAt");
+    }
+
+    private static ThingModel timedSubmodel(final String time) {
         final JsonObject annotation = JsonFactory.newObjectBuilder()
                 .set("ingest", "ALL")
-                .set("time", "status/updatedAt")
+                .set("time", time)
                 .build();
         final JsonObject nestedProperties = JsonFactory.newObjectBuilder()
                 .set("temperature", JsonFactory.newObjectBuilder()
@@ -1014,15 +1108,20 @@ public final class TimeseriesIngestPublisherTest {
     }
 
     private static ThingModel categorisedAnnotatedSubmodel() {
+        return categorisedAnnotatedSubmodel(null);
+    }
+
+    private static ThingModel categorisedAnnotatedSubmodel(@Nullable final String time) {
         // flowTemperature is an object property grouped under ditto:category "status", with an
         // annotated nested temperature scalar — a typical heating circuit submodel.
-        final JsonObject annotation = JsonFactory.newObjectBuilder()
-                .set("ingest", "ALL")
-                .build();
+        final JsonObjectBuilder annotation = JsonFactory.newObjectBuilder().set("ingest", "ALL");
+        if (time != null) {
+            annotation.set("time", time);
+        }
         final JsonObject temperatureSchema = JsonFactory.newObjectBuilder()
                 .set("type", "number")
                 .set("unit", "Cel")
-                .set("ditto:timeseries", annotation)
+                .set("ditto:timeseries", annotation.build())
                 .build();
         final JsonObject updatedAtSchema = JsonFactory.newObjectBuilder()
                 .set("type", "string")

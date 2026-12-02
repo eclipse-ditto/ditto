@@ -56,6 +56,7 @@ Recording is **forward-only**: annotating a property records values from that po
 
 A data point can carry **tags** — labels frozen onto the point at the moment it is recorded. Tag values may be constants or WoT placeholders resolved against the thing:
 
+{%raw%}
 ```json
 "ditto:timeseries": {
   "ingest": "ALL",
@@ -66,6 +67,7 @@ A data point can carry **tags** — labels frozen onto the point at the moment i
 ```
 
 A tag declared as exactly one `{{ thing-json:<path> }}` keeps the JSON type of that field, so a number stays a number and `ge(attributes/floor,2)` compares numerically; constants and other expressions are strings.
+{%endraw%}
 
 Tag keys are full thing paths, which is what makes them checkable as [policy](basic-policy.html) resources. A tag whose placeholder resolves to no value on a given thing is simply omitted from that point rather than stored empty, so one shared model can declare tags that only some things carry.
 
@@ -83,7 +85,7 @@ A data point carries the time of the event that changed the property. A device t
       "type": "number",
       "ditto:timeseries": {
         "ingest": "ALL",
-        "time": "status/updatedAt"
+        "time": "../updatedAt"
       }
     },
     "updatedAt": { "type": "string", "format": "date-time" }
@@ -91,22 +93,29 @@ A data point carries the time of the event that changed the property. A device t
 }
 ```
 
-`time` is the path of a property of the same feature, relative to its `properties`, so a ThingModel works under whatever name a Thing mounts it as a feature. The path may point anywhere in that feature, e.g. to one time shared by several values:
+{%raw%}
+`time` names a field below `attributes` or `features/<id>/properties` in one of two forms:
+
+- **Relative to the annotated property**, starting with `../`: each `../` goes up one level, like in a file system. For `temperature` above, `../updatedAt` is its sibling `status/updatedAt`, and `../../meta/measuredAt` would be `meta/measuredAt` in the same feature.
+- **From the Thing root**, like the paths of [tags](#tags). A segment `{{ feature:id }}` stands for the feature holding the value: `features/{{ feature:id }}/properties/status/updatedAt` names the same field as `../updatedAt` above.
+{%endraw%}
+
+Both forms keep a ThingModel working under whatever name a Thing mounts it as a feature. Several values may share one time:
 
 ```json
 "status": {
   "type": "object",
   "properties": {
     "measuredAt": { "type": "string", "format": "date-time" },
-    "channel1": { "type": "integer", "ditto:timeseries": { "ingest": "ALL", "time": "status/measuredAt" } },
-    "channel2": { "type": "integer", "ditto:timeseries": { "ingest": "ALL", "time": "status/measuredAt" } }
+    "channel1": { "type": "integer", "ditto:timeseries": { "ingest": "ALL", "time": "../measuredAt" } },
+    "channel2": { "type": "integer", "ditto:timeseries": { "ingest": "ALL", "time": "../measuredAt" } }
   }
 }
 ```
 
-It cannot point into the Thing's attributes or into another feature. The property holds a date-time with seconds and a `Z` or `±HH:MM` offset, such as `2026-01-01T10:00:00+01:00`; dates without a time and epoch numbers are not read.
+A `time` in another form, or one leading to no field below `attributes` or `features/<id>/properties`, makes the annotation invalid, so its property is not ingested and `timeseries_ingest_dropped` is incremented. The field holds a date-time with seconds and a `Z` or `±HH:MM` offset, such as `2026-01-01T10:00:00+01:00`; dates without a time and epoch numbers are not read.
 
-The value and its time must be written by the same event, e.g. one merge of the object holding both. For a Thing holding `{"temperature": 21.5, "updatedAt": "2026-11-22T08:00:00Z"}` under `status`, an event at 09:00 merging into `status`:
+The value and its time must be written by the same event, e.g. one merge of the object holding both. A time in `attributes` is written together with a feature value only by a merge or replace of the whole Thing; with a merge into the feature, the point takes the event time. For a Thing holding `{"temperature": 21.5, "updatedAt": "2026-11-22T08:00:00Z"}` under `status`, an event at 09:00 merging into `status`:
 
 | Event writes | Data point | `reason` |
 |---|---|---|

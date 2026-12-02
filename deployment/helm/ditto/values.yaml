@@ -1323,7 +1323,7 @@ things:
       removeEmptyObjectsAfterPatchConditionFiltering: false
     # timeseries contains the configuration of the ingest of WoT-annotated properties into the timeseries service
     timeseries:
-      # maxMeasurementAge how far before its event a data point's measurement time, read from the property its
+      # maxMeasurementAge how far before its event a data point's measurement time, read from the field its
       #  `ditto:timeseries` annotation declares as `time`, may lie - an older time is replaced by the event's time
       maxMeasurementAge: 35d
       # ingestRetry contains the retry of a batch of data points the timeseries service did not acknowledge
