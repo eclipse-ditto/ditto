@@ -14,11 +14,15 @@ package org.eclipse.ditto.timeseries.model;
 
 import static org.eclipse.ditto.base.model.common.ConditionChecker.checkNotNull;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
@@ -31,7 +35,6 @@ import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.json.JsonObjectBuilder;
 import org.eclipse.ditto.json.JsonParseException;
 import org.eclipse.ditto.json.JsonPointer;
-import org.eclipse.ditto.json.JsonPointerInvalidException;
 import org.eclipse.ditto.json.JsonValue;
 
 /**
@@ -40,25 +43,31 @@ import org.eclipse.ditto.json.JsonValue;
 @Immutable
 final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation {
 
+    private static final String PARENT = "..";
+    private static final Pattern FEATURE_ID_PLACEHOLDER = Pattern.compile("\\{\\{\\s*feature:id\\s*}}");
+    private static final String ATTRIBUTES = "attributes";
+    private static final String FEATURES = "features";
+    private static final String PROPERTIES = "properties";
+
     private final Ingest ingest;
     private final Map<String, String> tags;
-    @Nullable private final JsonPointer timePath;
+    @Nullable private final String time;
 
     private ImmutableWotTimeseriesAnnotation(final Ingest ingest, final Map<String, String> tags,
-            @Nullable final JsonPointer timePath) {
+            @Nullable final String time) {
         this.ingest = ingest;
         this.tags = tags;
-        this.timePath = timePath;
+        this.time = time;
     }
 
     static WotTimeseriesAnnotation of(final Ingest ingest, final Map<String, String> tags,
-            @Nullable final JsonPointer timePath) {
+            @Nullable final String time) {
         checkNotNull(ingest, "ingest");
         checkNotNull(tags, "tags");
         return new ImmutableWotTimeseriesAnnotation(
                 ingest,
                 Collections.unmodifiableMap(new LinkedHashMap<>(tags)),
-                timePath == null || timePath.isEmpty() ? null : timePath);
+                time == null ? null : checkTime(JsonValue.of(time)));
     }
 
     static WotTimeseriesAnnotation fromJson(final JsonObject jsonObject) {
@@ -76,12 +85,12 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
                 .map(ImmutableWotTimeseriesAnnotation::tagsFromJson)
                 .orElseGet(Collections::emptyMap);
 
-        final JsonPointer timePath = jsonObject.getValue(JsonFields.TIME.getPointer())
-                .map(ImmutableWotTimeseriesAnnotation::timePathFromJson)
+        final String time = jsonObject.getValue(JsonFields.TIME.getPointer())
+                .map(ImmutableWotTimeseriesAnnotation::checkTime)
                 .orElse(null);
 
         return new ImmutableWotTimeseriesAnnotation(
-                ingest, Collections.unmodifiableMap(new LinkedHashMap<>(tags)), timePath);
+                ingest, Collections.unmodifiableMap(new LinkedHashMap<>(tags)), time);
     }
 
     static Optional<WotTimeseriesAnnotation> findInProperty(final JsonObject propertySchema,
@@ -94,21 +103,50 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
                 .map(ImmutableWotTimeseriesAnnotation::fromJson);
     }
 
-    private static JsonPointer timePathFromJson(final JsonValue time) {
-        if (time.isString() && !time.asString().contains("{")) {
-            try {
-                final JsonPointer path = JsonPointer.of(time.asString());
-                if (!path.isEmpty()) {
-                    return path;
-                }
-            } catch (final JsonPointerInvalidException e) {
-                // reported below like any other invalid value
-            }
+    private static String checkTime(final JsonValue time) {
+        if (time.isString() && isValidTime(time.asString())) {
+            return time.asString();
         }
         throw new DittoJsonException(JsonParseException.newBuilder()
                 .message("Field <" + JsonFields.TIME.getPointer() + "> has an invalid value: <" + time + ">.")
-                .description("Expected the path of a property of the same feature, e.g. \"status/updatedAt\".")
+                .description("Expected a path to a field below \"attributes\" or \"features/<id>/properties\", " +
+                        "either from the Thing root, e.g. \"features/{{ feature:id }}/properties/status/updatedAt\", " +
+                        "or relative to the annotated property, e.g. \"../updatedAt\".")
                 .build());
+    }
+
+    private static boolean isValidTime(final String time) {
+        final List<String> segments = segments(time);
+        final int parents = parentCount(segments);
+        if (parents == segments.size() || parents > 0 && time.startsWith("/") ||
+                parents == 0 && !isTimeLocation(segments)) {
+            return false;
+        }
+        for (final String segment : segments.subList(parents, segments.size())) {
+            if (segment.isEmpty() || ".".equals(segment) || PARENT.equals(segment) ||
+                    segment.contains("{") && !FEATURE_ID_PLACEHOLDER.matcher(segment).matches()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isTimeLocation(final List<String> segments) {
+        final int size = segments.size();
+        return ATTRIBUTES.equals(segments.get(0)) && size > 1 ||
+                FEATURES.equals(segments.get(0)) && size > 3 && PROPERTIES.equals(segments.get(2));
+    }
+
+    private static List<String> segments(final String time) {
+        return Arrays.asList((time.startsWith("/") ? time.substring(1) : time).split("/", -1));
+    }
+
+    private static int parentCount(final List<String> segments) {
+        int parents = 0;
+        while (parents < segments.size() && PARENT.equals(segments.get(parents))) {
+            parents++;
+        }
+        return parents;
     }
 
     private static Map<String, String> tagsFromJson(final JsonObject tagsJson) {
@@ -137,8 +175,40 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
     }
 
     @Override
-    public Optional<JsonPointer> getTimePath() {
-        return Optional.ofNullable(timePath);
+    public Optional<String> getTime() {
+        return Optional.ofNullable(time);
+    }
+
+    @Override
+    public Optional<JsonPointer> resolveTimePath(final CharSequence featureId,
+            final JsonPointer annotatedPropertyPath) {
+
+        checkNotNull(featureId, "featureId");
+        checkNotNull(annotatedPropertyPath, "annotatedPropertyPath");
+        if (time == null) {
+            return Optional.empty();
+        }
+        final List<String> segments = segments(time);
+        final int parents = parentCount(segments);
+        if (parents > annotatedPropertyPath.getLevelCount()) {
+            throw new IllegalArgumentException("The time <" + time + "> leads above the Thing from <" +
+                    annotatedPropertyPath + ">.");
+        }
+        JsonPointer path = parents == 0 ? JsonPointer.empty() : annotatedPropertyPath;
+        for (int i = 0; i < parents; i++) {
+            path = path.cutLeaf();
+        }
+        for (final String segment : segments.subList(parents, segments.size())) {
+            path = path.addLeaf(JsonKey.of(FEATURE_ID_PLACEHOLDER.matcher(segment).matches()
+                    ? featureId.toString() : segment));
+        }
+        final List<String> resolved = new ArrayList<>(path.getLevelCount());
+        path.forEach(key -> resolved.add(key.toString()));
+        if (!isTimeLocation(resolved)) {
+            throw new IllegalArgumentException("The time <" + time + "> resolves to <" + path + "> from <" +
+                    annotatedPropertyPath + ">, which is not below \"attributes\" or \"features/<id>/properties\".");
+        }
+        return Optional.of(path);
     }
 
     @Override
@@ -153,8 +223,8 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
             }
             builder.set(JsonFields.TAGS, tagsBuilder.build());
         }
-        if (timePath != null) {
-            builder.set(JsonFields.TIME, timePath.toString().substring(1));
+        if (time != null) {
+            builder.set(JsonFields.TIME, time);
         }
 
         return builder.build();
@@ -169,12 +239,12 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
             return false;
         }
         final ImmutableWotTimeseriesAnnotation that = (ImmutableWotTimeseriesAnnotation) o;
-        return ingest == that.ingest && Objects.equals(tags, that.tags) && Objects.equals(timePath, that.timePath);
+        return ingest == that.ingest && Objects.equals(tags, that.tags) && Objects.equals(time, that.time);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(ingest, tags, timePath);
+        return Objects.hash(ingest, tags, time);
     }
 
     @Override
@@ -182,7 +252,7 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
         return getClass().getSimpleName() + " [" +
                 "ingest=" + ingest +
                 ", tags=" + tags +
-                ", timePath=" + timePath +
+                ", time=" + time +
                 "]";
     }
 }

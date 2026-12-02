@@ -246,29 +246,65 @@ public final class ImmutableWotTimeseriesAnnotationTest {
     }
 
     @Test
-    public void timePathIsEmptyByDefault() {
-        assertThat(WotTimeseriesAnnotation.of(Ingest.ALL, sampleTags()).getTimePath()).isEmpty();
+    public void timeIsEmptyByDefault() {
+        final WotTimeseriesAnnotation underTest = WotTimeseriesAnnotation.of(Ingest.ALL, sampleTags());
+
+        assertThat(underTest.getTime()).isEmpty();
+        assertThat(underTest.resolveTimePath("env", TEMPERATURE)).isEmpty();
     }
 
     @Test
-    public void fromJsonReadsTimePath() {
+    public void fromJsonReadsTime() {
         final JsonObject json = JsonFactory.newObjectBuilder()
                 .set("ingest", "ALL")
-                .set("time", "status/updatedAt")
+                .set("time", "../updatedAt")
                 .build();
 
-        assertThat(WotTimeseriesAnnotation.fromJson(json).getTimePath()).contains(JsonPointer.of("/status/updatedAt"));
+        assertThat(WotTimeseriesAnnotation.fromJson(json).getTime()).contains("../updatedAt");
     }
 
     @Test
-    public void roundTripPreservesTimePath() {
-        final WotTimeseriesAnnotation original =
-                WotTimeseriesAnnotation.of(Ingest.ALL, sampleTags(), JsonPointer.of("/status/updatedAt"));
+    public void roundTripPreservesTime() {
+        final WotTimeseriesAnnotation original = WotTimeseriesAnnotation.of(Ingest.ALL, sampleTags(),
+                "features/{{ feature:id }}/properties/status/updatedAt");
 
         final JsonObject json = original.toJson();
 
-        assertThat(json.getValue("time")).contains(JsonValue.of("status/updatedAt"));
+        assertThat(json.getValue("time"))
+                .contains(JsonValue.of("features/{{ feature:id }}/properties/status/updatedAt"));
         assertThat(WotTimeseriesAnnotation.fromJson(json)).isEqualTo(original);
+    }
+
+    @Test
+    public void resolvesRelativeTimeAgainstTheAnnotatedProperty() {
+        assertThat(timeOf("../updatedAt").resolveTimePath("env", TEMPERATURE))
+                .contains(JsonPointer.of("/features/env/properties/status/updatedAt"));
+        assertThat(timeOf("../../meta/measuredAt").resolveTimePath("env", TEMPERATURE))
+                .contains(JsonPointer.of("/features/env/properties/meta/measuredAt"));
+        assertThat(timeOf("../../../../../attributes/measuredAt").resolveTimePath("env", TEMPERATURE))
+                .contains(JsonPointer.of("/attributes/measuredAt"));
+    }
+
+    @Test
+    public void resolvesTimeFromTheThingRootWithTheFeatureId() {
+        for (final String time : new String[] {"features/{{ feature:id }}/properties/status/updatedAt",
+                "/features/{{feature:id}}/properties/status/updatedAt"}) {
+            assertThat(timeOf(time).resolveTimePath("heating-2", JsonPointer.of("/features/heating-2/properties/x")))
+                    .as(time)
+                    .contains(JsonPointer.of("/features/heating-2/properties/status/updatedAt"));
+        }
+        assertThat(timeOf("attributes/measuredAt").resolveTimePath("env", TEMPERATURE))
+                .contains(JsonPointer.of("/attributes/measuredAt"));
+    }
+
+    @Test
+    public void resolvingRelativeTimeToNoAttributeOrFeaturePropertyFails() {
+        for (final String time : new String[] {"../../../../../../updatedAt", "../../../../../thingId",
+                "../../../definition", "../../../../env/properties"}) {
+            assertThatExceptionOfType(IllegalArgumentException.class)
+                    .as(time)
+                    .isThrownBy(() -> timeOf(time).resolveTimePath("env", TEMPERATURE));
+        }
     }
 
     @Test
@@ -281,8 +317,22 @@ public final class ImmutableWotTimeseriesAnnotationTest {
         for (final JsonValue time : new JsonValue[] {
                 JsonValue.of("{{ thing-json:features/env/properties/status/updatedAt }}"),
                 JsonValue.of("{{ feature:id }}/updatedAt"),
+                JsonValue.of("features/{{ thing:id }}/properties/updatedAt"),
+                JsonValue.of("features/x{{ feature:id }}/properties/updatedAt"),
+                JsonValue.of("status/updatedAt"),
+                JsonValue.of("thingId"),
+                JsonValue.of("attributes"),
+                JsonValue.of("features/env"),
+                JsonValue.of("features/env/definition"),
+                JsonValue.of("features/{{ feature:id }}/properties"),
                 JsonValue.of("/"),
-                JsonValue.of("status//updatedAt"),
+                JsonValue.of(".."),
+                JsonValue.of("../"),
+                JsonValue.of("/../updatedAt"),
+                JsonValue.of("./updatedAt"),
+                JsonValue.of("../status/../updatedAt"),
+                JsonValue.of("features//properties"),
+                JsonValue.of("../status//updatedAt"),
                 JsonValue.of(""),
                 JsonValue.of(1),
                 JsonValue.nullLiteral()}) {
@@ -292,5 +342,11 @@ public final class ImmutableWotTimeseriesAnnotationTest {
                     .as("time %s", time)
                     .isThrownBy(() -> WotTimeseriesAnnotation.fromJson(json));
         }
+    }
+
+    private static final JsonPointer TEMPERATURE = JsonPointer.of("/features/env/properties/status/temperature");
+
+    private static WotTimeseriesAnnotation timeOf(final String time) {
+        return WotTimeseriesAnnotation.of(Ingest.ALL, Collections.<String, String>emptyMap(), time);
     }
 }
