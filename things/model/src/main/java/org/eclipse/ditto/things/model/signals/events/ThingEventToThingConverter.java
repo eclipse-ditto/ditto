@@ -153,8 +153,14 @@ public final class ThingEventToThingConverter {
                 (te, tb) -> {
                     final ThingMerged thingMerged = (ThingMerged) te;
                     final JsonPointer resourcePath = thingMerged.getResourcePath();
-                    final JsonValue nonNullValue = filterNullValuesInJsonValue(thingMerged.getValue());
-                    final JsonObject mergedFields = JsonFactory.newObject(resourcePath, nonNullValue);
+                    final JsonValue value = thingMerged.getValue();
+                    final JsonObject mergedFields;
+                    if (value.isNull()) {
+                        // the merge deleted the value at the resource path: only its parent objects remain
+                        mergedFields = JsonFactory.newObject(resourcePath.cutLeaf(), JsonObject.empty());
+                    } else {
+                        mergedFields = JsonFactory.newObject(resourcePath, filterNullValuesInJsonValue(value));
+                    }
                     final JsonObject thingWithoutMergedFields = tb.build().toJson(FieldType.all());
                     final JsonValue mergedJson = JsonFactory.mergeJsonValues(thingWithoutMergedFields, mergedFields);
                     return ThingsModelFactory.newThing(mergedJson.asObject());
@@ -237,14 +243,8 @@ public final class ThingEventToThingConverter {
         final JsonValue result;
         if (value.isObject()) {
             result = filterNullValuesInObject(value.asObject());
-        } else if (value.isArray()) {
-            result = value.asArray();
         } else {
-            if (value.isNull()) {
-                result = JsonObject.empty();
-            } else {
-                result = value;
-            }
+            result = value;
         }
 
         return result;
