@@ -12,6 +12,7 @@
  */
 package org.eclipse.ditto.things.model.devops;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
@@ -64,7 +65,9 @@ public interface ConfigOverrides extends Jsonifiable<JsonObject> {
      * @return the alternative Thing definitions, empty if none are configured
      * @since 4.0.0
      */
-    List<ThingDefinition> getAlternativeThingDefinitions();
+    default List<ThingDefinition> getAlternativeThingDefinitions() {
+        return Collections.emptyList();
+    }
 
     /**
      * Creates a new instance of {@link ConfigOverrides} with the specified overrides.

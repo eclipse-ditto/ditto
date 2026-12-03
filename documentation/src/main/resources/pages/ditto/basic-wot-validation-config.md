@@ -157,7 +157,12 @@ If all of them fail, the error of the Thing's own definition is returned.
   for `9.1.0` lists `8.0.0` as alternative.
 * **Combined** -- if several sections match, their alternatives are combined.
 * **Features** -- Feature-level writes are validated against the alternative Thing model's submodel whose instance
-  name equals the Feature ID. If the alternative does not model that Feature, it does not accept the write.
+  name equals the Feature ID. If the alternative does not model that Feature, it does not accept the write, except for
+  deleting the whole Feature.
+* **Definition changes** -- a write which changes the Thing's definition or a Feature's definition is only validated
+  against the new definition, never against alternatives.
+* **Writes only** -- message payloads (action input and output, event data) are always validated against the Thing's
+  own definition.
 * **Merge (PATCH)** -- against an alternative, only the attributes and Feature properties changed by the patch are
   validated, not the complete merged Thing.
 * Failures to resolve a model are not retried against alternatives.

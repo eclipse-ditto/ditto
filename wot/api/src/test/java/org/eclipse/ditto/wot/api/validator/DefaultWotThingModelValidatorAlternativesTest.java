@@ -32,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import javax.annotation.Nullable;
 
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
+import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.json.JsonValue;
@@ -47,6 +48,8 @@ import org.eclipse.ditto.things.model.signals.commands.modify.MergeThing;
 import org.eclipse.ditto.wot.api.config.DefaultTmValidationConfig;
 import org.eclipse.ditto.wot.api.resolver.ThingSubmodel;
 import org.eclipse.ditto.wot.api.resolver.WotThingModelResolver;
+import org.eclipse.ditto.wot.model.Action;
+import org.eclipse.ditto.wot.model.Actions;
 import org.eclipse.ditto.wot.model.AtContext;
 import org.eclipse.ditto.wot.model.IRI;
 import org.eclipse.ditto.wot.model.Properties;
@@ -76,6 +79,7 @@ public final class DefaultWotThingModelValidatorAlternativesTest {
     private static final String UNKNOWN = BASE_URL + "unknown-1.0.0.tm.jsonld";
 
     private static final String FEATURE_ID = "sensor";
+    private static final String CONFIGURE_ACTION = "configure";
     private static final ThingId THING_ID = ThingId.of("org.eclipse.ditto:gateway");
     private static final DittoHeaders DITTO_HEADERS = DittoHeaders.newBuilder()
             .correlationId("alternatives-test")
@@ -86,9 +90,9 @@ public final class DefaultWotThingModelValidatorAlternativesTest {
     private static final ThingModel SENSOR_V9_TM =
             thingModel(Map.of("temperature", SingleDataSchema.newNumberSchemaBuilder().build()));
     private static final ThingModel V8_TM = thingModel(Map.of("a", SingleDataSchema.newIntegerSchemaBuilder()
-            .build()));
+            .build()), SingleDataSchema.newIntegerSchemaBuilder().build());
     private static final ThingModel V9_TM = thingModel(Map.of("b", SingleDataSchema.newStringSchemaBuilder()
-            .build()));
+            .build()), SingleDataSchema.newStringSchemaBuilder().build());
     private static final ThingModel V91_TM = thingModel(Map.of("c", SingleDataSchema.newBooleanSchemaBuilder()
             .build()));
 
@@ -361,6 +365,131 @@ public final class DefaultWotThingModelValidatorAlternativesTest {
                 DITTO_HEADERS));
     }
 
+    @Test
+    public void deletingAFeatureWhichTheAlternativeDoesNotModelIsAccepted() {
+        final JsonPointer path = featurePath(FEATURE_ID);
+        underTest.updateConfig(config(section(V8, V91)));
+        assertFailsWithPayloadValidationException(underTest.validateFeatureScopedDeletion(definition(V8),
+                FeatureDefinition.fromIdentifier(SENSOR_V8), FEATURE_ID, path.append(JsonPointer.of("properties/temp")),
+                DITTO_HEADERS));
+
+        assertSucceeds(underTest.validateFeatureScopedDeletion(definition(V8),
+                FeatureDefinition.fromIdentifier(SENSOR_V8), FEATURE_ID, path, DITTO_HEADERS));
+    }
+
+    @Test
+    public void mergeDeletingAFeatureWhichTheAlternativeDoesNotModelIsAccepted() {
+        final Thing mergedThing = Thing.newBuilder()
+                .setId(THING_ID)
+                .setDefinition(definition(V8))
+                .setAttributes(Attributes.newBuilder().set("a", 42).build())
+                .build();
+        final MergeThing mergeThing = MergeThing.of(THING_ID, featurePath(FEATURE_ID), JsonValue.nullLiteral(),
+                DITTO_HEADERS);
+
+        underTest.updateConfig(config(""));
+        assertFailsWithPayloadValidationException(
+                underTest.validateMergeThing(definition(V8), mergeThing, mergedThing, JsonPointer.empty(),
+                        DITTO_HEADERS));
+
+        underTest.updateConfig(config(section(V8, V91)));
+        assertSucceeds(underTest.validateMergeThing(definition(V8), mergeThing, mergedThing, JsonPointer.empty(),
+                DITTO_HEADERS));
+    }
+
+    @Test
+    public void thingDefinitionModificationIsNotValidatedAgainstAlternatives() {
+        final Thing thing = thing(Attributes.newBuilder().set("b", "new-shape").build(),
+                FeatureProperties.newBuilder().set("temperature", 21.5).build());
+        underTest.updateConfig(config(section(V8, V9)));
+        assertSucceeds(underTest.validateThing(definition(V8), thing, JsonPointer.empty(), DITTO_HEADERS));
+
+        assertFailsWithPayloadValidationException(
+                underTest.validateThingDefinitionModification(definition(V8), thing, DITTO_HEADERS));
+    }
+
+    @Test
+    public void thingWriteChangingTheDefinitionIsNotValidatedAgainstAlternatives() {
+        final Thing thingInV9Shape = thing(Attributes.newBuilder().set("b", "new-shape").build(),
+                FeatureProperties.newBuilder().set("temperature", 21.5).build());
+        final Thing thingOnV9 = thingInV9Shape.setDefinition(definition(V9));
+        underTest.updateConfig(config(section(V8, V9)));
+        assertSucceeds(underTest.validateThing(definition(V8), thingInV9Shape, JsonPointer.empty(), DITTO_HEADERS));
+
+        assertFailsWithPayloadValidationException(
+                underTest.validateThing(definition(V8), thingOnV9, JsonPointer.empty(), DITTO_HEADERS));
+    }
+
+    @Test
+    public void mergeSettingTheThingDefinitionIsNotValidatedAgainstAlternatives() {
+        final Thing mergedThing = thing(Attributes.newBuilder().set("a", 42).set("b", "new-shape").build(),
+                FeatureProperties.newBuilder().set("temp", 20).build());
+        final MergeThing mergeThing = MergeThing.of(THING_ID, JsonPointer.empty(), JsonObject.newBuilder()
+                .set("definition", V8)
+                .set("attributes", JsonObject.newBuilder().set("b", "new-shape").build())
+                .build(), DITTO_HEADERS);
+        underTest.updateConfig(config(section(V8, V9)));
+
+        assertFailsWithPayloadValidationException(
+                underTest.validateMergeThing(definition(V8), mergeThing, mergedThing, JsonPointer.empty(),
+                        DITTO_HEADERS));
+    }
+
+    @Test
+    public void mergeSettingAFeatureDefinitionIsNotValidatedAgainstAlternatives() {
+        final Thing mergedThing = thing(Attributes.newBuilder().set("a", 42).build(),
+                FeatureProperties.newBuilder().set("temperature", 21.5).build());
+        final MergeThing mergeThing = MergeThing.of(THING_ID, featurePath(FEATURE_ID), JsonObject.newBuilder()
+                .set("definition", JsonFactory.newArrayBuilder().add(SENSOR_V8).build())
+                .set("properties", JsonObject.newBuilder().set("temperature", 21.5).build())
+                .build(), DITTO_HEADERS);
+        underTest.updateConfig(config(section(V8, V9)));
+
+        assertFailsWithPayloadValidationException(
+                underTest.validateMergeThing(definition(V8), mergeThing, mergedThing, JsonPointer.empty(),
+                        DITTO_HEADERS));
+    }
+
+    @Test
+    public void featureDefinitionModificationIsNotValidatedAgainstAlternatives() {
+        final Feature sensorInNewShape = Feature.newBuilder()
+                .definition(FeatureDefinition.fromIdentifier(SENSOR_V8))
+                .properties(FeatureProperties.newBuilder().set("temperature", 21.5).build())
+                .withId(FEATURE_ID)
+                .build();
+        underTest.updateConfig(config(section(V8, V9)));
+
+        assertFailsWithPayloadValidationException(underTest.validateFeatureDefinitionModification(definition(V8),
+                FeatureDefinition.fromIdentifier(SENSOR_V8), sensorInNewShape, featurePath(FEATURE_ID),
+                DITTO_HEADERS));
+    }
+
+    @Test
+    public void featureWriteIsOnlyValidatedAgainstAlternativesWithoutDefinitionChange() {
+        final Feature sensorInNewShape = Feature.newBuilder()
+                .definition(FeatureDefinition.fromIdentifier(SENSOR_V8))
+                .properties(FeatureProperties.newBuilder().set("temperature", 21.5).build())
+                .withId(FEATURE_ID)
+                .build();
+        underTest.updateConfig(config(section(V8, V9)));
+
+        assertSucceeds(underTest.validateFeature(definition(V8), FeatureDefinition.fromIdentifier(SENSOR_V8),
+                sensorInNewShape, featurePath(FEATURE_ID), DITTO_HEADERS));
+        assertFailsWithPayloadValidationException(underTest.validateFeature(definition(V8), null,
+                sensorInNewShape, featurePath(FEATURE_ID), DITTO_HEADERS));
+    }
+
+    @Test
+    public void messagePayloadsAreNotValidatedAgainstAlternatives() {
+        final JsonPointer path = JsonPointer.of("/inbox/messages/" + CONFIGURE_ACTION);
+        underTest.updateConfig(config(section(V8, V9)));
+
+        assertSucceeds(underTest.validateThingActionInput(definition(V8), CONFIGURE_ACTION, () -> JsonValue.of(1),
+                path, DITTO_HEADERS));
+        assertFailsWithPayloadValidationException(underTest.validateThingActionInput(definition(V8),
+                CONFIGURE_ACTION, () -> JsonValue.of("new-shape"), path, DITTO_HEADERS));
+    }
+
     private CompletionStage<Void> writeSensorProperty(final String property, final JsonValue value) {
         return underTest.validateFeatureProperty(definition(V8), FeatureDefinition.fromIdentifier(SENSOR_V8),
                 FEATURE_ID, JsonPointer.of(property), value, false,
@@ -376,7 +505,14 @@ public final class DefaultWotThingModelValidatorAlternativesTest {
     }
 
     private static ThingModel thingModel(final Map<String, SingleDataSchema> requiredProperties) {
+        return thingModel(requiredProperties, null);
+    }
+
+    private static ThingModel thingModel(final Map<String, SingleDataSchema> requiredProperties,
+            @Nullable final SingleDataSchema configureActionInput) {
         return ThingModel.newBuilder()
+                .setActions(null == configureActionInput ? null : Actions.from(List.of(
+                        Action.newBuilder(CONFIGURE_ACTION).setInput(configureActionInput).build())))
                 .setAtContext(AtContext.newSingleUriAtContext("https://www.w3.org/2022/wot/td/v1.1"))
                 .setProperties(Properties.from(requiredProperties.entrySet().stream()
                         .map(entry -> Property.newBuilder(entry.getKey()).setSchema(entry.getValue()).build())

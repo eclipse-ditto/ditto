@@ -178,6 +178,7 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                                         thingModel, thing, context, validationConfig
                                 ),
                                 validationConfig, context, "validateThing",
+                                changesDefinition(thingDefinition, thing.getDefinition().orElse(null)),
                                 alternativeThingModel -> doValidateThing(thingDefinition,
                                         alternativeThingModel, thing, context, validationConfig
                                 )
@@ -199,6 +200,7 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                         validateWithAlternatives(
                                 doValidateThing(thingDefinition, thingModel, thing, context, validationConfig),
                                 validationConfig, context, "validateThing",
+                                changesDefinition(thingDefinition, thing.getDefinition().orElse(null)),
                                 alternativeThingModel -> doValidateThing(thingDefinition,
                                         alternativeThingModel, thing, context, validationConfig
                                 )
@@ -222,6 +224,7 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                                         thingModel, mergeThing, thing, context, validationConfig
                                 ),
                                 validationConfig, context, "validateMergeThing",
+                                setsDefinition(mergeThing),
                                 alternativeThingModel -> doValidateMergeThingChanges(thingDefinition,
                                         alternativeThingModel, mergeThing, thing, context, validationConfig
                                 )
@@ -246,6 +249,7 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                                         validationConfig
                                 ),
                                 validationConfig, context, "validateMergeThing",
+                                setsDefinition(mergeThing),
                                 alternativeThingModel -> doValidateMergeThingChanges(thingDefinition,
                                         alternativeThingModel, mergeThing, thing, context, validationConfig
                                 )
@@ -265,13 +269,12 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                         validationConfig.getThingValidationConfig().isEnforceThingDescriptionModification()
                 )
                 .map(validationConfig -> fetchResolveAndValidateWith(thingDefinition, dittoHeaders, thingModel ->
-                        validateWithAlternatives(
-                                doValidateThing(thingDefinition, thingModel, thing, context, validationConfig),
-                                validationConfig, context, "validateThingDefinitionModification",
-                                alternativeThingModel -> doValidateThing(thingDefinition,
-                                        alternativeThingModel, thing, context, validationConfig
+                        doValidateThing(thingDefinition, thingModel, thing, context, validationConfig)
+                                .handleAsync(
+                                        applyLogingErrorOnlyStrategy(validationConfig, context,
+                                                "validateThingDefinitionModification"),
+                                        executor
                                 )
-                        )
                 ))
                 .orElseGet(DefaultWotThingModelValidator::success);
     }
@@ -420,21 +423,21 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
     ) {
         final ValidationContext context = buildValidationContext(dittoHeaders, thingDefinition);
         return provideValidationConfigIfWotValidationEnabled(context)
-                .map(validationConfig -> {
-                    final Function<ThingModel, CompletionStage<Void>> validation = thingModel ->
-                            CompletableFuture.supplyAsync(inputPayloadSupplier, executor)
-                                    .thenComposeAsync(inputPayload ->
-                                                    selectValidation(validationConfig)
-                                                            .validateThingActionInput(thingModel,
-                                                                    messageSubject, inputPayload, resourcePath, context
-                                                            ),
-                                            executor
-                                    );
-                    return validateWithAlternatives(
-                            fetchResolveAndValidateWith(thingDefinition, dittoHeaders, validation),
-                            validationConfig, context, "validateThingActionInput", validation
-                    );
-                })
+                .map(validationConfig -> fetchResolveAndValidateWith(thingDefinition, dittoHeaders, thingModel ->
+                                CompletableFuture.supplyAsync(inputPayloadSupplier, executor)
+                                        .thenComposeAsync(inputPayload ->
+                                                        selectValidation(validationConfig)
+                                                                .validateThingActionInput(thingModel,
+                                                                        messageSubject, inputPayload, resourcePath, context
+                                                                ),
+                                                executor
+                                        )
+                        )
+                                .handleAsync(
+                                        applyLogingErrorOnlyStrategy(validationConfig, context, "validateThingActionInput"),
+                                        executor
+                                )
+                )
                 .orElseGet(DefaultWotThingModelValidator::success);
     }
 
@@ -447,21 +450,20 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
     ) {
         final ValidationContext context = buildValidationContext(dittoHeaders, thingDefinition);
         return provideValidationConfigIfWotValidationEnabled(context)
-                .map(validationConfig -> {
-                    final Function<ThingModel, CompletionStage<Void>> validation = thingModel ->
-                            CompletableFuture.supplyAsync(outputPayloadSupplier, executor)
-                                    .thenComposeAsync(outputPayload ->
-                                                    selectValidation(validationConfig)
-                                                            .validateThingActionOutput(thingModel,
-                                                                    messageSubject, outputPayload, resourcePath, context
-                                                            ),
-                                            executor
-                                    );
-                    return validateWithAlternatives(
-                            fetchResolveAndValidateWith(thingDefinition, dittoHeaders, validation),
-                            validationConfig, context, "validateThingActionOutput", validation
-                    );
-                })
+                .map(validationConfig -> fetchResolveAndValidateWith(thingDefinition, dittoHeaders, thingModel ->
+                                CompletableFuture.supplyAsync(outputPayloadSupplier, executor)
+                                        .thenComposeAsync(outputPayload ->
+                                                        selectValidation(validationConfig)
+                                                                .validateThingActionOutput(thingModel,
+                                                                        messageSubject, outputPayload, resourcePath, context
+                                                                ),
+                                                executor
+                                        )
+                        ).handleAsync(
+                                applyLogingErrorOnlyStrategy(validationConfig, context, "validateThingActionOutput"),
+                                executor
+                        )
+                )
                 .orElseGet(DefaultWotThingModelValidator::success);
     }
 
@@ -474,21 +476,20 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
     ) {
         final ValidationContext context = buildValidationContext(dittoHeaders, thingDefinition);
         return provideValidationConfigIfWotValidationEnabled(context)
-                .map(validationConfig -> {
-                    final Function<ThingModel, CompletionStage<Void>> validation = thingModel ->
-                            CompletableFuture.supplyAsync(dataPayloadSupplier, executor)
-                                    .thenComposeAsync(dataPayload ->
-                                                    selectValidation(validationConfig)
-                                                            .validateThingEventData(thingModel,
-                                                                    messageSubject, dataPayload, resourcePath, context
-                                                            ),
-                                            executor
-                                    );
-                    return validateWithAlternatives(
-                            fetchResolveAndValidateWith(thingDefinition, dittoHeaders, validation),
-                            validationConfig, context, "validateThingEventData", validation
-                    );
-                })
+                .map(validationConfig -> fetchResolveAndValidateWith(thingDefinition, dittoHeaders, thingModel ->
+                                CompletableFuture.supplyAsync(dataPayloadSupplier, executor)
+                                        .thenComposeAsync(dataPayload ->
+                                                        selectValidation(validationConfig)
+                                                                .validateThingEventData(thingModel,
+                                                                        messageSubject, dataPayload, resourcePath, context
+                                                                ),
+                                                executor
+                                        )
+                        ).handleAsync(
+                                applyLogingErrorOnlyStrategy(validationConfig, context, "validateThingEventData"),
+                                executor
+                        )
+                )
                 .orElseGet(DefaultWotThingModelValidator::success);
     }
 
@@ -551,6 +552,8 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                                                     validationConfig
                                             )
                             );
+                    final boolean changesFeatureDefinition =
+                            changesDefinition(featureDefinition, feature.getDefinition().orElse(null));
                     final Optional<URL> urlOpt = Optional.ofNullable(thingDefinition).flatMap(ThingDefinition::getUrl);
                     return urlOpt.map(url -> fetchResolveAndValidateWith(url, dittoHeaders, thingModel ->
                                             validateWithAlternatives(
@@ -558,6 +561,7 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                                                             feature, resourcePath, context, validationConfig
                                                     ),
                                                     validationConfig, context, "validateFeature",
+                                                    changesFeatureDefinition,
                                                     alternativeValidation
                                             )
                                     )
@@ -568,6 +572,7 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                                                     feature, resourcePath, context, validationConfig
                                             ),
                                             validationConfig, context, "validateFeature",
+                                            changesFeatureDefinition,
                                             alternativeValidation
                                     )
                             );
@@ -592,6 +597,7 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                                         feature, resourcePath, context, validationConfig
                                 ),
                                 validationConfig, context, "validateFeature",
+                                changesDefinition(featureDefinition, feature.getDefinition().orElse(null)),
                                 againstAlternativeFeatureSubmodel(feature.getId(), context,
                                         (alternativeThingModel, featureThingModels, alternativeFeatureThingModel) ->
                                                 doValidateFeature(alternativeThingModel, featureDefinition,
@@ -619,18 +625,13 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                 .map(validationConfig -> fetchResolveAndValidateWith(featureDefinition.getFirstIdentifier(),
                         dittoHeaders,
                         featureThingModel ->
-                                validateWithAlternatives(
-                                        selectValidation(validationConfig)
-                                                .validateFeature(featureThingModel, feature, resourcePath, context),
-                                        validationConfig, context, "validateFeatureDefinitionModification",
-                                        againstAlternativeFeatureSubmodel(feature.getId(), context,
-                                                (alternativeThingModel, featureThingModels,
-                                                        alternativeFeatureThingModel) ->
-                                                        selectValidation(validationConfig)
-                                                                .validateFeature(alternativeFeatureThingModel,
-                                                                        feature, resourcePath, context)
+                                selectValidation(validationConfig)
+                                        .validateFeature(featureThingModel, feature, resourcePath, context)
+                                        .handleAsync(
+                                                applyLogingErrorOnlyStrategy(validationConfig, context,
+                                                        "validateFeatureDefinitionModification"),
+                                                executor
                                         )
-                                )
                 ))
                 .orElseGet(DefaultWotThingModelValidator::success);
     }
@@ -731,6 +732,9 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
             final DittoHeaders dittoHeaders
     ) {
         final ValidationContext context = buildValidationContext(dittoHeaders, thingDefinition, featureDefinition);
+        // a Feature which the alternative does not model may be deleted as a whole
+        final Supplier<CompletionStage<Void>> deletionOfNotModeledFeature = () -> resourcePath.getLevelCount() == 2 ?
+                success() : featureNotModeledInAlternative(featureId, context);
         return provideValidationConfigIfWotValidationEnabled(context)
                 .map(validationConfig -> fetchResolveAndValidateWith(thingDefinition, dittoHeaders, thingModel ->
                         thingModelResolver.resolveThingModelSubmodels(thingModel, context.dittoHeaders())
@@ -762,7 +766,8 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                                                                                                         featureId,
                                                                                                         resourcePath,
                                                                                                         context
-                                                                                                )
+                                                                                                ),
+                                                                                deletionOfNotModeledFeature
                                                                         )
                                                                 )
                                                 ),
@@ -783,30 +788,23 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
     ) {
         final ValidationContext context = buildValidationContext(dittoHeaders, thingDefinition, featureDefinition);
         return provideValidationConfigIfWotValidationEnabled(context)
-                .map(validationConfig -> {
-                    final Function<ThingModel, CompletionStage<Void>> validation = featureThingModel ->
-                            CompletableFuture.supplyAsync(inputPayloadSupplier, executor)
-                                    .thenComposeAsync(inputPayload ->
-                                                    selectValidation(validationConfig)
-                                                            .validateFeatureActionInput(featureThingModel,
-                                                                    featureId, messageSubject, inputPayload,
-                                                                    resourcePath, context
-                                                            ),
-                                            executor
-                                    );
-                    return validateWithAlternatives(
-                            fetchResolveAndValidateWith(
-                                    Optional.ofNullable(featureDefinition)
-                                            .map(FeatureDefinition::getFirstIdentifier).orElse(null),
-                                    dittoHeaders, validation
-                            ),
-                            validationConfig, context, "validateFeatureActionInput",
-                            againstAlternativeFeatureSubmodel(featureId, context,
-                                    (alternativeThingModel, featureThingModels, alternativeFeatureThingModel) ->
-                                            validation.apply(alternativeFeatureThingModel)
-                            )
-                    );
-                })
+                .map(validationConfig -> fetchResolveAndValidateWith(
+                                Optional.ofNullable(featureDefinition).map(FeatureDefinition::getFirstIdentifier).orElse(null),
+                                dittoHeaders, featureThingModel ->
+                                        CompletableFuture.supplyAsync(inputPayloadSupplier, executor)
+                                                .thenComposeAsync(inputPayload ->
+                                                                selectValidation(validationConfig)
+                                                                        .validateFeatureActionInput(featureThingModel,
+                                                                                featureId, messageSubject, inputPayload, resourcePath,
+                                                                                context
+                                                                        ),
+                                                        executor
+                                                )
+                        ).handleAsync(
+                                applyLogingErrorOnlyStrategy(validationConfig, context, "validateFeatureActionInput"),
+                                executor
+                        )
+                )
                 .orElseGet(DefaultWotThingModelValidator::success);
     }
 
@@ -821,30 +819,22 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
     ) {
         final ValidationContext context = buildValidationContext(dittoHeaders, thingDefinition, featureDefinition);
         return provideValidationConfigIfWotValidationEnabled(context)
-                .map(validationConfig -> {
-                    final Function<ThingModel, CompletionStage<Void>> validation = featureThingModel ->
-                            CompletableFuture.supplyAsync(outputPayloadSupplier, executor)
-                                    .thenComposeAsync(outputPayload ->
-                                                    selectValidation(validationConfig)
-                                                            .validateFeatureActionOutput(featureThingModel,
-                                                                    featureId, messageSubject, outputPayload,
-                                                                    resourcePath, context
-                                                            ),
-                                            executor
-                                    );
-                    return validateWithAlternatives(
-                            fetchResolveAndValidateWith(
-                                    Optional.ofNullable(featureDefinition)
-                                            .map(FeatureDefinition::getFirstIdentifier).orElse(null),
-                                    dittoHeaders, validation
-                            ),
-                            validationConfig, context, "validateFeatureActionOutput",
-                            againstAlternativeFeatureSubmodel(featureId, context,
-                                    (alternativeThingModel, featureThingModels, alternativeFeatureThingModel) ->
-                                            validation.apply(alternativeFeatureThingModel)
-                            )
-                    );
-                })
+                .map(validationConfig -> fetchResolveAndValidateWith(
+                                Optional.ofNullable(featureDefinition).map(FeatureDefinition::getFirstIdentifier).orElse(null),
+                                dittoHeaders, featureThingModel ->
+                                        CompletableFuture.supplyAsync(outputPayloadSupplier, executor)
+                                                .thenComposeAsync(outputPayload ->
+                                                                selectValidation(validationConfig)
+                                                                        .validateFeatureActionOutput(featureThingModel, featureId,
+                                                                                messageSubject, outputPayload, resourcePath, context
+                                                                        ),
+                                                        executor
+                                                )
+                        ).handleAsync(
+                                applyLogingErrorOnlyStrategy(validationConfig, context, "validateFeatureActionOutput"),
+                                executor
+                        )
+                )
                 .orElseGet(DefaultWotThingModelValidator::success);
     }
 
@@ -859,30 +849,23 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
     ) {
         final ValidationContext context = buildValidationContext(dittoHeaders, thingDefinition, featureDefinition);
         return provideValidationConfigIfWotValidationEnabled(context)
-                .map(validationConfig -> {
-                    final Function<ThingModel, CompletionStage<Void>> validation = featureThingModel ->
-                            CompletableFuture.supplyAsync(dataPayloadSupplier, executor)
-                                    .thenComposeAsync(dataPayload ->
-                                                    selectValidation(validationConfig)
-                                                            .validateFeatureEventData(featureThingModel,
-                                                                    featureId, messageSubject, dataPayload,
-                                                                    resourcePath, context
-                                                            ),
-                                            executor
-                                    );
-                    return validateWithAlternatives(
-                            fetchResolveAndValidateWith(
-                                    Optional.ofNullable(featureDefinition)
-                                            .map(FeatureDefinition::getFirstIdentifier).orElse(null),
-                                    dittoHeaders, validation
-                            ),
-                            validationConfig, context, "validateFeatureEventData",
-                            againstAlternativeFeatureSubmodel(featureId, context,
-                                    (alternativeThingModel, featureThingModels, alternativeFeatureThingModel) ->
-                                            validation.apply(alternativeFeatureThingModel)
-                            )
-                    );
-                })
+                .map(validationConfig -> fetchResolveAndValidateWith(
+                                Optional.ofNullable(featureDefinition).map(FeatureDefinition::getFirstIdentifier).orElse(null),
+                                dittoHeaders, featureThingModel ->
+                                        CompletableFuture.supplyAsync(dataPayloadSupplier, executor)
+                                                .thenComposeAsync(dataPayload ->
+                                                                selectValidation(validationConfig)
+                                                                        .validateFeatureEventData(featureThingModel, featureId,
+                                                                                messageSubject, dataPayload, resourcePath, context
+                                                                        ),
+                                                        executor
+                                                )
+                        )
+                                .handleAsync(
+                                        applyLogingErrorOnlyStrategy(validationConfig, context, "validateFeatureEventData"),
+                                        executor
+                                )
+                )
                 .orElseGet(DefaultWotThingModelValidator::success);
     }
 
@@ -937,6 +920,18 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
             final String loggingHintSource,
             final Function<ThingModel, CompletionStage<Void>> alternativeThingModelValidation
     ) {
+        return validateWithAlternatives(primaryValidation, validationConfig, context, loggingHintSource, false,
+                alternativeThingModelValidation);
+    }
+
+    // a write which changes a definition must conform to the new definition itself
+    private CompletionStage<Void> validateWithAlternatives(final CompletionStage<Void> primaryValidation,
+            final TmValidationConfig validationConfig,
+            final ValidationContext context,
+            final String loggingHintSource,
+            final boolean changesDefinition,
+            final Function<ThingModel, CompletionStage<Void>> alternativeThingModelValidation
+    ) {
         return primaryValidation
                 .exceptionallyComposeAsync(primaryError -> {
                     final Throwable cause = unwrapCompletionException(primaryError);
@@ -944,7 +939,8 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                             .stream()
                             .filter(alternative -> !alternative.equals(context.thingDefinition()))
                             .toList();
-                    if (cause instanceof WotThingModelPayloadValidationException && !alternatives.isEmpty()) {
+                    if (cause instanceof WotThingModelPayloadValidationException && !changesDefinition &&
+                            !alternatives.isEmpty()) {
                         return validateAgainstAlternative(alternatives, 0, primaryError, context,
                                 loggingHintSource, alternativeThingModelValidation);
                     } else {
@@ -982,6 +978,15 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
             final ValidationContext context,
             final AlternativeFeatureValidation alternativeFeatureValidation
     ) {
+        return againstAlternativeFeatureSubmodel(featureId, context, alternativeFeatureValidation,
+                () -> featureNotModeledInAlternative(featureId, context));
+    }
+
+    private Function<ThingModel, CompletionStage<Void>> againstAlternativeFeatureSubmodel(final String featureId,
+            final ValidationContext context,
+            final AlternativeFeatureValidation alternativeFeatureValidation,
+            final Supplier<CompletionStage<Void>> featureNotModeled
+    ) {
         return alternativeThingModel ->
                 thingModelResolver.resolveThingModelSubmodels(alternativeThingModel, context.dittoHeaders())
                         .thenComposeAsync(subModels -> {
@@ -990,7 +995,7 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                             return Optional.ofNullable(featureThingModels.get(featureId))
                                     .map(featureThingModel -> alternativeFeatureValidation.validate(
                                             alternativeThingModel, featureThingModels, featureThingModel))
-                                    .orElseGet(() -> featureNotModeledInAlternative(featureId, context));
+                                    .orElseGet(featureNotModeled);
                         }, executor);
     }
 
@@ -1194,8 +1199,7 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
             return success();
         }
         final Set<JsonPointer> affectedLeaves = calculateLeaves(JsonPointer.empty(), mergePatch);
-        if (affectsWholeThingOrAllFeatures(affectedLeaves) ||
-                isDefinitionChangedByMerge(affectedLeaves, mergePatch, thing)) {
+        if (affectsWholeThingOrAllFeatures(affectedLeaves)) {
             return doValidateThing(thingDefinition, thingModel, thing, context, validationConfig);
         }
 
@@ -1259,16 +1263,14 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                             changedPart, context));
         }
 
-        if (changedPart.getLevelCount() == 1) {
-            return doValidateFeatures(subModels, thing.getFeatures().orElse(null), JsonPointer.empty(), context,
-                    validationConfig);
-        }
         final String featureId = changedPart.get(1).orElseThrow().toString();
         final ThingModel featureThingModel = featureThingModels.get(featureId);
-        if (featureThingModel == null) {
-            return featureNotModeledInAlternative(featureId, context);
-        }
         final Optional<Feature> feature = thing.getFeatures().flatMap(features -> features.getFeature(featureId));
+        if (featureThingModel == null) {
+            // a Feature which the alternative does not model may be deleted
+            return changedPart.getLevelCount() == 2 && feature.isEmpty() ? success() :
+                    featureNotModeledInAlternative(featureId, context);
+        }
         if (changedPart.getLevelCount() == 2) {
             return feature
                     .map(f -> validation.validateFeature(featureThingModel, f, changedPart, context))
@@ -1298,6 +1300,29 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
 
     private static boolean isFeatureDesiredProperties(final JsonKey key) {
         return Feature.JsonFields.DESIRED_PROPERTIES.getPointer().getRoot().orElseThrow().equals(key);
+    }
+
+    private static boolean changesDefinition(@Nullable final Object previousDefinition,
+            @Nullable final Object newDefinition) {
+        return newDefinition != null && !newDefinition.equals(previousDefinition);
+    }
+
+    private static boolean setsDefinition(final MergeThing mergeThing) {
+        final JsonValue mergePatch = toMergePatch(mergeThing.getResourcePath(),
+                mergeThing.getEntity().orElseGet(mergeThing::getValue));
+        if (isEmptyObject(mergePatch)) {
+            return false;
+        }
+        return calculateLeaves(JsonPointer.empty(), mergePatch).stream()
+                .anyMatch(leaf -> leaf.equals(Thing.JsonFields.DEFINITION.getPointer()) || isFeatureDefinitionLeaf(leaf));
+    }
+
+    private static boolean isFeatureDefinitionLeaf(final JsonPointer leaf) {
+        return leaf.getLevelCount() == 3 &&
+                leaf.getRoot().filter(Thing.JsonFields.FEATURES.getPointer().getRoot().orElseThrow()::equals)
+                        .isPresent() &&
+                leaf.get(2).filter(Feature.JsonFields.DEFINITION.getPointer().getRoot().orElseThrow()::equals)
+                        .isPresent();
     }
 
     private static boolean isDefinitionChangedByMerge(final Set<JsonPointer> affectedLeaves,
