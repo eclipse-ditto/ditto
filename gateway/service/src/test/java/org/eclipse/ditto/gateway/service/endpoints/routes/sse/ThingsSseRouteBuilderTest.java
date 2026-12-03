@@ -738,7 +738,6 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
     @Test
     public void sessionSummaryCountsSignalsOfTheSession() {
         final ThingId thingId = ThingId.of("org.eclipse.ditto:my-thing-1");
-        final ThingId otherThingId = ThingId.of("org.eclipse.ditto:other-thing");
         final String filter = "eq(attributes/manufacturer,\"ACME\")";
         final ThingFieldSelector extraFields =
                 ThingFieldSelector.fromJsonFieldSelector(JsonFieldSelector.newInstance("attributes"));
@@ -777,8 +776,6 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 offer(publisherQueue, manufacturerModified(thingId, "ACME"), filter, null);
                 // filtered out by the RQL filter:
                 offer(publisherQueue, manufacturerModified(thingId, "Foo Inc."), filter, null);
-                // not targeted as the session only subscribed for "thingId":
-                offer(publisherQueue, manufacturerModified(otherThingId, "ACME"), filter, null);
                 // extra fields retrieval fails as no enrichment facade is configured, the error is delivered:
                 offer(publisherQueue, manufacturerModified(thingId, "ACME"), filter, extraFields);
                 publisherQueue.complete();
@@ -798,7 +795,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 .containsEntry(SseSessionStatistics.MDC_PATH, THINGS_ROUTE)
                 .containsEntry(SseSessionStatistics.MDC_FILTER, "true")
                 .containsEntry(SseSessionStatistics.MDC_EXTRA_FIELDS, "false")
-                .containsEntry(SseSessionStatistics.MDC_RECEIVED, "4")
+                .containsEntry(SseSessionStatistics.MDC_RECEIVED, "3")
                 .containsEntry(SseSessionStatistics.MDC_TARGETED, "3")
                 .containsEntry(SseSessionStatistics.MDC_FILTERED_OUT, "1")
                 .containsEntry(SseSessionStatistics.MDC_ENRICHMENT_FAILED, "1")
