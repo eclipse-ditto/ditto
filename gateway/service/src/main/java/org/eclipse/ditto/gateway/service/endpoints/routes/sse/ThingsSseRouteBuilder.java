@@ -489,8 +489,7 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                                 })
                                 .mapAsync(streamingConfig.getParallelism(), jsonifiable -> {
                                     countIfSignal(jsonifiable, sessionStatistics);
-                                    return postprocess(jsonifiable, facade, targetThingIds, namespaces, fieldPointer,
-                                            fields, sessionStatistics);
+                                    return postprocess(jsonifiable, facade, fieldPointer, fields, sessionStatistics);
                                 })
                                 .mapConcat(jsonValues -> jsonValues)
                                 .map(jsonValue -> {
@@ -596,7 +595,7 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                                         return jsonifiable.getJsonifiable() instanceof MessageCommand;
                                     })
                                     .mapAsync(streamingConfig.getParallelism(), jsonifiable ->
-                                            postprocessMessages(targetThingIds,
+                                            postprocessMessages(
                                                     (MessageCommand<?, ?>) jsonifiable.getJsonifiable(),
                                                     facade,
                                                     jsonifiable,
@@ -735,8 +734,6 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
 
     private CompletionStage<Collection<JsonValue>> postprocess(final SessionedJsonifiable jsonifiable,
             @Nullable final SignalEnrichmentFacade facade,
-            final Collection<ThingId> targetThingIds,
-            final Collection<String> namespaces,
             final JsonPointer fieldPointer,
             @Nullable final JsonFieldSelector fields,
             final SseSessionStatistics sessionStatistics) {
@@ -745,9 +742,9 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                 () -> CompletableFuture.completedFuture(Collections.emptyList());
 
         if (jsonifiable.getJsonifiable() instanceof ThingEvent<?> event) {
+            // the streaming session actor already dropped events of other thing IDs and namespaces
             final boolean isLiveEvent = StreamingType.isLiveSignal(event);
-            if (!isLiveEvent && namespaceMatches(event, namespaces) &&
-                    targetThingIdMatches(event, targetThingIds)) {
+            if (!isLiveEvent) {
                 sessionStatistics.signalTargeted();
                 return jsonifiable.getSession()
                         .map(session -> {
@@ -798,7 +795,6 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
     }
 
     private <P, M extends MessageCommand<P, ?>> CompletionStage<List<Message<P>>> postprocessMessages(
-            final List<ThingId> targetThingIds,
             final M messageCommand,
             @Nullable final SignalEnrichmentFacade facade,
             final SessionedJsonifiable jsonifiable,
@@ -806,48 +802,46 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
 
         final Supplier<CompletionStage<List<Message<P>>>> emptySupplier =
                 () -> CompletableFuture.completedFuture(List.of());
-        if (targetThingIds.contains(messageCommand.getEntityId())) {
-            sessionStatistics.signalTargeted();
-            final Optional<ReadableSignalView> readableView = PartialAccessSignalFilter.viewFor(messageCommand,
-                    jsonifiable.getSessionAuthorizationContext().orElse(null));
-            if (readableView.isEmpty()) {
-                sessionStatistics.signalFilteredOut();
-                return emptySupplier.get();
-            }
-            final ReadableSignalView view = readableView.get();
-            return jsonifiable.getSession()
-                    .map(session -> jsonifiable.retrieveExtraFields(facade, view.getSignal())
-                            .thenApply(extra ->
-                                    Optional.of(session.mergeThingWithExtra(view.getSignal(),
-                                                    view.filterThingJson(extra)))
-                                            .filter(thing -> session.matchesFilter(thing, view.getSignal()))
-                                            .map(thing -> List.of(messageCommand.getMessage()))
-                                            .orElseGet(List::of)
-                            )
-                            .exceptionally(error -> {
-                                sessionStatistics.enrichmentFailed();
-                                final var errorToReport =
-                                        DittoRuntimeException.asDittoRuntimeException(
-                                                error, t -> SignalEnrichmentFailedException.newBuilder()
-                                                        .cause(t)
-                                                        .build());
-                                jsonifiable.getSession()
-                                        .map(StreamingSession::getLogger)
-                                        .ifPresent(logger ->
-                                                logger.withCorrelationId(messageCommand)
-                                                        .warning("During extra fields retrieval in <SSE> session got " +
-                                                                        "exception <{}>: <{}> - emitting: <{}>",
-                                                                error.getClass().getSimpleName(),
-                                                                error.getMessage(),
-                                                                errorToReport
-                                                        )
-                                        );
-                                return List.of();
-                            })
-                    )
-                    .orElseGet(emptySupplier);
+        // the streaming session actor already dropped messages of other thing IDs
+        sessionStatistics.signalTargeted();
+        final Optional<ReadableSignalView> readableView = PartialAccessSignalFilter.viewFor(messageCommand,
+                jsonifiable.getSessionAuthorizationContext().orElse(null));
+        if (readableView.isEmpty()) {
+            sessionStatistics.signalFilteredOut();
+            return emptySupplier.get();
         }
-        return emptySupplier.get();
+        final ReadableSignalView view = readableView.get();
+        return jsonifiable.getSession()
+                .map(session -> jsonifiable.retrieveExtraFields(facade, view.getSignal())
+                        .thenApply(extra ->
+                                Optional.of(session.mergeThingWithExtra(view.getSignal(),
+                                                view.filterThingJson(extra)))
+                                        .filter(thing -> session.matchesFilter(thing, view.getSignal()))
+                                        .map(thing -> List.of(messageCommand.getMessage()))
+                                        .orElseGet(List::of)
+                        )
+                        .exceptionally(error -> {
+                            sessionStatistics.enrichmentFailed();
+                            final var errorToReport =
+                                    DittoRuntimeException.asDittoRuntimeException(
+                                            error, t -> SignalEnrichmentFailedException.newBuilder()
+                                                    .cause(t)
+                                                    .build());
+                            jsonifiable.getSession()
+                                    .map(StreamingSession::getLogger)
+                                    .ifPresent(logger ->
+                                            logger.withCorrelationId(messageCommand)
+                                                    .warning("During extra fields retrieval in <SSE> session got " +
+                                                                    "exception <{}>: <{}> - emitting: <{}>",
+                                                            error.getClass().getSimpleName(),
+                                                            error.getMessage(),
+                                                            errorToReport
+                                                    )
+                                    );
+                            return List.of();
+                        })
+                )
+                .orElseGet(emptySupplier);
     }
 
     private static <M> M logSummaryOnTermination(final M materializedValue, final CompletionStage<Done> done,
@@ -855,15 +849,6 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
 
         done.whenComplete((unused, error) -> sessionStatistics.logSummary(error));
         return materializedValue;
-    }
-
-    private static boolean namespaceMatches(final ThingEvent<?> event, final Collection<String> namespaces) {
-        return namespaces.isEmpty() || namespaces.contains(namespaceFromId(event));
-    }
-
-    private static boolean targetThingIdMatches(final ThingEvent<?> event,
-            final Collection<ThingId> targetThingIds) {
-        return targetThingIds.isEmpty() || targetThingIds.contains(event.getEntityId());
     }
 
     private Collection<JsonValue> toNonemptyValue(final Thing thing, final ThingEvent<?> event,
@@ -944,10 +929,6 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
     @Nullable
     private static ThingFieldSelector getFieldSelector(@Nullable final String fieldsString) {
         return fieldsString == null ? null : ThingFieldSelector.fromString(fieldsString);
-    }
-
-    private static String namespaceFromId(final ThingEvent<?> thingEvent) {
-        return thingEvent.getEntityId().getNamespace();
     }
 
     private static PartialFunction<HttpHeader, Accept> newAcceptHeaderExtractor() {
