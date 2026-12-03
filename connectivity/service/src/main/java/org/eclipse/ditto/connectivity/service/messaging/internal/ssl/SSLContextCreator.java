@@ -38,7 +38,11 @@ import org.eclipse.ditto.connectivity.service.messaging.monitoring.logs.Connecti
  */
 public final class SSLContextCreator implements CredentialsVisitor<SSLContext> {
 
-    static final String TLS12 = "TLSv1.2";
+    /**
+     * Generic protocol name of the SSL context: enables TLS 1.3 and TLS 1.2 and lets the JDK pick its defaults for
+     * the protocol versions and the key exchange groups (e.g. the hybrid post-quantum group {@code X25519MLKEM768}).
+     */
+    static final String TLS = "TLS";
 
     @Nullable private final TrustManager trustManager;
     private final ExceptionMapper exceptionMapper;
@@ -192,11 +196,11 @@ public final class SSLContextCreator implements CredentialsVisitor<SSLContext> {
     private SSLContext newTLSContext(@Nullable final KeyManager[] keyManagers,
             @Nullable final TrustManager[] trustManagers) {
         try {
-            final SSLContext sslContext = SSLContext.getInstance(TLS12);
+            final SSLContext sslContext = SSLContext.getInstance(TLS);
             sslContext.init(keyManagers, trustManagers, null);
             return sslContext;
         } catch (final NoSuchAlgorithmException | KeyManagementException e) {
-            throw exceptionMapper.fatalError("Cannot start TLS 1.2 engine")
+            throw exceptionMapper.fatalError("Cannot start TLS engine")
                     .cause(e)
                     .build();
         }
