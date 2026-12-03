@@ -52,6 +52,7 @@ import org.eclipse.ditto.things.model.Features;
 import org.eclipse.ditto.things.model.Thing;
 import org.eclipse.ditto.things.model.ThingFieldSelector;
 import org.eclipse.ditto.things.model.ThingId;
+import org.eclipse.ditto.things.model.ThingIdInvalidException;
 import org.eclipse.ditto.base.model.auth.AuthorizationContext;
 import org.eclipse.ditto.base.model.auth.AuthorizationSubject;
 import org.eclipse.ditto.base.model.headers.DittoHeaderDefinition;
@@ -205,7 +206,9 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
         executeThingsRouteTest(HttpRequest.GET(THINGS_ROUTE + "/org.eclipse.ditto:my-thing-1").addHeader(acceptHeader),
                 StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
                         AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
-                                Collections.emptySet())).build());
+                                Collections.emptySet()))
+                        .withThingIds(List.of(ThingId.of("org.eclipse.ditto:my-thing-1")))
+                        .build());
     }
 
     @Test
@@ -294,6 +297,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
                                 AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
                                         Collections.emptySet()))
+                        .withThingIds(List.of(ThingId.of("org.eclipse.ditto:my-thing-1")))
                         .withFilter(filter)
                         .build());
     }
@@ -339,6 +343,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
                                 AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
                                         Collections.emptySet()))
+                        .withThingIds(List.of(ThingId.of("org.eclipse.ditto:my-thing-1")))
                         .build());
     }
 
@@ -351,6 +356,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 StartStreaming.getBuilder(StreamingType.MESSAGES, connectionCorrelationId,
                                 AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
                                         Collections.emptySet()))
+                        .withThingIds(List.of(ThingId.of("org.eclipse.ditto:my-thing-1")))
                         .withFilter(String.format("and(eq(entity:id,'%s'),like(resource:path,'%s*'))", thingId,
                                 "/inbox/messages"))
                         .build());
@@ -365,9 +371,70 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 StartStreaming.getBuilder(StreamingType.MESSAGES, connectionCorrelationId,
                                 AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
                                         Collections.emptySet()))
+                        .withThingIds(List.of(ThingId.of("org.eclipse.ditto:my-thing-1")))
                         .withFilter(String.format("and(eq(entity:id,'%s'),eq(resource:path,'%s'))", thingId,
                                 "/inbox/messages/hello-world"))
                         .build());
+    }
+
+    @Test
+    public void getWithAcceptHeaderAndIdsParameterOpensSseConnection() {
+        final List<ThingId> thingIds =
+                List.of(ThingId.of("org.eclipse.ditto:my-thing-1"), ThingId.of("org.eclipse.ditto:my-thing-2"));
+
+        final String requestUrl = THINGS_ROUTE + "?ids=" + thingIds.get(0) + "," + thingIds.get(1);
+
+        executeThingsRouteTest(HttpRequest.GET(requestUrl).addHeader(acceptHeader),
+                StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
+                                AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
+                                        Collections.emptySet()))
+                        .withThingIds(thingIds)
+                        .build());
+    }
+
+    @Test
+    public void getWithAcceptHeaderOnSpecificThingWithCommaInItsIdOpensSseConnectionForThatThing() {
+        // ',' is allowed in thing names - the thing ID of the path must not be split like the "ids" parameter
+        final ThingId thingId = ThingId.of("org.eclipse.ditto:my-thing-1,org.eclipse.ditto:my-thing-2");
+
+        executeThingsRouteTest(HttpRequest.GET(THINGS_ROUTE + "/" + thingId).addHeader(acceptHeader),
+                StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
+                                AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
+                                        Collections.emptySet()))
+                        .withThingIds(List.of(thingId))
+                        .build());
+    }
+
+    @Test
+    public void getWithAcceptHeaderOnSpecificThingWithCommaInItsNameOpensSseConnection() {
+        final ThingId thingId = ThingId.of("org.eclipse.ditto:my,thing");
+
+        executeThingsRouteTest(HttpRequest.GET(THINGS_ROUTE + "/" + thingId).addHeader(acceptHeader),
+                StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
+                                AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
+                                        Collections.emptySet()))
+                        .withThingIds(List.of(thingId))
+                        .build());
+    }
+
+    @Test
+    public void getHistoryWithAcceptHeaderWithoutThingIdFails() {
+        underTest.run(HttpRequest.GET(THINGS_ROUTE + "?from-historical-revision=1").addHeader(acceptHeader))
+                .assertStatusCode(StatusCodes.BAD_REQUEST);
+        underTest.run(HttpRequest.GET(THINGS_ROUTE + "?from-historical-timestamp=2026-01-01T00:00:00Z")
+                        .addHeader(acceptHeader))
+                .assertStatusCode(StatusCodes.BAD_REQUEST);
+    }
+
+    @Test
+    public void getHistoryWithAcceptHeaderForSeveralThingIdsFails() {
+        final String requestUrl = THINGS_ROUTE + "?ids=org.eclipse.ditto:my-thing-1,org.eclipse.ditto:my-thing-2" +
+                "&from-historical-revision=1";
+
+        final TestRouteResult result = underTest.run(HttpRequest.GET(requestUrl).addHeader(acceptHeader));
+
+        result.assertStatusCode(StatusCodes.BAD_REQUEST);
+        assertThat(result.entityString()).contains(ThingIdInvalidException.ERROR_CODE);
     }
 
     @Test
@@ -671,7 +738,6 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
     @Test
     public void sessionSummaryCountsSignalsOfTheSession() {
         final ThingId thingId = ThingId.of("org.eclipse.ditto:my-thing-1");
-        final ThingId otherThingId = ThingId.of("org.eclipse.ditto:other-thing");
         final String filter = "eq(attributes/manufacturer,\"ACME\")";
         final ThingFieldSelector extraFields =
                 ThingFieldSelector.fromJsonFieldSelector(JsonFieldSelector.newInstance("attributes"));
@@ -704,12 +770,12 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue =
                         receivedConnect.getEventAndResponsePublisher();
 
+                // no signal, so not received:
+                offerSessioned(publisherQueue, SessionedSignals.subscriptionConfirmation(StreamingType.EVENTS));
                 // delivered:
                 offer(publisherQueue, manufacturerModified(thingId, "ACME"), filter, null);
                 // filtered out by the RQL filter:
                 offer(publisherQueue, manufacturerModified(thingId, "Foo Inc."), filter, null);
-                // not targeted as the session only subscribed for "thingId":
-                offer(publisherQueue, manufacturerModified(otherThingId, "ACME"), filter, null);
                 // extra fields retrieval fails as no enrichment facade is configured, the error is delivered:
                 offer(publisherQueue, manufacturerModified(thingId, "ACME"), filter, extraFields);
                 publisherQueue.complete();
@@ -729,7 +795,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 .containsEntry(SseSessionStatistics.MDC_PATH, THINGS_ROUTE)
                 .containsEntry(SseSessionStatistics.MDC_FILTER, "true")
                 .containsEntry(SseSessionStatistics.MDC_EXTRA_FIELDS, "false")
-                .containsEntry(SseSessionStatistics.MDC_RECEIVED, "4")
+                .containsEntry(SseSessionStatistics.MDC_RECEIVED, "3")
                 .containsEntry(SseSessionStatistics.MDC_TARGETED, "3")
                 .containsEntry(SseSessionStatistics.MDC_FILTERED_OUT, "1")
                 .containsEntry(SseSessionStatistics.MDC_ENRICHMENT_FAILED, "1")
@@ -978,6 +1044,8 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                     .isEqualTo(expectedStartStreaming.getChangeFilter());
             assertThat(receivedStartStreaming.getNamespaces())
                     .isEqualTo(expectedStartStreaming.getNamespaces());
+            assertThat(receivedStartStreaming.getThingIds())
+                    .isEqualTo(expectedStartStreaming.getThingIds());
             assertThat(receivedStartStreaming.getStreamingType())
                     .isEqualTo(expectedStartStreaming.getStreamingType());
 

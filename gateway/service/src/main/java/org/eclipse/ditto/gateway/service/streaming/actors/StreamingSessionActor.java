@@ -349,6 +349,9 @@ final class StreamingSessionActor extends AbstractActorWithTimers {
 
     private Receive createOutgoingSignalBehavior() {
         final PartialFunction<Object, Object> setCorrelationIdAndStartAckForwarder = new PFBuilder<>()
+                // drop signals of other things or namespaces before any work is done for them, e.g. starting an
+                // acknowledgement forwarder
+                .match(Signal.class, this::isNotTargetedBySession, signal -> Done.getInstance())
                 .match(Signal.class, this::startAckForwarder)
                 .match(DittoRuntimeException.class, x -> x)
                 .build();
@@ -399,6 +402,7 @@ final class StreamingSessionActor extends AbstractActorWithTimers {
                     final var session = StreamingSession.of(
                             streamPersistedEvents.getEntityId() instanceof NamespacedEntityId nsEid ?
                                     List.of(nsEid.getNamespace()) : List.of(),
+                            Set.of(),
                             null,
                             null,
                             null,
@@ -455,8 +459,9 @@ final class StreamingSessionActor extends AbstractActorWithTimers {
                         eventAndResponsePublisher.offer(SessionedJsonifiable.error(e));
                         return;
                     }
-                    final var session = StreamingSession.of(startStreaming.getNamespaces(), criteria,
-                            changeCriteria, startStreaming.getExtraFields().orElse(null), getSelf(), logger);
+                    final var session = StreamingSession.of(startStreaming.getNamespaces(),
+                            startStreaming.getThingIds(), criteria, changeCriteria,
+                            startStreaming.getExtraFields().orElse(null), getSelf(), logger);
                     streamingSessions.put(startStreaming.getStreamingType(), session);
 
                     logger.debug("Got 'StartStreaming' message in <{}> session, subscribing for <{}> in Cluster ...",
@@ -742,13 +747,34 @@ final class StreamingSessionActor extends AbstractActorWithTimers {
             // recipients of policy announcements are authorized because the affected subjects are the pubsub topics
             return true;
         } else {
+            // the session's thing IDs and namespaces were already checked by isNotTargetedBySession
             final var headers = signal.getDittoHeaders();
-            final boolean isAuthorizedToRead = authorizationContext.isAuthorized(headers.getReadGrantedSubjects(),
-                    headers.getReadRevokedSubjects());
-            final boolean matchesNamespace = matchesNamespaces(signal, session);
-            final boolean namespaceAccessible = isNamespaceAccessible(signal);
-            return isAuthorizedToRead && matchesNamespace && namespaceAccessible;
+            return authorizationContext.isAuthorized(headers.getReadGrantedSubjects(),
+                    headers.getReadRevokedSubjects()) &&
+                    isNamespaceAccessible(signal);
         }
+    }
+
+    /**
+     * Determines whether an outgoing signal can be dropped right away, because the session it would be published in
+     * does not exist or is restricted to other thing IDs or namespaces.
+     * Done before the acknowledgement forwarder is started, so that signals of other things cost as little as possible.
+     *
+     * @param signal the outgoing signal.
+     * @return {@code true} if the signal would never be published.
+     */
+    private boolean isNotTargetedBySession(final Signal<?> signal) {
+        if (signal instanceof CommandResponse || signal instanceof SubscriptionEvent ||
+                signal instanceof StreamingSubscriptionEvent) {
+            // not published in a streaming session
+            return false;
+        }
+        final var streamingType = determineStreamingType(signal);
+        if (streamingType == StreamingType.POLICY_ANNOUNCEMENTS) {
+            return false;
+        }
+        @Nullable final var session = streamingSessions.get(streamingType);
+        return null == session || !session.matchesThingIds(signal) || !matchesNamespaces(signal, session);
     }
 
     private void startSessionTimeout(final Instant sessionExpirationTime) {
