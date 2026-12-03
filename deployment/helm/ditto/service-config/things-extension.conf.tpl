@@ -183,7 +183,7 @@ ditto {
             {{- if eq (kindOf $configOverridesValue) "slice" }}
               {{$configOverridesKey}} = [
               {{- range $configOverridesListValue := $configOverridesValue }}
-                "{{$configOverridesListValue}}"
+                {{ $configOverridesListValue | quote }}
               {{- end }}
               ]
             {{- else if eq (kindOf $configOverridesValue) "map" }}
