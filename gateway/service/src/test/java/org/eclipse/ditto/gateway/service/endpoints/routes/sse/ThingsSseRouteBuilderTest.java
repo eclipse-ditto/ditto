@@ -52,6 +52,7 @@ import org.eclipse.ditto.things.model.Features;
 import org.eclipse.ditto.things.model.Thing;
 import org.eclipse.ditto.things.model.ThingFieldSelector;
 import org.eclipse.ditto.things.model.ThingId;
+import org.eclipse.ditto.things.model.ThingIdInvalidException;
 import org.eclipse.ditto.base.model.auth.AuthorizationContext;
 import org.eclipse.ditto.base.model.auth.AuthorizationSubject;
 import org.eclipse.ditto.base.model.headers.DittoHeaderDefinition;
@@ -388,6 +389,51 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
     }
 
     @Test
+    public void getWithAcceptHeaderOnSpecificThingWithCommaInItsIdOpensSseConnectionForThatThing() {
+        // ',' is allowed in thing names - the thing ID of the path must not be split like the "ids" parameter
+        final ThingId thingId = ThingId.of("org.eclipse.ditto:my-thing-1,org.eclipse.ditto:my-thing-2");
+
+        executeThingsRouteTest(HttpRequest.GET(THINGS_ROUTE + "/" + thingId).addHeader(acceptHeader),
+                StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
+                                AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
+                                        Collections.emptySet()))
+                        .withThingIds(List.of(thingId))
+                        .build());
+    }
+
+    @Test
+    public void getWithAcceptHeaderOnSpecificThingWithCommaInItsNameOpensSseConnection() {
+        final ThingId thingId = ThingId.of("org.eclipse.ditto:my,thing");
+
+        executeThingsRouteTest(HttpRequest.GET(THINGS_ROUTE + "/" + thingId).addHeader(acceptHeader),
+                StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
+                                AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
+                                        Collections.emptySet()))
+                        .withThingIds(List.of(thingId))
+                        .build());
+    }
+
+    @Test
+    public void getHistoryWithAcceptHeaderWithoutThingIdFails() {
+        underTest.run(HttpRequest.GET(THINGS_ROUTE + "?from-historical-revision=1").addHeader(acceptHeader))
+                .assertStatusCode(StatusCodes.BAD_REQUEST);
+        underTest.run(HttpRequest.GET(THINGS_ROUTE + "?from-historical-timestamp=2026-01-01T00:00:00Z")
+                        .addHeader(acceptHeader))
+                .assertStatusCode(StatusCodes.BAD_REQUEST);
+    }
+
+    @Test
+    public void getHistoryWithAcceptHeaderForSeveralThingIdsFails() {
+        final String requestUrl = THINGS_ROUTE + "?ids=org.eclipse.ditto:my-thing-1,org.eclipse.ditto:my-thing-2" +
+                "&from-historical-revision=1";
+
+        final TestRouteResult result = underTest.run(HttpRequest.GET(requestUrl).addHeader(acceptHeader));
+
+        result.assertStatusCode(StatusCodes.BAD_REQUEST);
+        assertThat(result.entityString()).contains(ThingIdInvalidException.ERROR_CODE);
+    }
+
+    @Test
     public void getWithAcceptHeaderAndNamespacesParameterOpensSseConnection() {
         final Collection<String> namespaces = Lists.list("john", "frum", "tanna");
 
@@ -653,6 +699,8 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue =
                         receivedConnect.getEventAndResponsePublisher();
 
+                // no signal, so not received:
+                offerSessioned(publisherQueue, SessionedSignals.subscriptionConfirmation(StreamingType.EVENTS));
                 // delivered:
                 offer(publisherQueue, manufacturerModified(thingId, "ACME"), filter, null);
                 // filtered out by the RQL filter:
