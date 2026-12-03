@@ -21,6 +21,7 @@ import org.apache.pekko.actor.ActorRef;
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
 import org.eclipse.ditto.base.model.signals.Signal;
 import org.eclipse.ditto.internal.utils.pekko.logging.ThreadSafeDittoLoggingAdapter;
+import org.eclipse.ditto.internal.utils.pubsub.StreamingType;
 import org.eclipse.ditto.things.model.ThingFieldSelector;
 import org.mockito.Mockito;
 
@@ -91,6 +92,16 @@ public final class SessionedSignals {
                 streamingSessionActor,
                 Mockito.mock(ThreadSafeDittoLoggingAdapter.class, Mockito.RETURNS_SELF));
         return SessionedJsonifiable.signal(signal, sessionHeaders, session);
+    }
+
+    /**
+     * Creates the confirmation of a streaming session's subscription, which is no signal.
+     *
+     * @param streamingType the subscribed streaming type.
+     * @return the sessioned subscription confirmation.
+     */
+    public static SessionedJsonifiable subscriptionConfirmation(final StreamingType streamingType) {
+        return SessionedJsonifiable.ack(streamingType, true, "test-connection");
     }
 
 }

@@ -35,6 +35,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
@@ -73,6 +74,7 @@ import org.eclipse.ditto.base.model.headers.DittoHeaders;
 import org.eclipse.ditto.base.model.headers.translator.HeaderTranslator;
 import org.eclipse.ditto.base.model.json.JsonSchemaVersion;
 import org.eclipse.ditto.base.model.signals.FeatureToggle;
+import org.eclipse.ditto.base.model.signals.Signal;
 import org.eclipse.ditto.base.model.signals.commands.streaming.SubscribeForPersistedEvents;
 import org.eclipse.ditto.base.service.UriEncoding;
 import org.eclipse.ditto.gateway.api.NamespaceNotAccessibleException;
@@ -121,6 +123,7 @@ import org.eclipse.ditto.things.model.Thing;
 import org.eclipse.ditto.things.model.ThingConstants;
 import org.eclipse.ditto.things.model.ThingFieldSelector;
 import org.eclipse.ditto.things.model.ThingId;
+import org.eclipse.ditto.things.model.ThingIdInvalidException;
 import org.eclipse.ditto.things.model.signals.events.ThingEvent;
 
 import com.typesafe.config.Config;
@@ -312,12 +315,14 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                     rawPathPrefix(PathMatchers.slash().concat(PathMatchers.segment()), thingId ->
                             parameterMap(parameters -> {
                                 final Map<String, String> params = new HashMap<>(parameters);
-                                params.put(ThingsParameter.IDS.toString(), thingId);
+                                // the thing ID of the path may contain ',' - it must not be split like "ids"
+                                final List<ThingId> targetThingIds = List.of(ThingId.of(thingId));
 
                                 return concat(
                                         // /things/<thingId>
                                         pathEndOrSingleSlash(() ->
-                                                createSseRoute(ctx, dhcs, JsonPointer.empty(), params)
+                                                createSseRoute(ctx, dhcs, JsonPointer.empty(), params,
+                                                        targetThingIds)
                                         ),
                                         // /things/<thingId>/<jsonPointer>
                                         rawPathPrefix(PathMatchers.slash()
@@ -335,7 +340,8 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                                                         params.put(PARAM_FIELDS, jsonPointerString);
                                                         return createSseRoute(ctx, dhcs,
                                                                 JsonPointer.of(jsonPointerString),
-                                                                params
+                                                                params,
+                                                                targetThingIds
                                                         );
                                                     }
                                                 }
@@ -373,17 +379,18 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
 
     private Route buildThingsSseRouteForAllThings(final RequestContext ctx,
             final CompletionStage<DittoHeaders> dittoHeaders) {
-        return parameterMap(parameters -> createSseRoute(ctx, dittoHeaders, JsonPointer.empty(), parameters));
+        return parameterMap(parameters -> createSseRoute(ctx, dittoHeaders, JsonPointer.empty(), parameters,
+                getThingIds(parameters.get(ThingsParameter.IDS.toString()))));
     }
 
     private Route createSseRoute(final RequestContext ctx, final CompletionStage<DittoHeaders> dittoHeadersStage,
             final JsonPointer fieldPointer,
-            final Map<String, String> parameters) {
+            final Map<String, String> parameters,
+            final List<ThingId> targetThingIds) {
 
         @Nullable final var filterString = parameters.get(PARAM_FILTER);
         @Nullable final var changeFilterString = parameters.get(PARAM_CHANGE_FILTER);
         final List<String> namespaces = getNamespaces(parameters.get(PARAM_NAMESPACES));
-        final List<ThingId> targetThingIds = getThingIds(parameters.get(ThingsParameter.IDS.toString()));
         @Nullable final ThingFieldSelector fields = getFieldSelector(parameters.get(PARAM_FIELDS));
         @Nullable final ThingFieldSelector extraFields = getFieldSelector(parameters.get(PARAM_EXTRA_FIELDS));
 
@@ -439,7 +446,8 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                         if (null != fromHistoricalRevision) {
                             FeatureToggle
                                     .checkHistoricalApiAccessFeatureEnabled(SubscribeForPersistedEvents.TYPE, dittoHeaders);
-                            startStreaming = SubscribeForPersistedEvents.of(targetThingIds.get(0),
+                            startStreaming = SubscribeForPersistedEvents.of(
+                                    getSingleThingIdForHistory(targetThingIds, dittoHeaders),
                                     fieldPointer,
                                     fromHistoricalRevision,
                                     null != toHistoricalRevision ? toHistoricalRevision : Long.MAX_VALUE,
@@ -448,7 +456,8 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                         } else if (null != fromHistoricalTimestamp) {
                             FeatureToggle
                                     .checkHistoricalApiAccessFeatureEnabled(SubscribeForPersistedEvents.TYPE, dittoHeaders);
-                            startStreaming = SubscribeForPersistedEvents.of(targetThingIds.get(0),
+                            startStreaming = SubscribeForPersistedEvents.of(
+                                    getSingleThingIdForHistory(targetThingIds, dittoHeaders),
                                     fieldPointer,
                                     fromHistoricalTimestamp,
                                     toHistoricalTimestamp,
@@ -496,7 +505,7 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                                     return NotUsed.getInstance();
                                 })
                                 .mapAsync(streamingConfig.getParallelism(), jsonifiable -> {
-                                    sessionStatistics.signalReceived();
+                                    countIfSignal(jsonifiable, sessionStatistics);
                                     return postprocess(jsonifiable, facade, targetThingIds, namespaces, fieldPointer,
                                             fields, sessionStatistics);
                                 })
@@ -600,7 +609,7 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                                         return NotUsed.getInstance();
                                     })
                                     .filter(jsonifiable -> {
-                                        sessionStatistics.signalReceived();
+                                        countIfSignal(jsonifiable, sessionStatistics);
                                         return jsonifiable.getJsonifiable() instanceof MessageCommand;
                                     })
                                     .mapAsync(streamingConfig.getParallelism(), jsonifiable ->
@@ -630,6 +639,18 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                         })
         ));
         return completeOKWithFuture(sseSourceStage, EventStreamMarshalling.toEventStream());
+    }
+
+    /**
+     * Counts only signals as received - the subscription confirmation and errors of the streaming session are no
+     * signals and never delivered.
+     */
+    private static void countIfSignal(final SessionedJsonifiable jsonifiable,
+            final SseSessionStatistics sessionStatistics) {
+
+        if (jsonifiable.getJsonifiable() instanceof Signal<?>) {
+            sessionStatistics.signalReceived();
+        }
     }
 
     private static Optional<Charset> determineCharsetFromContentType(final Optional<String> fullContentTypeString) {
@@ -944,6 +965,29 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
             return Arrays.asList(namespacesParameter.split(","));
         }
         return Collections.emptyList();
+    }
+
+    /**
+     * Historical events can only be streamed for a single thing.
+     *
+     * @throws ThingIdInvalidException if not exactly one thing ID was requested.
+     */
+    private static ThingId getSingleThingIdForHistory(final List<ThingId> targetThingIds,
+            final DittoHeaders dittoHeaders) {
+
+        if (targetThingIds.size() != 1) {
+            final String requestedThingIds = targetThingIds.stream()
+                    .map(String::valueOf)
+                    .collect(Collectors.joining(","));
+            throw ThingIdInvalidException.newBuilder(requestedThingIds)
+                    .message(MessageFormat.format(
+                            "Historical events can only be streamed for exactly one thing, but <{0}> thing IDs " +
+                                    "were requested.", targetThingIds.size()))
+                    .description("Stream the historical events of a thing via '/things/<thingId>'.")
+                    .dittoHeaders(dittoHeaders)
+                    .build();
+        }
+        return targetThingIds.get(0);
     }
 
     private static List<ThingId> getThingIds(@Nullable final String thingIdString) {

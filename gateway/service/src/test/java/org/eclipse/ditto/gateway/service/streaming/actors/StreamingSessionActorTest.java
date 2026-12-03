@@ -28,7 +28,9 @@ import java.util.stream.Stream;
 import javax.annotation.Nullable;
 
 import org.apache.pekko.actor.Actor;
+import org.apache.pekko.actor.ActorIdentity;
 import org.apache.pekko.actor.ActorRef;
+import org.apache.pekko.actor.Identify;
 import org.apache.pekko.actor.PoisonPill;
 import org.apache.pekko.actor.Props;
 import org.apache.pekko.stream.KillSwitch;
@@ -59,6 +61,7 @@ import org.eclipse.ditto.base.model.json.JsonSchemaVersion;
 import org.eclipse.ditto.base.model.signals.Signal;
 import org.eclipse.ditto.base.model.signals.acks.Acknowledgement;
 import org.eclipse.ditto.base.model.signals.acks.AcknowledgementCorrelationIdMissingException;
+import org.eclipse.ditto.edge.service.acknowledgements.AcknowledgementForwarderActor;
 import org.eclipse.ditto.gateway.api.GatewayServiceUnavailableException;
 import org.eclipse.ditto.gateway.api.GatewayWebsocketSessionAbortedException;
 import org.eclipse.ditto.gateway.api.GatewayWebsocketSessionClosedException;
@@ -82,6 +85,10 @@ import org.eclipse.ditto.internal.utils.tracing.DittoTracingInitResource;
 import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.jwt.model.JsonWebToken;
 import org.eclipse.ditto.jwt.model.JwtInvalidException;
+import org.eclipse.ditto.messages.model.Message;
+import org.eclipse.ditto.messages.model.MessageDirection;
+import org.eclipse.ditto.messages.model.MessageHeaders;
+import org.eclipse.ditto.messages.model.signals.commands.SendThingMessage;
 import org.eclipse.ditto.policies.model.PolicyId;
 import org.eclipse.ditto.policies.model.signals.commands.query.RetrievePolicy;
 import org.eclipse.ditto.protocol.TopicPath;
@@ -653,11 +660,85 @@ public final class StreamingSessionActorTest {
         final var requestedThingId = ThingId.of("org.eclipse.test:requested");
         subscribeForTwinEvents(underTest, null, Set.of(requestedThingId));
 
-        underTest.tell(thingDeleted(ThingId.of("org.eclipse.test:other")), ActorRef.noSender());
+        // the requested thing's event is sent first, so that a published event of the other thing would follow it
         underTest.tell(thingDeleted(requestedThingId), ActorRef.noSender());
+        underTest.tell(thingDeleted(ThingId.of("org.eclipse.test:other")), ActorRef.noSender());
 
         assertThat(sinkProbe.requestNext().getJsonifiable()).isEqualTo(thingDeleted(requestedThingId));
+        sinkProbe.request(1L);
         sinkProbe.expectNoMessage();
+    }
+
+    @Test
+    public void outgoingMessageIsOnlyPublishedForRequestedThingIds() {
+        setUpMockForTwinEventsSubscription();
+        final var underTest = actorSystemResource.newActor(getProps());
+        final var requestedThingId = ThingId.of("org.eclipse.test:requested");
+        subscribe(underTest, StreamingType.MESSAGES, Set.of(requestedThingId));
+        final var requestedMessage = sendThingMessage(requestedThingId, "requested");
+
+        underTest.tell(requestedMessage, ActorRef.noSender());
+        underTest.tell(sendThingMessage(ThingId.of("org.eclipse.test:other"), "other"), ActorRef.noSender());
+
+        assertThat(sinkProbe.requestNext().getJsonifiable())
+                .isInstanceOfSatisfying(SendThingMessage.class,
+                        message -> assertThat((CharSequence) message.getEntityId()).isEqualTo(requestedThingId));
+        sinkProbe.request(1L);
+        sinkProbe.expectNoMessage();
+    }
+
+    @Test
+    public void noAcknowledgementForwarderIsStartedForMessageOfOtherThingId() {
+        setUpMockForTwinEventsSubscription();
+        final var underTest = actorSystemResource.newActor(getProps());
+        final var requestedThingId = ThingId.of("org.eclipse.test:requested");
+        subscribe(underTest, StreamingType.MESSAGES, Set.of(requestedThingId));
+        final var otherMessage = sendThingMessage(ThingId.of("org.eclipse.test:other"), "other");
+        final var requestedMessage = sendThingMessage(requestedThingId, "requested");
+
+        underTest.tell(otherMessage, ActorRef.noSender());
+        underTest.tell(requestedMessage, ActorRef.noSender());
+        assertThat(sinkProbe.requestNext().getJsonifiable()).isInstanceOf(SendThingMessage.class);
+
+        // the requested message expects a response, so it got an acknowledgement forwarder - the dropped one did not
+        assertThat(hasAcknowledgementForwarder(underTest, requestedMessage)).isTrue();
+        assertThat(hasAcknowledgementForwarder(underTest, otherMessage)).isFalse();
+    }
+
+    @Test
+    public void noAcknowledgementForwarderIsStartedForMessageWithoutSession() {
+        setUpMockForTwinEventsSubscription();
+        final var underTest = actorSystemResource.newActor(getProps());
+        subscribeForTwinEvents(underTest);
+        final var message = sendThingMessage(ThingId.of("org.eclipse.test:thing"), "no-session");
+
+        underTest.tell(message, ActorRef.noSender());
+
+        sinkProbe.request(1L);
+        sinkProbe.expectNoMessage();
+        assertThat(hasAcknowledgementForwarder(underTest, message)).isFalse();
+    }
+
+    private boolean hasAcknowledgementForwarder(final ActorRef streamingSessionActor, final Signal<?> signal) {
+        final var testKit = actorSystemResource.newTestKit();
+        final var forwarderPath = streamingSessionActor.path()
+                .child(AcknowledgementForwarderActor.determineActorName(signal.getDittoHeaders()));
+        actorSystemResource.getActorSystem().actorSelection(forwarderPath).tell(new Identify(1), testKit.getRef());
+        return testKit.expectMsgClass(ActorIdentity.class).getActorRef().isPresent();
+    }
+
+    private static SendThingMessage<?> sendThingMessage(final ThingId thingId, final String correlationId) {
+        final var message = Message.newBuilder(MessageHeaders.newBuilder(MessageDirection.TO, thingId, "subject")
+                        .contentType("text/plain")
+                        .build())
+                .payload("payload")
+                .build();
+        return SendThingMessage.of(thingId, message, DittoHeaders.newBuilder()
+                .correlationId(correlationId)
+                .channel(TopicPath.Channel.LIVE.getName())
+                .responseRequired(true)
+                .readGrantedSubjects(List.of(AuthorizationSubject.newInstance("ditto:ditto")))
+                .build());
     }
 
     @Test
@@ -806,12 +887,22 @@ public final class StreamingSessionActorTest {
 
     private void subscribeForTwinEvents(final ActorRef underTest, @Nullable final String filter,
             final Set<ThingId> thingIds) {
+        subscribe(underTest, StreamingType.EVENTS, filter, thingIds);
+    }
+
+    private void subscribe(final ActorRef underTest, final StreamingType streamingType,
+            final Set<ThingId> thingIds) {
+        subscribe(underTest, streamingType, null, thingIds);
+    }
+
+    private void subscribe(final ActorRef underTest, final StreamingType streamingType,
+            @Nullable final String filter, final Set<ThingId> thingIds) {
         final var authorizationContext =
                 AuthorizationContext.newInstance(DittoAuthorizationContextType.PRE_AUTHENTICATED_HTTP,
                         AuthorizationSubject.newInstance("ditto:ditto"));
 
         final var startStreaming =
-                StartStreaming.getBuilder(StreamingType.EVENTS, testName.getMethodName(), authorizationContext)
+                StartStreaming.getBuilder(streamingType, testName.getMethodName(), authorizationContext)
                         .withFilter(filter)
                         .withThingIds(thingIds)
                         .build();
@@ -819,7 +910,7 @@ public final class StreamingSessionActorTest {
 
         final var sessionedJsonifiable = sinkProbe.requestNext();
 
-        assertThat(sessionedJsonifiable.getJsonifiable()).isEqualTo(new StreamingAck(StreamingType.EVENTS, true));
+        assertThat(sessionedJsonifiable.getJsonifiable()).isEqualTo(new StreamingAck(streamingType, true));
     }
 
     private Connect getConnect(final Set<AcknowledgementLabel> declaredAcks) {
