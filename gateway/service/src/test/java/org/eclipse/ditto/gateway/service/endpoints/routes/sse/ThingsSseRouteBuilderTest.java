@@ -756,6 +756,16 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
         appender.start();
         statisticsLogger.addAppender(appender);
         statisticsLogger.setLevel(Level.INFO);
+        // see offerSessioned: build the sessioned signals before the SSE stream is opened
+        final List<SessionedJsonifiable> sessionedJsonifiables = List.of(
+                // no signal, so not received:
+                SessionedSignals.subscriptionConfirmation(StreamingType.EVENTS),
+                // delivered:
+                sessioned(manufacturerModified(thingId, "ACME"), filter, null),
+                // filtered out by the RQL filter:
+                sessioned(manufacturerModified(thingId, "Foo Inc."), filter, null),
+                // extra fields retrieval fails as no enrichment facade is configured, the error is delivered:
+                sessioned(manufacturerModified(thingId, "ACME"), filter, extraFields));
         try {
             new TestKit(actorSystem) {{
                 final TestRouteResult routeResult = underTest.run(HttpRequest.GET(requestUrl).addHeader(acceptHeader));
@@ -770,14 +780,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue =
                         receivedConnect.getEventAndResponsePublisher();
 
-                // no signal, so not received:
-                offerSessioned(publisherQueue, SessionedSignals.subscriptionConfirmation(StreamingType.EVENTS));
-                // delivered:
-                offer(publisherQueue, manufacturerModified(thingId, "ACME"), filter, null);
-                // filtered out by the RQL filter:
-                offer(publisherQueue, manufacturerModified(thingId, "Foo Inc."), filter, null);
-                // extra fields retrieval fails as no enrichment facade is configured, the error is delivered:
-                offer(publisherQueue, manufacturerModified(thingId, "ACME"), filter, extraFields);
+                sessionedJsonifiables.forEach(sessioned -> offerSessioned(publisherQueue, sessioned));
                 publisherQueue.complete();
                 routeTestAssertions.join();
 
@@ -840,6 +843,11 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
         final AttributesModified rev4 = AttributesModified.of(thingId,
                 Attributes.newBuilder().set("pub", "p2").set("secret", "s2").build(), 4L, null, partialForCarol,
                 null);
+        // see offerSessioned: build the sessioned signals before the SSE stream is opened
+        final List<SessionedJsonifiable> sessionedJsonifiables = List.of(
+                SessionedSignals.of(rev3, carolSessionHeaders, null, extraFields),
+                SessionedSignals.of(rev4, carolSessionHeaders, "eq(attributes/secret,\"s2\")", extraFields),
+                SessionedSignals.of(rev4, carolSessionHeaders, "eq(attributes/pub,\"p2\")", extraFields));
 
         final AtomicReference<String> entity = new AtomicReference<>();
         new TestKit(actorSystem) {{
@@ -856,11 +864,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
             final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue =
                     receivedConnect.getEventAndResponsePublisher();
 
-            offerSessioned(publisherQueue, SessionedSignals.of(rev3, carolSessionHeaders, null, extraFields));
-            offerSessioned(publisherQueue, SessionedSignals.of(rev4, carolSessionHeaders,
-                    "eq(attributes/secret,\"s2\")", extraFields));
-            offerSessioned(publisherQueue, SessionedSignals.of(rev4, carolSessionHeaders,
-                    "eq(attributes/pub,\"p2\")", extraFields));
+            sessionedJsonifiables.forEach(sessioned -> offerSessioned(publisherQueue, sessioned));
             publisherQueue.complete();
             routeTestAssertions.join();
         }};
@@ -903,6 +907,11 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
         appender.start();
         statisticsLogger.addAppender(appender);
         statisticsLogger.setLevel(Level.INFO);
+        // see offerSessioned: build the sessioned signals before the SSE stream is opened
+        final List<SessionedJsonifiable> sessionedJsonifiables = List.of(
+                SessionedSignals.of(secretDeleted, sessionHeaders, null, null),
+                SessionedSignals.of(secretModified, sessionHeaders, null, null),
+                SessionedSignals.of(pubModified, sessionHeaders, null, null));
         final AtomicReference<String> entity = new AtomicReference<>();
         try {
             new TestKit(actorSystem) {{
@@ -919,9 +928,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue =
                         receivedConnect.getEventAndResponsePublisher();
 
-                offerSessioned(publisherQueue, SessionedSignals.of(secretDeleted, sessionHeaders, null, null));
-                offerSessioned(publisherQueue, SessionedSignals.of(secretModified, sessionHeaders, null, null));
-                offerSessioned(publisherQueue, SessionedSignals.of(pubModified, sessionHeaders, null, null));
+                sessionedJsonifiables.forEach(sessioned -> offerSessioned(publisherQueue, sessioned));
                 publisherQueue.complete();
                 routeTestAssertions.join();
 
@@ -960,6 +967,12 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 Attributes.newBuilder().set("pub", "p1").set("secret", "s").build(), 2L, null, revokedForGroupX, null);
         final AttributesModified rev3 = AttributesModified.of(thingId,
                 Attributes.newBuilder().set("pub", "p2").set("secret", "s").build(), 3L, null, revokedForGroupX, null);
+        // see offerSessioned: build the sessioned signals before the SSE stream is opened
+        final List<SessionedJsonifiable> sessionedJsonifiables = List.of(
+                SessionedSignals.of(rev2, sessionHeaders, null, "eq(attributes/secret,\"s\")", null,
+                        ActorRef.noSender()),
+                SessionedSignals.of(rev3, sessionHeaders, null, "eq(attributes/pub,\"p2\")", null,
+                        ActorRef.noSender()));
 
         final AtomicReference<String> entity = new AtomicReference<>();
         new TestKit(actorSystem) {{
@@ -976,10 +989,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
             final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue =
                     receivedConnect.getEventAndResponsePublisher();
 
-            offerSessioned(publisherQueue, SessionedSignals.of(rev2, sessionHeaders, null,
-                    "eq(attributes/secret,\"s\")", null, ActorRef.noSender()));
-            offerSessioned(publisherQueue, SessionedSignals.of(rev3, sessionHeaders, null,
-                    "eq(attributes/pub,\"p2\")", null, ActorRef.noSender()));
+            sessionedJsonifiables.forEach(sessioned -> offerSessioned(publisherQueue, sessioned));
             publisherQueue.complete();
             routeTestAssertions.join();
         }};
@@ -988,19 +998,21 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
         assertThat(entity.get()).doesNotContain("secret").doesNotContain("p1").contains("\"pub\":\"p2\"");
     }
 
+    /*
+     * Tests offering signals to an open SSE stream build them before the stream is opened: the first SessionedSignals
+     * built in a JVM can take more than a second (creating the first Mockito mock, initializing StreamingSession),
+     * and if no element reaches the SSE stream for a second, the route injects a keep-alive heartbeat, an empty
+     * "data:" event, which the tests would count as delivered event.
+     */
     private static void offerSessioned(final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue,
             final SessionedJsonifiable sessionedJsonifiable) {
         publisherQueue.offer(sessionedJsonifiable).toCompletableFuture().join();
     }
 
-    private void offer(final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue,
-            final ThingModified event,
-            final String filter,
+    private SessionedJsonifiable sessioned(final ThingModified event, final String filter,
             @Nullable final ThingFieldSelector extraFields) {
 
-        publisherQueue.offer(SessionedSignals.of(event, dittoHeaders, filter, extraFields))
-                .toCompletableFuture()
-                .join();
+        return SessionedSignals.of(event, dittoHeaders, filter, extraFields);
     }
 
     private static ThingModified manufacturerModified(final ThingId thingId, final String manufacturer) {
