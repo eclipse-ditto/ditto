@@ -152,6 +152,8 @@ The retry is configured under `ditto.things.timeseries.ingest-retry` of the thin
 
 `timeseries_ingest_pending_retries` shows how many batches wait for a retry. A batch dropped after its last attempt, or because `max-pending-retries` batches already wait, increments `timeseries_ingest_dropped`, tagged with the `reason` `retries_exhausted` or `retry_cap`. Raise `max-pending-retries` when the things service ingests more batches per second than it can hold for a restart of the storage; each waiting batch holds a few kilobytes of heap.
 
+When the timeseries service restarts or scales down, or a Thing's entity is passivated, the entity waits for its writes in progress before it stops, for at most `ditto.timeseries.shutdown-timeout` (default `12s`, environment variable `TIMESERIES_SHUTDOWN_TIMEOUT`). A write still running after that, or one that takes longer than the things service waits for its acknowledgement (5 seconds), is retried by the things service and may be recorded twice.
+
 ## Reading one thing
 
 ```

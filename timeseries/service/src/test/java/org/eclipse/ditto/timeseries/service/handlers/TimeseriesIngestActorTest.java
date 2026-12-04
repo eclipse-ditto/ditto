@@ -14,6 +14,7 @@ package org.eclipse.ditto.timeseries.service.handlers;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -24,10 +25,13 @@ import java.util.concurrent.CompletionStage;
 
 import org.apache.pekko.actor.ActorRef;
 import org.apache.pekko.actor.ActorSystem;
+import org.apache.pekko.actor.ReceiveTimeout;
+import org.apache.pekko.cluster.sharding.ShardRegion;
 import org.apache.pekko.testkit.javadsl.TestKit;
 import org.eclipse.ditto.base.model.common.HttpStatus;
 import org.eclipse.ditto.base.model.exceptions.DittoInternalErrorException;
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
+import org.eclipse.ditto.internal.utils.cluster.StopShardedActor;
 import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.json.JsonValue;
 import org.eclipse.ditto.things.model.ThingId;
@@ -236,6 +240,162 @@ public final class TimeseriesIngestActorTest {
         }};
     }
 
+    @Test
+    public void idleEntityStopsOnStopShardedActor() {
+        new TestKit(actorSystem) {{
+            final ActorRef ingest = startEntity(new RecordingAdapter(), ThingId.of("org.eclipse.ditto", "stop-idle"));
+            watch(ingest);
+
+            ingest.tell(new StopShardedActor(), getRef());
+
+            expectTerminated(Duration.ofSeconds(3), ingest);
+        }};
+    }
+
+    @Test
+    public void entityStopsAfterInFlightWriteIsAcknowledged() {
+        new TestKit(actorSystem) {{
+            final CompletableFuture<Void> pendingWrite = new CompletableFuture<>();
+            final ThingId tid = ThingId.of("org.eclipse.ditto", "stop-in-flight");
+            final ActorRef ingest = startEntity(new RecordingAdapter().withPendingWrite(pendingWrite), tid);
+            watch(ingest);
+
+            ingest.tell(IngestDataPoints.of(tid, sampleBatch(tid),
+                    DittoHeaders.newBuilder().correlationId("stop-in-flight").build()), getRef());
+            ingest.tell(new StopShardedActor(), getRef());
+            expectNoMessage(Duration.ofMillis(500));
+
+            pendingWrite.complete(null);
+
+            final IngestDataPointsResponse ack = expectMsgClass(IngestDataPointsResponse.class);
+            assertThat(ack.getDittoHeaders().getCorrelationId()).contains("stop-in-flight");
+            expectTerminated(Duration.ofSeconds(3), ingest);
+        }};
+    }
+
+    @Test
+    public void entityStopsAfterShutdownTimeoutWhenWriteNeverCompletes() {
+        new TestKit(actorSystem) {{
+            final ThingId tid = ThingId.of("org.eclipse.ditto", "stop-hanging");
+            final ActorRef ingest = actorSystem.actorOf(TimeseriesIngestActor.propsForTest(
+                    new RecordingAdapter().withPendingWrite(new CompletableFuture<>()), Duration.ofSeconds(3)),
+                    tid.toString());
+            watch(ingest);
+
+            ingest.tell(IngestDataPoints.of(tid, sampleBatch(tid),
+                    DittoHeaders.newBuilder().correlationId("stop-hanging").build()), getRef());
+            ingest.tell(new StopShardedActor(), getRef());
+            expectNoMessage(Duration.ofSeconds(1));
+            ingest.tell(new StopShardedActor(), getRef());
+            expectNoMessage(Duration.ofSeconds(1));
+
+            expectTerminated(Duration.ofMillis(2500), ingest);
+        }};
+    }
+
+    @Test
+    public void entityWaitsForEveryInFlightWriteBeforeStopping() {
+        new TestKit(actorSystem) {{
+            final CompletableFuture<Void> pendingWrite = new CompletableFuture<>();
+            final ThingId tid = ThingId.of("org.eclipse.ditto", "stop-two-in-flight");
+            final ActorRef ingest = startEntity(new RecordingAdapter().withPendingWrite(pendingWrite), tid);
+            watch(ingest);
+
+            ingest.tell(IngestDataPoints.of(tid, sampleBatch(tid),
+                    DittoHeaders.newBuilder().correlationId("first").build()), getRef());
+            ingest.tell(new StopShardedActor(), getRef());
+            ingest.tell(IngestDataPoints.of(tid, sampleBatch(tid),
+                    DittoHeaders.newBuilder().correlationId("second").build()), getRef());
+            expectNoMessage(Duration.ofMillis(300));
+
+            pendingWrite.complete(null);
+
+            final List<String> ackedCorrelationIds = new ArrayList<>();
+            ackedCorrelationIds.add(expectMsgClass(IngestDataPointsResponse.class)
+                    .getDittoHeaders().getCorrelationId().orElseThrow());
+            ackedCorrelationIds.add(expectMsgClass(IngestDataPointsResponse.class)
+                    .getDittoHeaders().getCorrelationId().orElseThrow());
+            assertThat(ackedCorrelationIds).containsExactlyInAnyOrder("first", "second");
+            expectTerminated(Duration.ofSeconds(3), ingest);
+        }};
+    }
+
+    @Test
+    public void failedWriteWhileStoppingIsReportedBeforeStopping() {
+        new TestKit(actorSystem) {{
+            final CompletableFuture<Void> pendingWrite = new CompletableFuture<>();
+            final ThingId tid = ThingId.of("org.eclipse.ditto", "stop-failed-write");
+            final ActorRef ingest = startEntity(new RecordingAdapter().withPendingWrite(pendingWrite), tid);
+            watch(ingest);
+
+            ingest.tell(IngestDataPoints.of(tid, sampleBatch(tid),
+                    DittoHeaders.newBuilder().correlationId("stop-failed-write").build()), getRef());
+            ingest.tell(new StopShardedActor(), getRef());
+            expectNoMessage(Duration.ofMillis(300));
+
+            pendingWrite.completeExceptionally(new RuntimeException("backend unavailable"));
+
+            final DittoInternalErrorException failure = expectMsgClass(DittoInternalErrorException.class);
+            assertThat(failure.getDittoHeaders().getCorrelationId()).contains("stop-failed-write");
+            expectTerminated(Duration.ofSeconds(3), ingest);
+        }};
+    }
+
+    @Test
+    public void retryOfInFlightBatchWhileStoppingIsAcknowledgedToTheRetry() {
+        new TestKit(actorSystem) {{
+            final CompletableFuture<Void> pendingWrite = new CompletableFuture<>();
+            final RecordingAdapter adapter = new RecordingAdapter().withPendingWrite(pendingWrite);
+            final ThingId tid = ThingId.of("org.eclipse.ditto", "stop-retry-in-flight");
+            final ActorRef ingest = startEntity(adapter, tid);
+            final TestKit retrySender = new TestKit(actorSystem);
+            watch(ingest);
+            final IngestDataPoints command = IngestDataPoints.of(tid, sampleBatch(tid),
+                    DittoHeaders.newBuilder().correlationId("stop-retry-in-flight").build());
+
+            ingest.tell(command, getRef());
+            ingest.tell(new StopShardedActor(), getRef());
+            ingest.tell(command, retrySender.getRef());
+            expectNoMessage(Duration.ofMillis(300));
+
+            pendingWrite.complete(null);
+
+            retrySender.expectMsgClass(IngestDataPointsResponse.class);
+            expectTerminated(Duration.ofSeconds(3), ingest);
+            assertThat(adapter.writtenBatches).hasSize(1);
+        }};
+    }
+
+    @Test
+    public void idleEntityPassivatesWithStopShardedActor() {
+        new TestKit(actorSystem) {{
+            final ActorRef ingest = childActorOf(TimeseriesIngestActor.propsForTest(new RecordingAdapter()),
+                    ThingId.of("org.eclipse.ditto", "passivate-idle").toString());
+
+            ingest.tell(ReceiveTimeout.getInstance(), getRef());
+
+            final ShardRegion.Passivate passivate = expectMsgClass(ShardRegion.Passivate.class);
+            assertThat(passivate.stopMessage()).isInstanceOf(StopShardedActor.class);
+        }};
+    }
+
+    @Test
+    public void entityDoesNotPassivateWhileStopping() {
+        new TestKit(actorSystem) {{
+            final ActorRef ingest = childActorOf(TimeseriesIngestActor.propsForTest(
+                    new RecordingAdapter().withPendingWrite(new CompletableFuture<>())),
+                    ThingId.of("org.eclipse.ditto", "passivate-stopping").toString());
+            final ThingId tid = ThingId.of("org.eclipse.ditto", "passivate-stopping");
+
+            ingest.tell(IngestDataPoints.of(tid, sampleBatch(tid),
+                    DittoHeaders.newBuilder().correlationId("passivate-stopping").build()), getRef());
+            ingest.tell(new StopShardedActor(), getRef());
+            ingest.tell(ReceiveTimeout.getInstance(), getRef());
+
+            expectNoMessage(Duration.ofMillis(500));
+        }};
+    }
+
     private ActorRef startEntity(final TimeseriesAdapter adapter, final ThingId thingId) {
         // Cluster sharding sets the entity actor name to the entityId; we mimic that
         // for tests so the actor's thingId is consistent with production wiring.
@@ -259,6 +419,12 @@ public final class TimeseriesIngestActorTest {
         final List<List<TimeseriesDataPoint>> writtenBatches = new ArrayList<>();
         private volatile Throwable cannedFailure = null;
         private volatile Throwable cannedQueryFailure = null;
+        private volatile CompletableFuture<Void> pendingWrite = null;
+
+        RecordingAdapter withPendingWrite(final CompletableFuture<Void> future) {
+            pendingWrite = future;
+            return this;
+        }
 
         RecordingAdapter failingWith(final Throwable t) {
             cannedFailure = t;
@@ -303,6 +469,9 @@ public final class TimeseriesIngestActorTest {
                 final CompletableFuture<Void> future = new CompletableFuture<>();
                 future.completeExceptionally(cannedFailure);
                 return future;
+            }
+            if (pendingWrite != null) {
+                return pendingWrite;
             }
             return CompletableFuture.completedFuture(null);
         }
