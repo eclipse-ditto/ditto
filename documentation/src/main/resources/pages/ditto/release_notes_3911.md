@@ -74,9 +74,9 @@ write, the connection still fails.
 #### Reject unclosed sections in `fn:format` with a configuration error
 
 PR [#2681](https://github.com/eclipse-ditto/ditto/pull/2681) fixes creating a connection with an `fn:format` template
-containing a section which is never closed, e.g. `{{ header:x | fn:format('{#a}') }}` in a header mapping or target
-address: it failed with `504` (`connectivity:connection.failed`). Such a connection is now rejected with `400`
-(`connectivity:connection.configuration.invalid`), like other invalid templates.
+containing a section which is never closed, e.g. `{% raw %}{{ header:x | fn:format('{#a}') }}{% endraw %}` in a
+header mapping or target address: it failed with `504` (`connectivity:connection.failed`). Such a connection is now
+rejected with `400` (`connectivity:connection.configuration.invalid`), like other invalid templates.
 
 
 ### Helm Chart
