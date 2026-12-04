@@ -31,6 +31,9 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
 - New `things.config.timeseries.ingestRetry` (`maxAttempts` 10, `backoff` 500ms, `maxBackoff` 30s,
   `maxPendingRetries` 20000), passed to the things service as `THINGS_TIMESERIES_INGEST_RETRY_*`: how long a batch of
   data points is retried while the timeseries service cannot store it, and how many batches may wait at once.
+- New `timeseries.config.shutdownTimeout` (default `12s`), passed to the timeseries service as
+  `TIMESERIES_SHUTDOWN_TIMEOUT`: how long a stopping Thing actor (passivation or shard hand-off) waits for its
+  in-flight writes before it stops anyway.
 
 ## [4.10.1]
 
