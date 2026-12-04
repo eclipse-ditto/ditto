@@ -15,6 +15,10 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
 
 ## [Unreleased]
 
+## [4.11.0]
+
+Bumped Ditto `appVersion` to `3.9.11`.
+
 ## [4.10.1]
 
 ### Removed
