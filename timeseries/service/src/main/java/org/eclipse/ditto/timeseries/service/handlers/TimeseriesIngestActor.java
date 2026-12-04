@@ -30,9 +30,8 @@ import java.util.concurrent.CompletionStage;
 
 import javax.annotation.Nullable;
 
-import org.apache.pekko.actor.AbstractActor;
+import org.apache.pekko.actor.AbstractActorWithTimers;
 import org.apache.pekko.actor.ActorRef;
-import org.apache.pekko.actor.PoisonPill;
 import org.apache.pekko.actor.Props;
 import org.apache.pekko.actor.ReceiveTimeout;
 import org.apache.pekko.cluster.sharding.ShardRegion;
@@ -41,6 +40,7 @@ import org.eclipse.ditto.base.model.auth.AuthorizationContext;
 import org.eclipse.ditto.base.model.exceptions.DittoInternalErrorException;
 import org.eclipse.ditto.base.model.exceptions.DittoRuntimeException;
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
+import org.eclipse.ditto.internal.utils.cluster.StopShardedActor;
 import org.eclipse.ditto.internal.utils.metrics.DittoMetrics;
 import org.eclipse.ditto.internal.utils.metrics.instruments.counter.Counter;
 import org.eclipse.ditto.internal.utils.pekko.logging.DittoDiagnosticLoggingAdapter;
@@ -129,12 +129,12 @@ import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseriesRes
  * asks the adapter for results. Authorization failures surface as
  * {@link ThingNotAccessibleException} (404-not-403).
  *
- * <h2>Passivation</h2>
- * The actor passivates after {@value #PASSIVATION_TIMEOUT_SECONDS}s of idle (no
- * in-flight writes). Cluster sharding re-creates it on the next message for this
- * Thing.
+ * <h2>Passivation and shard hand-off</h2>
+ * The actor passivates after {@value #PASSIVATION_TIMEOUT_SECONDS}s of idle. On passivation and on a shard
+ * hand-off it stops once its in-flight writes are acknowledged, at the latest after the configured shutdown
+ * timeout. Cluster sharding re-creates it, with an empty idempotency window, on the next message for this Thing.
  */
-public final class TimeseriesIngestActor extends AbstractActor {
+public final class TimeseriesIngestActor extends AbstractActorWithTimers {
 
     /**
      * Thread-safe logger for the read path: the enforcement chain
@@ -154,6 +154,8 @@ public final class TimeseriesIngestActor extends AbstractActor {
      * concern.
      */
     static final long PASSIVATION_TIMEOUT_SECONDS = 300;
+
+    public static final Duration DEFAULT_SHUTDOWN_TIMEOUT = Duration.ofSeconds(12);
 
     /**
      * Counter incremented every time {@code adapter.writeBatch} fails for a batch. Visible
@@ -222,6 +224,9 @@ public final class TimeseriesIngestActor extends AbstractActor {
      */
     private final Map<String, ActorRef> liveSenders = new HashMap<>();
 
+    private final Duration shutdownTimeout;
+    private boolean inCoordinatedShutdown;
+
     /**
      * Bounded LRU of correlation-ids whose batches have been successfully written during
      * the current actor lifetime. Covers the duplicate-on-success race where the
@@ -242,12 +247,14 @@ public final class TimeseriesIngestActor extends AbstractActor {
     private TimeseriesIngestActor(final TimeseriesAdapter adapter,
             @Nullable final ActorRef thingsShardRegion,
             @Nullable final PolicyEnforcerProvider policyEnforcerProvider,
-            final boolean simplifiedReadPermission) {
+            final boolean simplifiedReadPermission,
+            final Duration shutdownTimeout) {
         this.adapter = checkNotNull(adapter, "adapter");
         this.queryPlanner = new TimeseriesQueryPlanner(adapter);
         this.thingsShardRegion = thingsShardRegion;
         this.policyEnforcerProvider = policyEnforcerProvider;
         this.simplifiedReadPermission = simplifiedReadPermission;
+        this.shutdownTimeout = shutdownTimeout;
         // The shard-region extractor names entity actors after their entityId (the
         // ThingId). URL-decode because cluster sharding URL-encodes entity names that
         // contain reserved characters.
@@ -257,7 +264,7 @@ public final class TimeseriesIngestActor extends AbstractActor {
     /**
      * Test-only {@code Props} variant that skips authorization (read path returns adapter results
      * directly). Package-private so production wiring cannot reach it; production must use
-     * {@link #props(TimeseriesAdapter, ActorRef, PolicyEnforcerProvider, boolean)}, which requires
+     * {@link #props(TimeseriesAdapter, ActorRef, PolicyEnforcerProvider, boolean, Duration)}, which requires
      * a shard region + enforcer provider and enforces the configured read permission per resource
      * path.
      *
@@ -265,7 +272,11 @@ public final class TimeseriesIngestActor extends AbstractActor {
      * @return the props.
      */
     static Props propsForTest(final TimeseriesAdapter adapter) {
-        return Props.create(TimeseriesIngestActor.class, adapter, null, null, false);
+        return propsForTest(adapter, DEFAULT_SHUTDOWN_TIMEOUT);
+    }
+
+    static Props propsForTest(final TimeseriesAdapter adapter, final Duration shutdownTimeout) {
+        return Props.create(TimeseriesIngestActor.class, adapter, null, null, false, shutdownTimeout);
     }
 
     /**
@@ -282,17 +293,20 @@ public final class TimeseriesIngestActor extends AbstractActor {
      * {@link PolicyEnforcer} for the Thing's policy id.
      * @param simplifiedReadPermission when {@code false} the per-path enforcement check requires
      * {@link Permission#READ_TS}; when {@code true} the check requires {@link Permission#READ}.
+     * @param shutdownTimeout how long a shard hand-off waits for in-flight writes before the actor stops anyway.
      * @return the props.
      */
     public static Props props(final TimeseriesAdapter adapter,
             final ActorRef thingsShardRegion,
             final PolicyEnforcerProvider policyEnforcerProvider,
-            final boolean simplifiedReadPermission) {
+            final boolean simplifiedReadPermission,
+            final Duration shutdownTimeout) {
         return Props.create(TimeseriesIngestActor.class,
                 adapter,
                 checkNotNull(thingsShardRegion, "thingsShardRegion"),
                 checkNotNull(policyEnforcerProvider, "policyEnforcerProvider"),
-                simplifiedReadPermission);
+                simplifiedReadPermission,
+                checkNotNull(shutdownTimeout, "shutdownTimeout"));
     }
 
     @Override
@@ -306,8 +320,13 @@ public final class TimeseriesIngestActor extends AbstractActor {
         return receiveBuilder()
                 .match(IngestDataPoints.class, this::handleIngest)
                 .match(RetrieveTimeseries.class, this::handleRetrieveTimeseries)
-                .match(WriteCompleted.class, this::handleWriteCompleted)
+                .match(WriteCompleted.class, msg -> {
+                    handleWriteCompleted(msg);
+                    requeueStopIfWritesDone();
+                })
                 .match(ReceiveTimeout.class, t -> maybePassivate())
+                .match(StopShardedActor.class, this::stopShardedActor)
+                .matchEquals(Control.SHUTDOWN_TIMEOUT, this::shutdownTimeoutReached)
                 .build();
     }
 
@@ -376,12 +395,41 @@ public final class TimeseriesIngestActor extends AbstractActor {
         }
     }
 
-    private void maybePassivate() {
-        // Don't passivate while writes are in flight — the WriteCompleted callback
-        // would arrive at a stopped actor and end up in dead letters.
+    private void stopShardedActor(final StopShardedActor trigger) {
         if (liveSenders.isEmpty()) {
-            getContext().getParent().tell(new ShardRegion.Passivate(PoisonPill.getInstance()), getSelf());
+            log.debug("Stopping: no writes in flight.");
+            getContext().stop(getSelf());
+        } else {
+            if (!inCoordinatedShutdown) {
+                // start the timer only once, so that further stop messages cannot push the deadline out
+                inCoordinatedShutdown = true;
+                getTimers().startSingleTimer(Control.SHUTDOWN_TIMEOUT, Control.SHUTDOWN_TIMEOUT, shutdownTimeout);
+            }
+            log.debug("Waiting for <{}> writes before stopping", liveSenders.size());
         }
+    }
+
+    private void requeueStopIfWritesDone() {
+        if (inCoordinatedShutdown && liveSenders.isEmpty()) {
+            // messages queued behind the completed write are processed before the stop
+            getSelf().tell(new StopShardedActor(), ActorRef.noSender());
+        }
+    }
+
+    private void shutdownTimeoutReached(final Control trigger) {
+        log.warning("Shutdown timeout <{}> reached; aborting <{}> writes for thing <{}>, stopping myself",
+                shutdownTimeout, liveSenders.size(), thingId);
+        getContext().stop(getSelf());
+    }
+
+    private void maybePassivate() {
+        if (inCoordinatedShutdown) {
+            return;
+        }
+        getContext().cancelReceiveTimeout();
+        // Not PoisonPill: a batch ahead of the stop message in the mailbox still starts a write, which
+        // stopShardedActor() lets finish.
+        getContext().getParent().tell(new ShardRegion.Passivate(new StopShardedActor()), getSelf());
     }
 
     private static String correlationIdOf(final IngestDataPoints command) {
@@ -608,4 +656,9 @@ public final class TimeseriesIngestActor extends AbstractActor {
      */
     private record WriteCompleted(String correlationId, DittoHeaders headers,
                                   @Nullable Throwable failure) {}
+
+    private enum Control {
+        SHUTDOWN_TIMEOUT
+    }
+
 }

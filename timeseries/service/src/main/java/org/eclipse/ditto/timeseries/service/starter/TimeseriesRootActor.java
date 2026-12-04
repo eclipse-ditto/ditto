@@ -92,6 +92,8 @@ public final class TimeseriesRootActor extends DittoRootActor {
      */
     static final String MAX_VERIFIED_THINGS_CONFIG_PATH = "ditto.timeseries.max-verified-things";
 
+    static final String SHUTDOWN_TIMEOUT_CONFIG_PATH = "ditto.timeseries.shutdown-timeout";
+
     private final DittoDiagnosticLoggingAdapter log = DittoLoggerFactory.getDiagnosticLoggingAdapter(this);
 
     private static final Duration INIT_RETRY_MIN_DELAY = Duration.ofSeconds(1);
@@ -108,6 +110,7 @@ public final class TimeseriesRootActor extends DittoRootActor {
         // Before any side effect: a config error raised later would tear down the root actor
         // while leaving the node in the cluster.
         final int maxVerifiedThings = resolveMaxVerifiedThings(rootConfig);
+        final Duration shutdownTimeout = resolveShutdownTimeout(rootConfig);
         adapter = loadAdapter(getContext().getSystem(), rootConfig);
 
         // Closes the adapter's connection pool at SIGTERM; without it the driver's threads are
@@ -146,7 +149,7 @@ public final class TimeseriesRootActor extends DittoRootActor {
         ShardRegionCreator.start(getContext().getSystem(),
                 TimeseriesMessagingConstants.SHARD_REGION,
                 TimeseriesIngestActor.props(adapter, thingsShardRegion, policyEnforcerProvider,
-                        simplifiedReadPermission),
+                        simplifiedReadPermission, shutdownTimeout),
                 numberOfShards,
                 TimeseriesMessagingConstants.CLUSTER_ROLE);
 
@@ -233,6 +236,18 @@ public final class TimeseriesRootActor extends DittoRootActor {
             // a bound /status route.
             throw new DittoConfigError(MAX_VERIFIED_THINGS_CONFIG_PATH +
                     " must be a positive number of Things, but was <" + configured + ">.");
+        }
+        return configured;
+    }
+
+    static Duration resolveShutdownTimeout(final Config rootConfig) {
+        if (!rootConfig.hasPath(SHUTDOWN_TIMEOUT_CONFIG_PATH)) {
+            return TimeseriesIngestActor.DEFAULT_SHUTDOWN_TIMEOUT;
+        }
+        final Duration configured = rootConfig.getDuration(SHUTDOWN_TIMEOUT_CONFIG_PATH);
+        if (configured.isNegative() || configured.isZero()) {
+            throw new DittoConfigError(SHUTDOWN_TIMEOUT_CONFIG_PATH +
+                    " must be a positive duration, but was <" + configured + ">.");
         }
         return configured;
     }

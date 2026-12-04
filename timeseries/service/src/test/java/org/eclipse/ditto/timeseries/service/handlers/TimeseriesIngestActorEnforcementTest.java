@@ -282,7 +282,8 @@ public final class TimeseriesIngestActorEnforcementTest {
         // Each scenario gets a unique suffix so the test fixtures stay isolated.
         final ThingId entityId = ThingId.of("org.eclipse.ditto", "sensor-" + actorNameSuffix);
         return actorSystem.actorOf(
-                Props.create(TimeseriesIngestActor.class, adapter, thingsShard, provider, simplifiedReadPermission),
+                Props.create(TimeseriesIngestActor.class, adapter, thingsShard, provider, simplifiedReadPermission,
+                        TimeseriesIngestActor.DEFAULT_SHUTDOWN_TIMEOUT),
                 entityId.toString());
     }
 
