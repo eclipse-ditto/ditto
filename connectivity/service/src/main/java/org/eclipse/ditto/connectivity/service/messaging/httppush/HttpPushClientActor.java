@@ -12,9 +12,11 @@
  */
 package org.eclipse.ditto.connectivity.service.messaging.httppush;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.Socket;
 import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Optional;
@@ -61,6 +63,12 @@ import scala.util.Try;
 public final class HttpPushClientActor extends BaseClientActor {
 
     private static final int PROXY_CONNECT_TIMEOUT_SECONDS = 15;
+
+    /**
+     * How long to wait for a TLS 1.3 server rejecting the handshake after the client completed it, e.g. because of
+     * a missing or untrusted client certificate.
+     */
+    private static final int TLS13_SERVER_REJECTION_TIMEOUT_MILLIS = 2_000;
 
     private final HttpPushFactory factory;
     private final HttpPushConfig httpPushConfig;
@@ -206,10 +214,27 @@ public final class HttpPushClientActor extends BaseClientActor {
                     .orElse(sslContextCreator.withoutClientCertificate()).getSocketFactory();
             try (final SSLSocket socket = (SSLSocket) socketFactory.createSocket(hostWithoutLookup, port)) {
                 socket.startHandshake();
+                awaitTls13ServerRejection(socket);
                 return statusSuccessFuture("TLS connection to '%s:%d' established successfully.",
                         hostWithoutLookup, socket.getPort());
             } catch (final Exception error) {
                 return statusFailureFuture(error);
+            }
+        }
+    }
+
+    /**
+     * With TLS 1.3, the client completes its handshake before the server validated the client certificate, so a
+     * rejection only arrives as alert afterwards. Read from the socket for a short time: a timeout means the server
+     * accepted the handshake, a rejection is thrown as {@link javax.net.ssl.SSLException}.
+     */
+    private static void awaitTls13ServerRejection(final SSLSocket socket) throws IOException {
+        if ("TLSv1.3".equals(socket.getSession().getProtocol())) {
+            socket.setSoTimeout(TLS13_SERVER_REJECTION_TIMEOUT_MILLIS);
+            try {
+                socket.getInputStream().read();
+            } catch (final SocketTimeoutException e) {
+                // the server did not reject the handshake
             }
         }
     }
