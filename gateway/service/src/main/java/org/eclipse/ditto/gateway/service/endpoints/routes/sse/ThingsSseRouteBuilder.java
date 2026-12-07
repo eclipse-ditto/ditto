@@ -35,6 +35,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
@@ -67,11 +68,13 @@ import org.apache.pekko.stream.javadsl.Source;
 import org.eclipse.ditto.base.model.auth.AuthorizationContext;
 import org.eclipse.ditto.base.model.exceptions.DittoJsonException;
 import org.eclipse.ditto.base.model.exceptions.DittoRuntimeException;
+import org.eclipse.ditto.base.model.exceptions.InvalidRqlExpressionException;
 import org.eclipse.ditto.base.model.exceptions.SignalEnrichmentFailedException;
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
 import org.eclipse.ditto.base.model.headers.translator.HeaderTranslator;
 import org.eclipse.ditto.base.model.json.JsonSchemaVersion;
 import org.eclipse.ditto.base.model.signals.FeatureToggle;
+import org.eclipse.ditto.base.model.signals.Signal;
 import org.eclipse.ditto.base.model.signals.commands.streaming.SubscribeForPersistedEvents;
 import org.eclipse.ditto.base.service.UriEncoding;
 import org.eclipse.ditto.gateway.api.NamespaceNotAccessibleException;
@@ -120,6 +123,7 @@ import org.eclipse.ditto.things.model.Thing;
 import org.eclipse.ditto.things.model.ThingConstants;
 import org.eclipse.ditto.things.model.ThingFieldSelector;
 import org.eclipse.ditto.things.model.ThingId;
+import org.eclipse.ditto.things.model.ThingIdInvalidException;
 import org.eclipse.ditto.things.model.signals.events.ThingEvent;
 
 import com.typesafe.config.Config;
@@ -144,7 +148,11 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
     private static final String STREAMING_TYPE_SSE = "SSE";
     private static final String LAST_EVENT_ID_HEADER = "Last-Event-ID";
 
+    private static final QueryFilterCriteriaFactory HISTORICAL_QUERY_FILTER_CRITERIA_FACTORY =
+            QueryFilterCriteriaFactory.modelBased(RqlPredicateParser.getInstance());
+
     private static final String PARAM_FILTER = "filter";
+    private static final String PARAM_CHANGE_FILTER = "change-filter";
     private static final String PARAM_FIELDS = ThingsParameter.FIELDS.toString();
     private static final String PARAM_OPTION = "option";
     private static final String PARAM_NAMESPACES = "namespaces";
@@ -307,12 +315,14 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                     rawPathPrefix(PathMatchers.slash().concat(PathMatchers.segment()), thingId ->
                             parameterMap(parameters -> {
                                 final Map<String, String> params = new HashMap<>(parameters);
-                                params.put(ThingsParameter.IDS.toString(), thingId);
+                                // the thing ID of the path may contain ',' - it must not be split like "ids"
+                                final List<ThingId> targetThingIds = List.of(ThingId.of(thingId));
 
                                 return concat(
                                         // /things/<thingId>
                                         pathEndOrSingleSlash(() ->
-                                                createSseRoute(ctx, dhcs, JsonPointer.empty(), params)
+                                                createSseRoute(ctx, dhcs, JsonPointer.empty(), params,
+                                                        targetThingIds)
                                         ),
                                         // /things/<thingId>/<jsonPointer>
                                         rawPathPrefix(PathMatchers.slash()
@@ -330,7 +340,8 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                                                         params.put(PARAM_FIELDS, jsonPointerString);
                                                         return createSseRoute(ctx, dhcs,
                                                                 JsonPointer.of(jsonPointerString),
-                                                                params
+                                                                params,
+                                                                targetThingIds
                                                         );
                                                     }
                                                 }
@@ -368,16 +379,18 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
 
     private Route buildThingsSseRouteForAllThings(final RequestContext ctx,
             final CompletionStage<DittoHeaders> dittoHeaders) {
-        return parameterMap(parameters -> createSseRoute(ctx, dittoHeaders, JsonPointer.empty(), parameters));
+        return parameterMap(parameters -> createSseRoute(ctx, dittoHeaders, JsonPointer.empty(), parameters,
+                getThingIds(parameters.get(ThingsParameter.IDS.toString()))));
     }
 
     private Route createSseRoute(final RequestContext ctx, final CompletionStage<DittoHeaders> dittoHeadersStage,
             final JsonPointer fieldPointer,
-            final Map<String, String> parameters) {
+            final Map<String, String> parameters,
+            final List<ThingId> targetThingIds) {
 
         @Nullable final var filterString = parameters.get(PARAM_FILTER);
+        @Nullable final var changeFilterString = parameters.get(PARAM_CHANGE_FILTER);
         final List<String> namespaces = getNamespaces(parameters.get(PARAM_NAMESPACES));
-        final List<ThingId> targetThingIds = getThingIds(parameters.get(ThingsParameter.IDS.toString()));
         @Nullable final ThingFieldSelector fields = getFieldSelector(parameters.get(PARAM_FIELDS));
         @Nullable final ThingFieldSelector extraFields = getFieldSelector(parameters.get(PARAM_EXTRA_FIELDS));
 
@@ -414,6 +427,16 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                             (isHistory ? HISTORY_QUERY_FILTER_CRITERIA_FACTORY : queryFilterCriteriaFactory)
                                     .filterCriteria(filterString, dittoHeaders);
                         }
+                        if (changeFilterString != null) {
+                            queryFilterCriteriaFactory.filterCriteria(changeFilterString, dittoHeaders);
+                        }
+                        if (null != fromHistoricalRevision || null != fromHistoricalTimestamp) {
+                            validateHistoricalFilter(PARAM_FILTER, filterString, dittoHeaders);
+                            validateHistoricalFilter(PARAM_CHANGE_FILTER, changeFilterString, dittoHeaders);
+                        }
+                        // historical events are never enriched, so both filters see the same data
+                        @Nullable final String historicalFilterString =
+                                andFilters(filterString, changeFilterString);
 
                         final String connectionCorrelationId = dittoHeaders.getCorrelationId()
                                 .orElseThrow(() -> new IllegalStateException(
@@ -423,27 +446,31 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                         if (null != fromHistoricalRevision) {
                             FeatureToggle
                                     .checkHistoricalApiAccessFeatureEnabled(SubscribeForPersistedEvents.TYPE, dittoHeaders);
-                            startStreaming = SubscribeForPersistedEvents.of(targetThingIds.get(0),
+                            startStreaming = SubscribeForPersistedEvents.of(
+                                    getSingleThingIdForHistory(targetThingIds, dittoHeaders),
                                     fieldPointer,
                                     fromHistoricalRevision,
                                     null != toHistoricalRevision ? toHistoricalRevision : Long.MAX_VALUE,
-                                    filterString,
+                                    historicalFilterString,
                                     dittoHeaders);
                         } else if (null != fromHistoricalTimestamp) {
                             FeatureToggle
                                     .checkHistoricalApiAccessFeatureEnabled(SubscribeForPersistedEvents.TYPE, dittoHeaders);
-                            startStreaming = SubscribeForPersistedEvents.of(targetThingIds.get(0),
+                            startStreaming = SubscribeForPersistedEvents.of(
+                                    getSingleThingIdForHistory(targetThingIds, dittoHeaders),
                                     fieldPointer,
                                     fromHistoricalTimestamp,
                                     toHistoricalTimestamp,
-                                    filterString,
+                                    historicalFilterString,
                                     dittoHeaders);
                         } else {
                             startStreaming =
                                     StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
                                                     authorizationContext)
                                             .withNamespaces(namespaces)
+                                            .withThingIds(targetThingIds)
                                             .withFilter(filterString)
+                                            .withChangeFilter(changeFilterString)
                                             .withExtraFields(extraFields)
                                             .build();
                         }
@@ -478,9 +505,8 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                                     return NotUsed.getInstance();
                                 })
                                 .mapAsync(streamingConfig.getParallelism(), jsonifiable -> {
-                                    sessionStatistics.signalReceived();
-                                    return postprocess(jsonifiable, facade, targetThingIds, namespaces, fieldPointer,
-                                            fields, sessionStatistics);
+                                    countIfSignal(jsonifiable, sessionStatistics);
+                                    return postprocess(jsonifiable, facade, fieldPointer, fields, sessionStatistics);
                                 })
                                 .mapConcat(jsonValues -> jsonValues)
                                 .map(jsonValue -> {
@@ -564,6 +590,7 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                                                         StreamingType.MESSAGES,
                                                         connectionCorrelationId,
                                                         authorizationContext)
+                                                .withThingIds(targetThingIds)
                                                 .withFilter(MessageFormat.format("and(" +
                                                         "eq(entity:id,''{0}'')," +
                                                         "{1}" +
@@ -581,11 +608,11 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                                         return NotUsed.getInstance();
                                     })
                                     .filter(jsonifiable -> {
-                                        sessionStatistics.signalReceived();
+                                        countIfSignal(jsonifiable, sessionStatistics);
                                         return jsonifiable.getJsonifiable() instanceof MessageCommand;
                                     })
                                     .mapAsync(streamingConfig.getParallelism(), jsonifiable ->
-                                            postprocessMessages(targetThingIds,
+                                            postprocessMessages(
                                                     (MessageCommand<?, ?>) jsonifiable.getJsonifiable(),
                                                     facade,
                                                     jsonifiable,
@@ -611,6 +638,18 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                         })
         ));
         return completeOKWithFuture(sseSourceStage, EventStreamMarshalling.toEventStream());
+    }
+
+    /**
+     * Counts only signals as received - the subscription confirmation and errors of the streaming session are no
+     * signals and never delivered.
+     */
+    private static void countIfSignal(final SessionedJsonifiable jsonifiable,
+            final SseSessionStatistics sessionStatistics) {
+
+        if (jsonifiable.getJsonifiable() instanceof Signal<?>) {
+            sessionStatistics.signalReceived();
+        }
     }
 
     private static Optional<Charset> determineCharsetFromContentType(final Optional<String> fullContentTypeString) {
@@ -712,8 +751,6 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
 
     private CompletionStage<Collection<JsonValue>> postprocess(final SessionedJsonifiable jsonifiable,
             @Nullable final SignalEnrichmentFacade facade,
-            final Collection<ThingId> targetThingIds,
-            final Collection<String> namespaces,
             final JsonPointer fieldPointer,
             @Nullable final JsonFieldSelector fields,
             final SseSessionStatistics sessionStatistics) {
@@ -722,9 +759,9 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                 () -> CompletableFuture.completedFuture(Collections.emptyList());
 
         if (jsonifiable.getJsonifiable() instanceof ThingEvent<?> event) {
+            // the streaming session actor already dropped events of other thing IDs and namespaces
             final boolean isLiveEvent = StreamingType.isLiveSignal(event);
-            if (!isLiveEvent && namespaceMatches(event, namespaces) &&
-                    targetThingIdMatches(event, targetThingIds)) {
+            if (!isLiveEvent) {
                 sessionStatistics.signalTargeted();
                 return jsonifiable.getSession()
                         .map(session -> {
@@ -739,9 +776,19 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
                             }
                             final ReadableSignalView view = readableView.get();
                             final ThingEvent<?> readable = (ThingEvent<?>) view.getSignal();
+                            @Nullable final Thing changedThing;
+                            if (session.hasChangeFilter()) {
+                                changedThing = session.matchChangeFilter(readable).orElse(null);
+                                if (changedThing == null) {
+                                    sessionStatistics.signalFilteredOut();
+                                    return emptySupplier.get();
+                                }
+                            } else {
+                                changedThing = null;
+                            }
                             return jsonifiable.retrieveExtraFields(facade, readable)
-                                    .thenApply(extra -> Optional.of(
-                                                    session.mergeThingWithExtra(readable, view.filterThingJson(extra)))
+                                    .thenApply(extra -> Optional.of(session.mergeThingWithExtra(readable, changedThing,
+                                                    view.filterThingJson(extra)))
                                             .filter(thing -> {
                                                 final boolean matches = session.matchesFilter(thing, readable);
                                                 if (!matches) {
@@ -774,8 +821,38 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
         return emptySupplier.get();
     }
 
+    /**
+     * The things service evaluates the filter of historical events without placeholders and drops every event if it
+     * cannot be parsed, so a term on a placeholder is rejected here.
+     */
+    private static void validateHistoricalFilter(final String parameterName, @Nullable final String filter,
+            final DittoHeaders dittoHeaders) {
+        if (null == filter) {
+            return;
+        }
+        try {
+            HISTORICAL_QUERY_FILTER_CRITERIA_FACTORY.filterCriteria(filter, dittoHeaders);
+        } catch (final InvalidRqlExpressionException e) {
+            throw InvalidRqlExpressionException.newBuilder()
+                    .message("The '" + parameterName + "' parameter is invalid for historical events: " +
+                            e.getMessage())
+                    .description("Filtering historical events only supports terms on Thing data, not on " +
+                            "placeholders such as 'topic:action' or 'resource:path'.")
+                    .cause(e)
+                    .dittoHeaders(dittoHeaders)
+                    .build();
+        }
+    }
+
+    @Nullable
+    private static String andFilters(@Nullable final String filter, @Nullable final String changeFilter) {
+        if (filter == null) {
+            return changeFilter;
+        }
+        return changeFilter == null ? filter : "and(" + filter + "," + changeFilter + ")";
+    }
+
     private <P, M extends MessageCommand<P, ?>> CompletionStage<List<Message<P>>> postprocessMessages(
-            final List<ThingId> targetThingIds,
             final M messageCommand,
             @Nullable final SignalEnrichmentFacade facade,
             final SessionedJsonifiable jsonifiable,
@@ -783,48 +860,46 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
 
         final Supplier<CompletionStage<List<Message<P>>>> emptySupplier =
                 () -> CompletableFuture.completedFuture(List.of());
-        if (targetThingIds.contains(messageCommand.getEntityId())) {
-            sessionStatistics.signalTargeted();
-            final Optional<ReadableSignalView> readableView = PartialAccessSignalFilter.viewFor(messageCommand,
-                    jsonifiable.getSessionAuthorizationContext().orElse(null));
-            if (readableView.isEmpty()) {
-                sessionStatistics.signalFilteredOut();
-                return emptySupplier.get();
-            }
-            final ReadableSignalView view = readableView.get();
-            return jsonifiable.getSession()
-                    .map(session -> jsonifiable.retrieveExtraFields(facade, view.getSignal())
-                            .thenApply(extra ->
-                                    Optional.of(session.mergeThingWithExtra(view.getSignal(),
-                                                    view.filterThingJson(extra)))
-                                            .filter(thing -> session.matchesFilter(thing, view.getSignal()))
-                                            .map(thing -> List.of(messageCommand.getMessage()))
-                                            .orElseGet(List::of)
-                            )
-                            .exceptionally(error -> {
-                                sessionStatistics.enrichmentFailed();
-                                final var errorToReport =
-                                        DittoRuntimeException.asDittoRuntimeException(
-                                                error, t -> SignalEnrichmentFailedException.newBuilder()
-                                                        .cause(t)
-                                                        .build());
-                                jsonifiable.getSession()
-                                        .map(StreamingSession::getLogger)
-                                        .ifPresent(logger ->
-                                                logger.withCorrelationId(messageCommand)
-                                                        .warning("During extra fields retrieval in <SSE> session got " +
-                                                                        "exception <{}>: <{}> - emitting: <{}>",
-                                                                error.getClass().getSimpleName(),
-                                                                error.getMessage(),
-                                                                errorToReport
-                                                        )
-                                        );
-                                return List.of();
-                            })
-                    )
-                    .orElseGet(emptySupplier);
+        // the streaming session actor already dropped messages of other thing IDs
+        sessionStatistics.signalTargeted();
+        final Optional<ReadableSignalView> readableView = PartialAccessSignalFilter.viewFor(messageCommand,
+                jsonifiable.getSessionAuthorizationContext().orElse(null));
+        if (readableView.isEmpty()) {
+            sessionStatistics.signalFilteredOut();
+            return emptySupplier.get();
         }
-        return emptySupplier.get();
+        final ReadableSignalView view = readableView.get();
+        return jsonifiable.getSession()
+                .map(session -> jsonifiable.retrieveExtraFields(facade, view.getSignal())
+                        .thenApply(extra ->
+                                Optional.of(session.mergeThingWithExtra(view.getSignal(),
+                                                view.filterThingJson(extra)))
+                                        .filter(thing -> session.matchesFilter(thing, view.getSignal()))
+                                        .map(thing -> List.of(messageCommand.getMessage()))
+                                        .orElseGet(List::of)
+                        )
+                        .exceptionally(error -> {
+                            sessionStatistics.enrichmentFailed();
+                            final var errorToReport =
+                                    DittoRuntimeException.asDittoRuntimeException(
+                                            error, t -> SignalEnrichmentFailedException.newBuilder()
+                                                    .cause(t)
+                                                    .build());
+                            jsonifiable.getSession()
+                                    .map(StreamingSession::getLogger)
+                                    .ifPresent(logger ->
+                                            logger.withCorrelationId(messageCommand)
+                                                    .warning("During extra fields retrieval in <SSE> session got " +
+                                                                    "exception <{}>: <{}> - emitting: <{}>",
+                                                            error.getClass().getSimpleName(),
+                                                            error.getMessage(),
+                                                            errorToReport
+                                                    )
+                                    );
+                            return List.of();
+                        })
+                )
+                .orElseGet(emptySupplier);
     }
 
     private static <M> M logSummaryOnTermination(final M materializedValue, final CompletionStage<Done> done,
@@ -832,15 +907,6 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
 
         done.whenComplete((unused, error) -> sessionStatistics.logSummary(error));
         return materializedValue;
-    }
-
-    private static boolean namespaceMatches(final ThingEvent<?> event, final Collection<String> namespaces) {
-        return namespaces.isEmpty() || namespaces.contains(namespaceFromId(event));
-    }
-
-    private static boolean targetThingIdMatches(final ThingEvent<?> event,
-            final Collection<ThingId> targetThingIds) {
-        return targetThingIds.isEmpty() || targetThingIds.contains(event.getEntityId());
     }
 
     private Collection<JsonValue> toNonemptyValue(final Thing thing, final ThingEvent<?> event,
@@ -886,6 +952,29 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
         return Collections.emptyList();
     }
 
+    /**
+     * Historical events can only be streamed for a single thing.
+     *
+     * @throws ThingIdInvalidException if not exactly one thing ID was requested.
+     */
+    private static ThingId getSingleThingIdForHistory(final List<ThingId> targetThingIds,
+            final DittoHeaders dittoHeaders) {
+
+        if (targetThingIds.size() != 1) {
+            final String requestedThingIds = targetThingIds.stream()
+                    .map(String::valueOf)
+                    .collect(Collectors.joining(","));
+            throw ThingIdInvalidException.newBuilder(requestedThingIds)
+                    .message(MessageFormat.format(
+                            "Historical events can only be streamed for exactly one thing, but <{0}> thing IDs " +
+                                    "were requested.", targetThingIds.size()))
+                    .description("Stream the historical events of a thing via '/things/<thingId>'.")
+                    .dittoHeaders(dittoHeaders)
+                    .build();
+        }
+        return targetThingIds.get(0);
+    }
+
     private static List<ThingId> getThingIds(@Nullable final String thingIdString) {
         if (null != thingIdString) {
             return Stream.of(thingIdString.split(","))
@@ -898,10 +987,6 @@ public final class ThingsSseRouteBuilder extends RouteDirectives implements SseR
     @Nullable
     private static ThingFieldSelector getFieldSelector(@Nullable final String fieldsString) {
         return fieldsString == null ? null : ThingFieldSelector.fromString(fieldsString);
-    }
-
-    private static String namespaceFromId(final ThingEvent<?> thingEvent) {
-        return thingEvent.getEntityId().getNamespace();
     }
 
     private static PartialFunction<HttpHeader, Accept> newAcceptHeaderExtractor() {

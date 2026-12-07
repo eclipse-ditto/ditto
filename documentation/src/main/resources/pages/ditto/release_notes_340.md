@@ -157,7 +157,9 @@ size and follow best-practices.
 #### Addition of a benchmark tooling to run own Ditto benchmarks
 
 As part of the [Eclipse Ditto Benchmark blogpost](2023-10-09-ditto-benchmark.html) a benchmark-tool was developed and
-is now part of the Eclipse Ditto [Git repository](https://github.com/eclipse-ditto/ditto/tree/master/benchmark-tool).  
+is now part of the Eclipse Ditto [Git repository](https://github.com/eclipse-ditto/ditto/tree/3.4.0/benchmark-tool).  
+The benchmark-tool has since moved to its own repository:
+[eclipse-ditto/ditto-benchmark-tool](https://github.com/eclipse-ditto/ditto-benchmark-tool).  
 If one needs/wants to run own benchmarks, this tool can be a good starting point.
 
 #### Migration of Ditto UI to TypeScript

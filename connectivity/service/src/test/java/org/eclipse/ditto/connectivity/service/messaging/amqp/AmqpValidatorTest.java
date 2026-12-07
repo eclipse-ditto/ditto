@@ -27,6 +27,7 @@ import org.eclipse.ditto.connectivity.model.SourceBuilder;
 import org.eclipse.ditto.connectivity.model.Target;
 import org.eclipse.ditto.connectivity.model.Topic;
 import org.eclipse.ditto.connectivity.service.messaging.TestConstants;
+import org.eclipse.ditto.placeholders.PlaceholderFunctionSignatureInvalidException;
 import org.eclipse.ditto.placeholders.UnresolvedPlaceholderException;
 import org.junit.Test;
 
@@ -91,6 +92,34 @@ public final class AmqpValidatorTest {
         Assertions.assertThatExceptionOfType(ConnectionConfigurationInvalidException.class)
                 .isThrownBy(() -> UNDER_TEST.validateSource(source, DittoHeaders.empty(), () -> "testSource"))
                 .withCauseInstanceOf(UnresolvedPlaceholderException.class);
+    }
+
+    @Test
+    public void testUnclosedFormatSectionInHeaderMappingThrowsException() {
+        final Map<String, String> mapping = new HashMap<>(TestConstants.HEADER_MAPPING.getMapping());
+        mapping.put("thingId", "{{ header:device_id | fn:format('{#items}') }}");
+
+        final Source source = newSourceBuilder()
+                .headerMapping(ConnectivityModelFactory.newHeaderMapping(mapping))
+                .build();
+
+        Assertions.assertThatExceptionOfType(ConnectionConfigurationInvalidException.class)
+                .isThrownBy(() -> UNDER_TEST.validateSource(source, DittoHeaders.empty(), () -> "testSource"))
+                .withCauseInstanceOf(PlaceholderFunctionSignatureInvalidException.class);
+    }
+
+    @Test
+    public void testInvalidJsonPointerInFormatHeaderMappingThrowsException() {
+        final Map<String, String> mapping = new HashMap<>(TestConstants.HEADER_MAPPING.getMapping());
+        mapping.put("thingId", "{{ header:device_id | fn:format('{/a//b}') }}");
+
+        final Source source = newSourceBuilder()
+                .headerMapping(ConnectivityModelFactory.newHeaderMapping(mapping))
+                .build();
+
+        Assertions.assertThatExceptionOfType(ConnectionConfigurationInvalidException.class)
+                .isThrownBy(() -> UNDER_TEST.validateSource(source, DittoHeaders.empty(), () -> "testSource"))
+                .withCauseInstanceOf(PlaceholderFunctionSignatureInvalidException.class);
     }
 
     @Test

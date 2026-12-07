@@ -13,6 +13,7 @@
 package org.eclipse.ditto.gateway.service.streaming.actors;
 
 import java.util.List;
+import java.util.Set;
 
 import javax.annotation.Nullable;
 
@@ -20,6 +21,7 @@ import org.apache.pekko.actor.ActorRef;
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
 import org.eclipse.ditto.base.model.signals.Signal;
 import org.eclipse.ditto.internal.utils.pekko.logging.ThreadSafeDittoLoggingAdapter;
+import org.eclipse.ditto.internal.utils.pubsub.StreamingType;
 import org.eclipse.ditto.things.model.ThingFieldSelector;
 import org.mockito.Mockito;
 
@@ -63,13 +65,43 @@ public final class SessionedSignals {
             @Nullable final String filter, @Nullable final ThingFieldSelector extraFields,
             final ActorRef streamingSessionActor) {
 
-        final StreamingSession session = StreamingSession.of(List.of(),
+        return of(signal, sessionHeaders, filter, null, extraFields, streamingSessionActor);
+    }
+
+    /**
+     * Creates a sessioned signal whose streaming session also has a change filter.
+     *
+     * @param signal the signal to publish.
+     * @param sessionHeaders the headers of the streaming session.
+     * @param filter the RQL filter of the streaming session or {@code null}.
+     * @param changeFilter the RQL change filter of the streaming session or {@code null}.
+     * @param extraFields the extra fields of the streaming session or {@code null}.
+     * @param streamingSessionActor the streaming session actor.
+     * @return the sessioned signal.
+     */
+    public static SessionedJsonifiable of(final Signal<?> signal, final DittoHeaders sessionHeaders,
+            @Nullable final String filter, @Nullable final String changeFilter,
+            @Nullable final ThingFieldSelector extraFields, final ActorRef streamingSessionActor) {
+
+        final StreamingSession session = StreamingSession.of(List.of(), Set.of(),
                 null == filter ? null :
                         StreamingSession.getFilterCriteriaFactory().filterCriteria(filter, sessionHeaders),
+                null == changeFilter ? null :
+                        StreamingSession.getFilterCriteriaFactory().filterCriteria(changeFilter, sessionHeaders),
                 extraFields,
                 streamingSessionActor,
                 Mockito.mock(ThreadSafeDittoLoggingAdapter.class, Mockito.RETURNS_SELF));
         return SessionedJsonifiable.signal(signal, sessionHeaders, session);
+    }
+
+    /**
+     * Creates the confirmation of a streaming session's subscription, which is no signal.
+     *
+     * @param streamingType the subscribed streaming type.
+     * @return the sessioned subscription confirmation.
+     */
+    public static SessionedJsonifiable subscriptionConfirmation(final StreamingType streamingType) {
+        return SessionedJsonifiable.ack(streamingType, true, "test-connection");
     }
 
 }

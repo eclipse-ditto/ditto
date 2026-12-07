@@ -48,14 +48,14 @@ public final class CustomSSLContextTest extends AbstractSSLContextTest {
                 .map(KeyManagerFactory::getKeyManagers)
                 .orElse(null);
 
-        final SSLContext sslContext = SSLContext.getInstance(SSLContextCreator.TLS12);
+        final SSLContext sslContext = SSLContext.getInstance(SSLContextCreator.TLS);
         sslContext.init(keyManagers, trustManagerFactory.getTrustManagers(), null);
         return sslContext;
     }
 
     @Override
     SSLContext createAcceptAnySSLContext() throws Exception {
-        final SSLContext sslContext = SSLContext.getInstance(SSLContextCreator.TLS12);
+        final SSLContext sslContext = SSLContext.getInstance(SSLContextCreator.TLS);
         final TrustManagerFactory trustManagerFactory =
                 TrustManagerFactoryFactory.getInstance(DittoHeaders.empty()).newInsecureTrustManagerFactory();
         sslContext.init(null, trustManagerFactory.getTrustManagers(), null);

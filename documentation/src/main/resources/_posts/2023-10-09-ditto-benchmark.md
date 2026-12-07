@@ -11,7 +11,7 @@ sidebar: false
 toc: true
 ---
 
-This blog post is presenting a benchmark of Eclipse Ditto. It consists of a few scenarios to cover most important ditto functionalities, test the performance and provide a tuning guide. This benchmark is done via the [benchmark-tool](https://github.com/eclipse/ditto/tree/master/benchmark-tool), based on [k6](https://k6.io/) load testing tool
+This blog post is presenting a benchmark of Eclipse Ditto. It consists of a few scenarios to cover most important ditto functionalities, test the performance and provide a tuning guide. This benchmark is done via the [benchmark-tool](https://github.com/eclipse-ditto/ditto/tree/3.4.0/benchmark-tool), based on [k6](https://k6.io/) load testing tool (the benchmark-tool has since moved to its own repository, [eclipse-ditto/ditto-benchmark-tool](https://github.com/eclipse-ditto/ditto-benchmark-tool), and is now based on [Artillery](https://www.artillery.io/))
 
 ## Setup and used tools
 
@@ -43,7 +43,7 @@ The benchmark test consists of 4 test scenarios that can be executed independent
 
 ## Preparation
 
-1 000 000 things are created with the [benchmark-tool](https://github.com/eclipse/ditto/tree/master/benchmark-tool) by sending Ditto protocol messages to the topic that a Ditto Kafka connection is configured to read from. This connection has an [implicitThingCreation mapper](connectivity-mapping.html#implicitthingcreation-mapper) configured.
+1 000 000 things are created with the [benchmark-tool](https://github.com/eclipse-ditto/ditto/tree/3.4.0/benchmark-tool) by sending Ditto protocol messages to the topic that a Ditto Kafka connection is configured to read from. This connection has an [implicitThingCreation mapper](connectivity-mapping.html#implicitthingcreation-mapper) configured.
 
 The thing template, configured in the connection mapper looks like the following:
 
