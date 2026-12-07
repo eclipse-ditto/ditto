@@ -144,6 +144,10 @@ final class FluentPublishingConnectionLogger
 
     private void emitLogEntry(final ConnectionMonitor.InfoProvider infoProvider, final String message,
             final Object[] messageArguments, final LogLevel logLevel) {
+        if (!logLevels.contains(logLevel)) {
+            // not published: skip formatting the message, which may include the headers and payload
+            return;
+        }
         final String formattedMessage = formatMessage(infoProvider, message, messageArguments);
         emitLogEntry(getLogEntry(infoProvider, formattedMessage, logLevel));
     }
