@@ -70,6 +70,39 @@ public final class FluentPublishingConnectionLoggerTest {
         verify(fluency).emit(anyString(), any(), anyMap());
     }
 
+    @Test
+    public void unpublishedLogLevelIsNeitherFormattedNorEmitted() {
+        final Fluency fluency = mock(Fluency.class);
+        final FluentPublishingConnectionLogger underTest = buildFailureOnlyLogger(fluency);
+        final ConnectionMonitor.InfoProvider info = mock(ConnectionMonitor.InfoProvider.class);
+
+        underTest.success(info, "success of {0}", "message");
+
+        verifyNoInteractions(info, fluency);
+    }
+
+    @Test
+    public void publishedLogLevelIsEmitted() throws IOException {
+        final Fluency fluency = mock(Fluency.class);
+        final FluentPublishingConnectionLogger underTest = buildFailureOnlyLogger(fluency);
+        final ConnectionMonitor.InfoProvider info = mock(ConnectionMonitor.InfoProvider.class);
+        when(info.getCorrelationId()).thenReturn("test-correlation");
+        when(info.getTimestamp()).thenReturn(Instant.now());
+
+        underTest.failure(info, "failure of {0}", "message");
+
+        verify(fluency).emit(anyString(), any(), anyMap());
+    }
+
+    private static FluentPublishingConnectionLogger buildFailureOnlyLogger(final Fluency fluency) {
+        return FluentPublishingConnectionLogger
+                .newBuilder(ConnectionId.of("test-connection"), LogCategory.CONNECTION, LogType.OTHER,
+                        fluency, Duration.ofSeconds(5))
+                .withLogLevels(List.of(LogLevel.FAILURE))
+                .logHeadersAndPayload()
+                .build();
+    }
+
     private static FluentPublishingConnectionLogger buildLogger(final Fluency fluency) {
         return FluentPublishingConnectionLogger
                 .newBuilder(ConnectionId.of("test-connection"), LogCategory.CONNECTION, LogType.OTHER,
