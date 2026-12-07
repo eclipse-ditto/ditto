@@ -16,6 +16,8 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
 ## [Unreleased]
 
 ### Added
+- New `things.config.wot.tmValidation.thing.forbid.thing-definition-change-outside-migration` (default `false`).
+  When enabled, the definition of an existing thing can only be set or changed via `migrateDefinition`.
 - New `global.featureFlags.hideInaccessibleEntityExistenceEnabled` (default `true`), passed to the things and
   policies services. When enabled, requesters without any permission on a thing or policy get the same "not found"
   error for every rejected request, regardless of whether the entity exists. Set it to `false` to restore the

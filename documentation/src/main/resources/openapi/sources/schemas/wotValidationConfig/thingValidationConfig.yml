@@ -30,6 +30,8 @@ properties:
     properties:
       thing-description-deletion:
         type: boolean
+      thing-definition-change-outside-migration:
+        type: boolean
       non-modeled-attributes:
         type: boolean
       non-modeled-inbox-messages:
