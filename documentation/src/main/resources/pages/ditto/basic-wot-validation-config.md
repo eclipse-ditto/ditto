@@ -159,7 +159,7 @@ If all of them fail, the error of the Thing's own definition is returned.
 * **Features** -- Feature-level writes are validated against the alternative Thing model's submodel whose instance
   name equals the Feature ID. If the alternative does not model that Feature, it does not accept the write, except for
   deleting the whole Feature.
-* **Definition changes** -- a write which changes the Thing's definition or a Feature's definition is only validated
+* **Definition changes** -- a write which sets the Thing's definition or a Feature's definition is only validated
   against the new definition, never against alternatives.
 * **Writes only** -- message payloads (action input and output, event data) are always validated against the Thing's
   own definition.
