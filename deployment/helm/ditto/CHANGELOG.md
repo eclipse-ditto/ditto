@@ -22,6 +22,12 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
   previous, resource-specific errors (e.g. `403 things:thing.notmodifiable`) which allow to determine whether an
   entity exists ([#2596](https://github.com/eclipse-ditto/ditto/pull/2596))
 
+## [4.12.0]
+
+### Added
+- New `things.config.wot.tmValidation.thing.forbid.thing-definition-change-outside-migration` (default `false`).
+  When enabled, the definition of an existing thing can only be set or changed via `migrateDefinition`.
+
 ## [4.11.0]
 
 Bumped Ditto `appVersion` to `3.9.11`.

@@ -81,10 +81,15 @@ final class ModifyThingStrategy extends AbstractThingModifyCommandStrategy<Modif
             @Nullable final Thing previousThing,
             @Nullable final Thing previewThing
     ) {
-        return wotThingModelValidator.validateThing(
-                Optional.ofNullable(previousThing).flatMap(Thing::getDefinition).orElse(null),
-                command.getThing(), command.getResourcePath(), command.getDittoHeaders()
-        ).thenApply(aVoid -> command);
+        final Thing newThing = command.getThing();
+        final DittoHeaders dittoHeaders = command.getDittoHeaders();
+        return validateFeatureDefinitionDeletions(previousThing, newThing.getFeatures().orElse(null), dittoHeaders)
+                .thenCompose(aVoid -> validateDefinitionTransition(previousThing,
+                        newThing.getDefinition().orElse(null), dittoHeaders,
+                        definition -> wotThingModelValidator.validateThing(definition, newThing,
+                                command.getResourcePath(), dittoHeaders)
+                ))
+                .thenApply(aVoid -> command);
     }
 
     private Result<ThingEvent<?>> handleModifyExistingWithV2Command(final Context<ThingId> context, final Thing thing,

@@ -157,6 +157,34 @@ public class WotValidationConfigUtilsTest {
     }
 
     @Test
+    public void mergeConfigsToTmValidationConfig_appliesDefinitionChangeForbidOfEntity() {
+        final TmValidationConfig staticConfig = DefaultTmValidationConfig.of(
+                com.typesafe.config.ConfigFactory.parseString(
+                        "tm-model-validation { enabled = true, dynamic-configuration = [] }"));
+        assertThat(staticConfig.getThingValidationConfig().isForbidThingDefinitionChangeOutsideMigration())
+                .isFalse();
+
+        final WotValidationConfig entity = WotValidationConfig.of(
+                WotValidationConfigId.of("test:1"),
+                true,
+                false,
+                ThingValidationConfig.of(null, ThingValidationForbidConfig.of(null, true, null, null, null)),
+                null,
+                Collections.emptyList(),
+                WotValidationConfigRevision.of(1L),
+                Instant.now(),
+                Instant.now(),
+                false,
+                null
+        );
+
+        assertThat(WotValidationConfigUtils.mergeConfigsToTmValidationConfig(entity, staticConfig)
+                .getThingValidationConfig().isForbidThingDefinitionChangeOutsideMigration()).isTrue();
+        assertThat(WotValidationConfigUtils.mergeConfigsToTmValidationConfig(null, staticConfig)
+                .getThingValidationConfig().isForbidThingDefinitionChangeOutsideMigration()).isFalse();
+    }
+
+    @Test
     public void mergeConfigs_throwsOnNullStaticConfig() {
         assertThatThrownBy(() -> WotValidationConfigUtils.mergeConfigs(null, null)).isInstanceOf(NullPointerException.class);
     }
