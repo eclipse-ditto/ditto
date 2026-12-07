@@ -45,6 +45,15 @@
         </dependency>
         <dependency>
             <groupId>org.eclipse.ditto</groupId>
+            <artifactId>ditto-thingsearch-persistence-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.eclipse.ditto</groupId>
+            <artifactId>ditto-thingsearch-persistence-mongo</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.eclipse.ditto</groupId>
             <artifactId>ditto-rql-parser</artifactId>
         </dependency>
         <dependency>
@@ -61,7 +70,12 @@
         </dependency>
         <dependency>
             <groupId>org.eclipse.ditto</groupId>
+            <artifactId>ditto-internal-utils-persistence-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.eclipse.ditto</groupId>
             <artifactId>ditto-internal-utils-persistence</artifactId>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.eclipse.ditto</groupId>
@@ -124,6 +138,12 @@
             <type>test-jar</type>
         </dependency>
         <dependency>
+            <groupId>org.eclipse.ditto</groupId>
+            <artifactId>ditto-thingsearch-persistence-mongo</artifactId>
+            <scope>test</scope>
+            <type>test-jar</type>
+        </dependency>
+        <dependency>
             <groupId>org.mockito</groupId>
             <artifactId>mockito-core</artifactId>
             <scope>test</scope>
@@ -154,6 +174,17 @@
             <artifactId>de.flapdoodle.embed.mongo</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- ArchUnit for the pluggable-persistence boundary tests (switchability proof).
+             The rules are driven from plain JUnit 4 @Test methods via ArchUnit's core API
+             (ClassFileImporter + ImportOption.DoNotIncludeTests + ArchRuleDefinition), so this module keeps
+             running on its existing JUnit 4 / surefire setup - no JUnit Platform engine is introduced (which would
+             change how the pre-existing tests are discovered and indexed). The 'archunit' core artifact provides
+             the classes the tests use without dragging in the JUnit Platform engine. -->
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -175,6 +206,118 @@
         </resources>
 
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <executions>
+                    <!--
+                        The r2dbc persistence module and its shaded extension jar must NEVER leak into the
+                        thingsearch service allinone: PostgreSQL search ships as separate drop-in extension jars,
+                        which the service image carries in /opt/ditto/backends/postgresql/. This guard fails the
+                        build if anyone adds ditto-internal-utils-persistence-r2dbc(-extension) as a
+                        dependency of this service.
+                    -->
+                    <execution>
+                        <id>enforce-no-r2dbc-in-service</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <bannedDependencies>
+                                    <excludes>
+                                        <exclude>org.eclipse.ditto:ditto-internal-utils-persistence-r2dbc</exclude>
+                                        <!-- The shared Postgres client/schema infra (carries r2dbc) must be equally banned from the allinone. -->
+                                        <exclude>org.eclipse.ditto:ditto-internal-utils-postgres-client</exclude>
+                                        <!-- The driver coordinates themselves: a TRANSITIVE r2dbc/postgres driver must also
+                                             fail the build, not only the Ditto backend artifacts (the ArchUnit rule checks
+                                             code references, not shaded-jar contents). -->
+                                        <exclude>io.r2dbc:*</exclude>
+                                        <exclude>org.postgresql:r2dbc-postgresql</exclude>
+                                    </excludes>
+                                    <message>
+                                        org.eclipse.ditto:ditto-internal-utils-persistence-r2dbc(-extension) must
+                                        not be a dependency of the thingsearch service module — it would leak
+                                        r2dbc into the search allinone. PostgreSQL search support ships as a
+                                        separate drop-in extension jar.
+                                    </message>
+                                </bannedDependencies>
+                            </rules>
+                            <fail>true</fail>
+                        </configuration>
+                    </execution>
+                    <!--
+                        MongoDB must not reach a service allinone: it ships as the extension JARs
+                        ditto-mongo-persistence-extension and ditto-mongo-search-extension in
+                        /opt/ditto/backends/mongodb/. This guard fails the build if the MongoDB driver (org.mongodb,
+                        org.mongodb.scala), the Pekko MongoDB persistence plugin (com.github.scullxbones) or Ditto's
+                        MongoDB modules become a compile or runtime dependency of this service, directly or
+                        transitively (the shade plugin resolves runtime scope). TEST scope is exempt: it never ships,
+                        and the service's tests run against MongoDB. PersistenceBoundaryArchTest keeps MongoDB types out
+                        of this module's MAIN code regardless of scope.
+                    -->
+                    <execution>
+                        <id>enforce-no-mongo-in-service</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <bannedDependencies>
+                                    <searchTransitive>true</searchTransitive>
+                                    <!-- pattern groupId:artifactId:version:type:scope -->
+                                    <excludes>
+                                        <exclude>org.mongodb:*:*:*:compile</exclude>
+                                        <exclude>org.mongodb:*:*:*:runtime</exclude>
+                                        <!-- the Scala driver: "org.mongodb:*" does not match this groupId -->
+                                        <exclude>org.mongodb.scala:*:*:*:compile</exclude>
+                                        <exclude>org.mongodb.scala:*:*:*:runtime</exclude>
+                                        <exclude>com.github.scullxbones:*:*:*:compile</exclude>
+                                        <exclude>com.github.scullxbones:*:*:*:runtime</exclude>
+                                        <exclude>org.eclipse.ditto:ditto-internal-utils-persistence:*:*:compile</exclude>
+                                        <exclude>org.eclipse.ditto:ditto-internal-utils-persistence:*:*:runtime</exclude>
+                                        <exclude>org.eclipse.ditto:ditto-thingsearch-persistence-mongo:*:*:compile</exclude>
+                                        <exclude>org.eclipse.ditto:ditto-thingsearch-persistence-mongo:*:*:runtime</exclude>
+                                    </excludes>
+                                    <message>MongoDB must not be a compile or runtime dependency of a service module: it ships as the extension JARs ditto-mongo-persistence-extension and ditto-mongo-search-extension in /opt/ditto/backends/mongodb/. Test scope is allowed.</message>
+                                </bannedDependencies>
+                            </rules>
+                            <fail>true</fail>
+                        </configuration>
+                    </execution>
+                    <!--
+                        This service's code does not use netty, and each persistence backend ships the netty it needs
+                        in its extension jars (/opt/ditto/backends/<backend>/). This guard fails the build if netty
+                        becomes a compile or runtime dependency of this service, for example through the managed
+                        runtime scope of netty-bom's native artifacts below a test-scope dependency, which would
+                        shade netty into the service allinone.
+                    -->
+                    <execution>
+                        <id>enforce-no-netty-in-service</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <bannedDependencies>
+                                    <searchTransitive>true</searchTransitive>
+                                    <!-- pattern groupId:artifactId:version:type:scope -->
+                                    <excludes>
+                                        <exclude>io.netty:*:*:*:compile</exclude>
+                                        <exclude>io.netty:*:*:*:runtime</exclude>
+                                    </excludes>
+                                    <message>
+                                        netty must not be a compile or runtime dependency of this service: it would be
+                                        shaded into the service allinone, while each persistence backend ships the
+                                        netty it needs in its extension jars.
+                                    </message>
+                                </bannedDependencies>
+                            </rules>
+                            <fail>true</fail>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>
@@ -228,6 +371,7 @@
                                         <Main-Class>org.eclipse.ditto.thingsearch.service.starter.SearchService</Main-Class>
                                     </manifestEntries>
                                 </transformer>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                             </transformers>
                         </configuration>
                     </execution>
@@ -239,6 +383,10 @@
                         <version>${classindex.version}</version>
                     </dependency>
                 </dependencies>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
             </plugin>
 
             <plugin>

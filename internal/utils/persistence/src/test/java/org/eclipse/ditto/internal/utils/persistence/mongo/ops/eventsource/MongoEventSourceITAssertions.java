@@ -32,9 +32,9 @@ import org.eclipse.ditto.base.model.namespaces.signals.commands.PurgeNamespace;
 import org.eclipse.ditto.base.model.namespaces.signals.commands.PurgeNamespaceResponse;
 import org.eclipse.ditto.internal.utils.pekko.ActorSystemResource;
 import org.eclipse.ditto.internal.utils.config.raw.RawConfigSupplier;
+import org.eclipse.ditto.internal.utils.persistence.api.operations.PersistenceOperationsConfig;
 import org.eclipse.ditto.internal.utils.persistence.mongo.config.DefaultMongoDbConfig;
 import org.eclipse.ditto.internal.utils.persistence.mongo.config.MongoDbConfig;
-import org.eclipse.ditto.internal.utils.persistence.operations.PersistenceOperationsConfig;
 import org.eclipse.ditto.internal.utils.test.docker.mongo.MongoDbResource;
 import org.junit.BeforeClass;
 import org.junit.ClassRule;
@@ -51,7 +51,7 @@ import org.apache.pekko.cluster.pubsub.DistributedPubSub;
 import org.apache.pekko.testkit.javadsl.TestKit;
 
 /**
- * Tests subclasses of {@link org.eclipse.ditto.internal.utils.persistence.operations.AbstractPersistenceOperationsActor} which provide purging by namespace on a event source
+ * Tests subclasses of {@link org.eclipse.ditto.internal.utils.persistence.api.operations.AbstractPersistenceOperationsActor} which provide purging by namespace on a event source
  * persistence.
  */
 public abstract class MongoEventSourceITAssertions<I extends EntityId> {
@@ -188,7 +188,11 @@ public abstract class MongoEventSourceITAssertions<I extends EntityId> {
                 "pekko.cluster.seed-nodes=[]\n" +
                 "pekko.coordinated-shutdown.exit-jvm=off\n" +
                 "ditto.things.log-incoming-messages=true\n" +
-                "pekko.contrib.persistence.mongodb.mongo.mongouri=\"" + mongoDbUri + "\"\n";
+                "pekko.contrib.persistence.mongodb.mongo.mongouri=\"" + mongoDbUri + "\"\n" +
+                // The persistence-operations actors build their backend client through the
+                // PersistenceBackendProvider, which (for Mongo) reads ditto.mongodb.uri — point it at the same
+                // test container the event-journal writer uses so namespace/entity purges hit the written rows.
+                "ditto.mongodb.uri=\"" + mongoDbUri + "\"\n";
 
         // load the service config for info about event journal, snapshot store and metadata
         return ConfigFactory.parseString(testConfig).withFallback(RawConfigSupplier.of(getServiceName()).get());

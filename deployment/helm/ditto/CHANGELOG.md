@@ -16,11 +16,50 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
 ## [Unreleased]
 
 ### Added
+- New `global.persistenceBackend` (default `mongodb`, alternative `postgresql`). It is rendered as the
+  `DITTO_PERSISTENCE_BACKEND` env var, the first entry of the container `env`, into the policies, things,
+  connectivity and things-search deployments, and selects the image folder `/opt/ditto/backends/<value>/`. The
+  gateway is not changed. The new `policies.persistenceBackend`, `things.persistenceBackend`,
+  `connectivity.persistenceBackend` and `thingsSearch.persistenceBackend` (default empty) override it for one service.
 - New `global.featureFlags.hideInaccessibleEntityExistenceEnabled` (default `true`), passed to the things and
   policies services. When enabled, requesters without any permission on a thing or policy get the same "not found"
   error for every rejected request, regardless of whether the entity exists. Set it to `false` to restore the
   previous, resource-specific errors (e.g. `403 things:thing.notmodifiable`) which allow to determine whether an
   entity exists ([#2596](https://github.com/eclipse-ditto/ditto/pull/2596))
+- The Helm side of the PostgreSQL persistence and search backends: `global.persistenceBackend` above and the two
+  entries that follow. A deployment on MongoDB needs no change. Its manifests differ from the previous chart version
+  by `DITTO_PERSISTENCE_BACKEND=mongodb` in the policies, things, connectivity and things-search Deployments and by
+  the seven new `ENFORCEMENT_CREATED_POLICY_ROLLBACK_*` environment variables of the things Deployment (the last
+  entry), whose defaults equal the service's built-in defaults.
+- New `postgres.tls` block (default `enabled: false`) for Ditto services on the opt-in PostgreSQL backend: `caCert`
+  (PEM, may be a multi-CA bundle for staged CA rotation) is rendered into a new managed `<fullname>-postgres-tls`
+  Secret (i.e. `<release>-ditto-postgres-tls` unless the release name contains `ditto` or `fullnameOverride` is set)
+  by the new template `postgres-tls-secret.yaml`, or `existingSecret` names a pre-created Secret holding the key
+  `ca.crt` instead; `mTLS.enabled` with `mTLS.clientCert` / `mTLS.clientKey` (PKCS#8) adds the client certificate
+  as `tls.crt` / `tls.key`. When enabled, the policies, things, connectivity and things-search deployments mount the
+  Secret read-only at `postgres.tls.mountPath` (default `/etc/ditto/pg-tls`), so that, with
+  `POSTGRES_SSL_MODE=verify-full`, `POSTGRES_SSL_ROOT_CERT=/etc/ditto/pg-tls/ca.crt` lets the r2dbc client verify
+  PostgreSQL or a TLS-terminating PgBouncer.
+- New `policies.extraInitContainers`, `things.extraInitContainers`, `thingsSearch.extraInitContainers` and
+  `connectivity.extraInitContainers` (default empty), rendered after the built-in init containers of the respective
+  deployment. `values.yaml` carries commented `POSTGRES_POOL_MAX_SIZE` examples under `extraEnv`. The `POSTGRES_*`
+  connection variables go through `extraEnv`; chart-native PostgreSQL connection values are a later step.
+- New `things.config.policiesEnforcer.createdPolicyRollback` (defaults `askTimeout` 3s, `retryStrategy`
+  `BACKOFF_DELAY`, `retryAttempts` 3, `fixedDelay` 2s, `backOffDelay` 500ms–4s with `randomFactor` 0.5), passed to
+  the things service as `ENFORCEMENT_CREATED_POLICY_ROLLBACK_*`. It configures the bounded retries of the deletion of
+  a policy that the things service created for a thing whose creation then failed.
+
+### Changed
+- A deployment built from a pre-release state of this chart that stages the PostgreSQL JARs into
+  `/opt/ditto/extensions/` (an `extraInitContainers` entry plus a `ditto-extensions` volume) must remove that init
+  container and volume and set `global.persistenceBackend: postgresql`: the images carry both backends in
+  `/opt/ditto/backends/`. A deployment that keeps the staging with the default value refuses to boot, because the
+  services find two backends on the classpath (the `mongodb` folder and the staged JARs).
+- The default search-provider, event-adapter and metrics-builder class names changed. Only deployments that pinned
+  them, for example through `systemProps` or extension confs, are affected. Two log lines of connectivity and policies
+  come from the loggers `ConnectivityEventSerializer` and `PolicyEventSerializer` instead of
+  `ConnectivityMongoEventAdapter` and `AbstractPolicyMongoEventAdapter`. The old and new names are listed in
+  [Upgrading a deployment that names backend classes in its configuration](https://www.eclipse.dev/ditto/installation-extending.html#upgrading-a-deployment-that-names-backend-classes-in-its-configuration).
 
 ## [4.11.0]
 

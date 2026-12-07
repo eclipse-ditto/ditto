@@ -58,13 +58,13 @@ ditto.extensions.signal-enrichment-provider = org.eclipse.ditto.gateway.service.
 
 For simple configuration changes, use [system properties](operating-configuration.html). For extensive changes, create a [HOCON](https://github.com/lightbend/config/blob/main/HOCON.md) file named `<ditto-service-name>-extension.conf` and place it in the Docker container's working directory:
 
-| Service | Extension config path |
-|---------|----------------------|
-| Policies | `/opt/ditto/policies-extension.conf` |
-| Things | `/opt/ditto/things-extension.conf` |
-| Search | `/opt/ditto/search-extension.conf` |
+| Service      | Extension config path                    |
+|--------------|------------------------------------------|
+| Policies     | `/opt/ditto/policies-extension.conf`     |
+| Things       | `/opt/ditto/things-extension.conf`       |
+| Search       | `/opt/ditto/search-extension.conf`       |
 | Connectivity | `/opt/ditto/connectivity-extension.conf` |
-| Gateway | `/opt/ditto/gateway-extension.conf` |
+| Gateway      | `/opt/ditto/gateway-extension.conf`      |
 
 These files can contain any configuration from the [service config files](operating-configuration.html).
 
@@ -110,10 +110,12 @@ Then mount the file into the container at `/opt/ditto/gateway-extension.conf`.
 
 ### Adding JARs to the classpath
 
-Ditto Docker images automatically add all JARs from these directories to the classpath:
+Ditto Docker images automatically add all JARs from these directories to the classpath, in this order:
 
-* `/opt/ditto`
-* `/opt/ditto/extensions`
+* `/opt/ditto` (the service itself)
+* `/opt/ditto/backends/${DITTO_PERSISTENCE_BACKEND}` (exactly one persistence backend folder, see
+  [Persistence backends](#persistence-backends))
+* `/opt/ditto/extensions` (your extension JARs)
 
 Build your extension as a JAR (including extension classes and config files) and place it in the `extensions` directory.
 
@@ -149,6 +151,88 @@ connectivity:
     - ./logback.xml:/opt/ditto/logback.xml
     - ./gateway-extension.jar:/opt/ditto/extensions/gateway-extension.jar
 ```
+
+### Persistence backends
+
+The persistence backends are extensions too. Every Ditto image ships both of them, MongoDB and PostgreSQL, in its own
+folder under `/opt/ditto/backends/`:
+
+| Service                          | `/opt/ditto/backends/mongodb/`                                          | `/opt/ditto/backends/postgresql/`                                            |
+|----------------------------------|-------------------------------------------------------------------------|------------------------------------------------------------------------------|
+| policies, things, connectivity   | `ditto-mongo-persistence-extension`                                     | `ditto-postgres-client-extension`, `ditto-postgres-persistence-extension`    |
+| things-search                    | `ditto-mongo-persistence-extension`, `ditto-mongo-search-extension`     | `ditto-postgres-client-extension`, `ditto-postgres-search-extension`         |
+| gateway                          | none                                                                    | none                                                                         |
+
+The environment variable `DITTO_PERSISTENCE_BACKEND` (default `mongodb`) names the folder that is put on the
+classpath. In the Helm chart it is the value `global.persistenceBackend`, or `<service>.persistenceBackend` for a
+single service. The backend wires itself through a
+fixed-name profile in its JARs, including the journals and snapshot stores the service starts, so no
+`<service>-extension.conf` change is needed to switch.
+
+Policies, things, connectivity and things-search need **exactly one** backend on the classpath. With none, or with
+several (for example the default `mongodb` folder plus PostgreSQL JARs mounted into `/opt/ditto/extensions/`), they
+refuse to start before any
+actor starts, and the message names `DITTO_PERSISTENCE_BACKEND` and the fix. A mixed layout, such as things-search on
+MongoDB and the persistence services on PostgreSQL, sets the variable per service.
+
+How to configure and run the PostgreSQL backend is described in
+[Running Ditto on PostgreSQL](installation-postgresql.html); how to operate it (schema lifecycle, self-heal,
+connection budget, TLS, PgBouncer, monitoring, vacuum, differences from MongoDB) in
+[Operating PostgreSQL](operating-postgresql.html).
+
+#### Upgrading a PostgreSQL deployment that staged JARs
+
+Deployments that copied or mounted the PostgreSQL extension JARs into `/opt/ditto/extensions/` (for example with an
+init container and a shared volume) must change three things when they move to an image with
+`/opt/ditto/backends/`:
+
+1. Remove the init container and the volume, or the mount into `/opt/ditto/extensions/`.
+2. Set `DITTO_PERSISTENCE_BACKEND=postgresql` on each PostgreSQL service (Helm: `global.persistenceBackend: postgresql`).
+3. Drop the activation overlay in `<service>-extension.conf`. Its `include` is now harmless but no longer needed, and
+   its auto-start narrowing lines are superseded by the backend profile.
+
+A deployment that keeps the staging and leaves the variable unset gets the default `mongodb` folder plus the staged
+PostgreSQL JARs: the services refuse to boot because they find two backends, and the message names the fix.
+
+#### Upgrading a deployment that names backend classes in its configuration
+
+The MongoDB backend classes live in the backend JARs, so their fully qualified names changed. A deployment on the
+defaults needs no change. A deployment that sets one of the following keys itself, for example through `systemProps`,
+a `<service>-extension.conf` or an environment variable, must change it to the new name:
+
+| Config key                                                                                     | Class                                  | Old package                                                    | New package                                                   |
+|------------------------------------------------------------------------------------------------|----------------------------------------|----------------------------------------------------------------|---------------------------------------------------------------|
+| `pekko-contrib-mongodb-persistence-things-journal.event-adapters.mongodbobject`                | `ThingMongoEventAdapter`               | `org.eclipse.ditto.things.service.persistence.serializer`      | `org.eclipse.ditto.internal.utils.persistence.mongo.adapters` |
+| `pekko-contrib-mongodb-persistence-things-journal.event-adapters.wotvalidation`                | `WotValidationConfigMongoEventAdapter` | `org.eclipse.ditto.things.service.persistence.serializer`      | `org.eclipse.ditto.internal.utils.persistence.mongo.adapters` |
+| `pekko-contrib-mongodb-persistence-wot-validation-config-journal.event-adapters.mongodbobject` | `ThingMongoEventAdapter`               | `org.eclipse.ditto.things.service.persistence.serializer`      | `org.eclipse.ditto.internal.utils.persistence.mongo.adapters` |
+| `pekko-contrib-mongodb-persistence-wot-validation-config-journal.event-adapters.wotvalidation` | `WotValidationConfigMongoEventAdapter` | `org.eclipse.ditto.things.service.persistence.serializer`      | `org.eclipse.ditto.internal.utils.persistence.mongo.adapters` |
+| `pekko-contrib-mongodb-persistence-policies-journal.event-adapters.mongodbobject`              | `DefaultPolicyMongoEventAdapter`       | `org.eclipse.ditto.policies.service.persistence.serializer`    | `org.eclipse.ditto.internal.utils.persistence.mongo.adapters` |
+| `pekko-contrib-mongodb-persistence-connection-journal.event-adapters.mongodbobject`            | `ConnectivityMongoEventAdapter`        | `org.eclipse.ditto.connectivity.service.messaging.persistence` | `org.eclipse.ditto.internal.utils.persistence.mongo.adapters` |
+| `pekko.contrib.persistence.mongodb.mongo.metrics-builder.class`                                | `MongoMetricsBuilder`                  | `org.eclipse.ditto.internal.utils.metrics.service.mongo`       | `org.eclipse.ditto.internal.utils.persistence.mongo.metrics`  |
+| `ditto.extensions.search-persistence-provider` (things-search)                                 | `MongoSearchPersistenceProvider`       | `org.eclipse.ditto.thingsearch.service.persistence`            | `org.eclipse.ditto.thingsearch.persistence.mongo`             |
+
+The environment variable `MONGO_METRICS_BUILDER_CLASS` overrides the metrics-builder class; a deployment that sets it
+to the old name must change it as well.
+
+There are no classes left at the old names. A service configured with an old name logs a
+`java.lang.ClassNotFoundException` naming it, and the actor that needs the class (the persistence actor for a journal
+event adapter, the search root actor for the search provider) does not start.
+
+`org.eclipse.ditto.policies.service.persistence.serializer.AbstractPolicyMongoEventAdapter` no longer exists. A build
+that extended it extends `PolicyEventSerializer` from the same package instead, which serializes the policy events for
+both backends, and adds an event adapter that only names the subclass: a class extending
+`org.eclipse.ditto.internal.utils.persistence.mongo.adapters.DelegatingMongoEventAdapter` whose constructor passes the
+actor system and the class name of the subclass to `super(…)`, the way `DefaultPolicyMongoEventAdapter` names
+`PolicyEventSerializer`. The journal key
+`pekko-contrib-mongodb-persistence-policies-journal.event-adapters.mongodbobject` then names that adapter.
+
+Two log lines come from new loggers. A logback configuration, or a log level set through the DevOps API, that names the
+old logger must name the new one:
+
+| Log line                                                                      | Old logger                                                                                   | New logger                                                                                 |
+|-------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------|
+| `Connections fields encryption: …`                                            | `org.eclipse.ditto.connectivity.service.messaging.persistence.ConnectivityMongoEventAdapter` | `org.eclipse.ditto.connectivity.service.messaging.persistence.ConnectivityEventSerializer` |
+| `Discarding legacy policy event of removed type <…> during journal recovery.` | `org.eclipse.ditto.policies.service.persistence.serializer.AbstractPolicyMongoEventAdapter`  | `org.eclipse.ditto.policies.service.persistence.serializer.PolicyEventSerializer`          |
 
 ## Further reading
 

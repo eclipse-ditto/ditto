@@ -20,9 +20,6 @@ import org.eclipse.ditto.utils.jsr305.annotations.AllParametersAndReturnValuesAr
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.typesafe.config.Config;
-import com.typesafe.config.ConfigValueFactory;
-
 import org.apache.pekko.actor.ActorRef;
 import org.apache.pekko.actor.Props;
 
@@ -67,11 +64,12 @@ public final class ConnectivityService extends DittoService<ConnectivityConfig> 
         return ConnectivityRootActor.props(connectivityConfig, pubSubMediator);
     }
 
+    /**
+     * This service needs exactly one persistence backend on its classpath.
+     */
     @Override
-    protected Config appendPekkoPersistenceMongoUriToRawConfig() {
-        final var mongoDbConfig = serviceSpecificConfig.getMongoDbConfig();
-        final String mongoDbUri = mongoDbConfig.getMongoDbUri();
-        return rawConfig.withValue(MONGO_URI_CONFIG_PATH, ConfigValueFactory.fromAnyRef(mongoDbUri));
+    protected boolean requiresPersistenceBackend() {
+        return true;
     }
 
 }
