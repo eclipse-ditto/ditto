@@ -14,6 +14,7 @@ package org.eclipse.ditto.internal.utils.protocol;
 
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -31,6 +32,10 @@ import org.eclipse.ditto.json.JsonValue;
  * {@code {"subjects":[...],"paths":{"attributes/secret":[0]},"root":[0]}}; {@code root} is optional and only used
  * by the revoked header. A header which cannot be parsed completely is {@link #getMalformedReason() malformed}, which
  * callers must treat as "nothing readable".
+ * <p>
+ * Instances are immutable and shared: {@link #parse(String)} keeps recently parsed headers in a small cache, as the
+ * same header value is parsed for every subscriber of a signal and repeats for the signals of things with the same
+ * policy.
  */
 final class AccessPathsHeader {
 
@@ -38,6 +43,13 @@ final class AccessPathsHeader {
 
     private static final String SUBJECTS_KEY = "subjects";
     private static final String ROOT_KEY = "root";
+
+    /*
+     * Lossy, direct-mapped cache of parsed headers: bounded, never blocks, and a colliding header replaces the cached
+     * one. Racing threads may parse the same header twice, which is harmless as entries are immutable.
+     */
+    private static final int CACHE_SIZE = 256;
+    private static final CachedHeader[] CACHE = new CachedHeader[CACHE_SIZE];
 
     private final Map<String, List<JsonPointer>> pathsBySubject;
     private final Set<String> rootSubjects;
@@ -54,6 +66,18 @@ final class AccessPathsHeader {
         if (headerValue == null || headerValue.isEmpty()) {
             return ABSENT;
         }
+        final int hash = headerValue.hashCode();
+        final int slot = (hash ^ (hash >>> 16)) & (CACHE_SIZE - 1);
+        final CachedHeader cached = CACHE[slot];
+        if (cached != null && cached.headerValue().equals(headerValue)) {
+            return cached.header();
+        }
+        final AccessPathsHeader header = parseUncached(headerValue);
+        CACHE[slot] = new CachedHeader(headerValue, header);
+        return header;
+    }
+
+    private static AccessPathsHeader parseUncached(final String headerValue) {
         try {
             final JsonValue json = JsonFactory.readFrom(headerValue);
             if (!json.isObject() || json.isNull()) {
@@ -87,11 +111,17 @@ final class AccessPathsHeader {
                     rootSubjects.add(indexed.subjects().get(index.asInt()));
                 }
             }
-            return new AccessPathsHeader(JsonPartialAccessFilter.expandIndexed(indexed),
+            return new AccessPathsHeader(readOnly(JsonPartialAccessFilter.expandIndexed(indexed)),
                     Collections.unmodifiableSet(rootSubjects), null);
         } catch (final RuntimeException e) {
             return malformed(String.valueOf(e.getMessage()));
         }
+    }
+
+    private static Map<String, List<JsonPointer>> readOnly(final Map<String, List<JsonPointer>> pathsBySubject) {
+        final Map<String, List<JsonPointer>> result = new LinkedHashMap<>();
+        pathsBySubject.forEach((subject, paths) -> result.put(subject, List.copyOf(paths)));
+        return Collections.unmodifiableMap(result);
     }
 
     private static AccessPathsHeader malformed(final String reason) {
@@ -112,5 +142,7 @@ final class AccessPathsHeader {
     Optional<String> getMalformedReason() {
         return Optional.ofNullable(malformedReason);
     }
+
+    private record CachedHeader(String headerValue, AccessPathsHeader header) {}
 
 }
