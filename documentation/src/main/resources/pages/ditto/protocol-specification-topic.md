@@ -26,6 +26,7 @@ Examples of valid topic paths:
 * `org.eclipse.ditto/fancy-policy-1/policies/commands/delete`
 * `org.eclipse.ditto/fancy-policy-1/policies/announcements/subjectDeletion`
 * `org.eclipse.ditto/fancy-car-1/things/twin/timeseries/retrieve`
+* `org.eclipse.ditto/fancy-car-1/things/twin/timeseries/modify`
 * `org.eclipse.ditto/_/things/twin/timeseries/aggregate`
 
 ## Namespace
@@ -95,18 +96,20 @@ For each command it processes, Ditto creates a command response indicating succe
 
 ### Timeseries criterion
 
-**timeseries** requests read recorded history of feature properties and work only on the twin channel, because Ditto serves them from its own timeseries store rather than from the device.
+**timeseries** requests read or write the recorded history of thing properties and work only on the twin channel, because Ditto serves them from its own timeseries store rather than from the device.
 
-Two shapes exist, distinguished by the [action](#timeseries-criterion-actions):
+Three shapes exist, distinguished by the [action](#timeseries-criterion-actions):
 
 - a **single-thing** read, addressed like any other thing command:
   `org.eclipse.ditto/fancy-car-1/things/twin/timeseries/retrieve`
 - a **cross-thing** aggregation, which spans every authorized thing of one namespace and therefore
   names no single entity. The `{entity-name}` segment carries the `_` placeholder instead:
   `org.eclipse.ditto/_/things/twin/timeseries/aggregate`
+- a **direct write** of data points to one thing:
+  `org.eclipse.ditto/fancy-car-1/things/twin/timeseries/modify`
 
-Only properties annotated for ingest in the thing's WoT Thing Model are recorded, and reads require
-the `READ_TS` permission. See [Timeseries](basic-timeseries.html).
+From the twin, only properties annotated for ingest in the thing's WoT Thing Model are recorded, and reads require
+the `READ_TS` permission. A direct write needs `WRITE` on every path it records. See [Timeseries](basic-timeseries.html).
 
 ### Messages criterion
 
@@ -166,6 +169,9 @@ See [Search protocol specification](protocol-specification-things-search.html) f
 Timeseries protocol actions:
 * `retrieve` -- read one thing's recorded history, for one or more property paths
 * `aggregate` -- aggregate across every authorized thing of one namespace, optionally grouped
+* `modify` -- write data points to one thing; the `path` is `/` and the `value` is the JSON array of series that
+  the [HTTP write](basic-timeseries.html#writing-data-points-directly) takes as its body. The response carries
+  status `204` and no `value`
 
 `aggregate` always requires `step` and an aggregation, so the response size follows the time range
 rather than the number of things in the namespace. See [Timeseries](basic-timeseries.html).

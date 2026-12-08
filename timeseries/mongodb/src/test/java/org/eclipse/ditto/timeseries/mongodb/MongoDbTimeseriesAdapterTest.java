@@ -215,6 +215,17 @@ public final class MongoDbTimeseriesAdapterTest {
         assertThat(loaded.getRetention("org.eclipse.ditto")).contains(Duration.ofDays(7));
     }
 
+    @Test
+    public void adapterReportsTheEffectiveRetentionPerNamespace() {
+        final MongoDbTimeseriesAdapter adapter = new MongoDbTimeseriesAdapter(MongoDbTimeseriesAdapter.configOf(
+                ConfigFactory.parseString("ditto.mongodb.uri = \"mongodb://localhost:27017/ts\"\n" +
+                        "ditto.timeseries.adapter.mongodb { retention = 90d," +
+                        " retention-overrides { \"org.eclipse.ditto.metering\" = 3650d } }")));
+
+        assertThat(adapter.getRetention("org.eclipse.ditto.metering")).contains(Duration.ofDays(3650));
+        assertThat(adapter.getRetention("org.eclipse.ditto.other")).contains(Duration.ofDays(90));
+    }
+
     // --- Write path ---
 
     @Test

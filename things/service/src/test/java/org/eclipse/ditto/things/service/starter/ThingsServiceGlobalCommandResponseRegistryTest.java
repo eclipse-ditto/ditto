@@ -38,6 +38,7 @@ import org.eclipse.ditto.thingsearch.api.commands.sudo.SudoRetrieveNamespaceRepo
 import org.eclipse.ditto.thingsearch.model.signals.commands.SearchErrorResponse;
 import org.eclipse.ditto.thingsearch.model.signals.commands.query.QueryThingsResponse;
 import org.eclipse.ditto.timeseries.api.commands.IngestDataPointsResponse;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesDataResponse;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseriesResponse;
 
 public final class ThingsServiceGlobalCommandResponseRegistryTest extends GlobalCommandResponseRegistryTestCases {
@@ -69,6 +70,7 @@ public final class ThingsServiceGlobalCommandResponseRegistryTest extends Global
                 RetrieveWotValidationConfigResponse.class,
                 CheckPermissionsResponse.class,
                 RetrieveTimeseriesResponse.class,
+                ModifyTimeseriesDataResponse.class,
                 IngestDataPointsResponse.class
         );
     }

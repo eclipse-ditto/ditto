@@ -44,6 +44,7 @@ import org.eclipse.ditto.connectivity.service.messaging.persistence.migration.Mi
 import org.eclipse.ditto.connectivity.service.messaging.persistence.migration.MigrateConnectionEncryptionStatusResponse;
 import org.eclipse.ditto.things.model.devops.commands.CreateWotValidationConfigResponse;
 import org.eclipse.ditto.timeseries.api.commands.IngestDataPointsResponse;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesDataResponse;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseriesResponse;
 
 public final class ConnectivityServiceGlobalCommandResponseRegistryTest extends GlobalCommandResponseRegistryTestCases {
@@ -81,7 +82,8 @@ public final class ConnectivityServiceGlobalCommandResponseRegistryTest extends 
                 MigrateConnectionEncryptionStatusResponse.class,
                 MigrateConnectionEncryptionAbortResponse.class,
                 IngestDataPointsResponse.class,
-                RetrieveTimeseriesResponse.class
+                RetrieveTimeseriesResponse.class,
+                ModifyTimeseriesDataResponse.class
         );
     }
 

@@ -45,8 +45,12 @@ import org.eclipse.ditto.protocol.adapter.common.CheckPermissionsCommandAdapter;
 import org.eclipse.ditto.protocol.adapter.common.CheckPermissionsCommandResponseAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesAggregateCommandAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesAggregateCommandResponseAdapter;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesModifyCommandAdapter;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesModifyCommandResponseAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesQueryCommandAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesQueryCommandResponseAdapter;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesData;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesDataResponse;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveAggregatedTimeseries;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveAggregatedTimeseriesResponse;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseries;
@@ -87,6 +91,8 @@ final class AdapterResolverBySignal {
     private final TimeseriesQueryCommandResponseAdapter timeseriesQueryCommandResponseAdapter;
     private final TimeseriesAggregateCommandAdapter timeseriesAggregateCommandAdapter;
     private final TimeseriesAggregateCommandResponseAdapter timeseriesAggregateCommandResponseAdapter;
+    private final TimeseriesModifyCommandAdapter timeseriesModifyCommandAdapter;
+    private final TimeseriesModifyCommandResponseAdapter timeseriesModifyCommandResponseAdapter;
 
     AdapterResolverBySignal(final ThingCommandAdapterProvider thingsAdapters,
             final PolicyCommandAdapterProvider policiesAdapters,
@@ -99,7 +105,9 @@ final class AdapterResolverBySignal {
             final TimeseriesQueryCommandAdapter timeseriesQueryCommandAdapter,
             final TimeseriesQueryCommandResponseAdapter timeseriesQueryCommandResponseAdapter,
             final TimeseriesAggregateCommandAdapter timeseriesAggregateCommandAdapter,
-            final TimeseriesAggregateCommandResponseAdapter timeseriesAggregateCommandResponseAdapter) {
+            final TimeseriesAggregateCommandResponseAdapter timeseriesAggregateCommandResponseAdapter,
+            final TimeseriesModifyCommandAdapter timeseriesModifyCommandAdapter,
+            final TimeseriesModifyCommandResponseAdapter timeseriesModifyCommandResponseAdapter) {
 
         this.thingsAdapters = thingsAdapters;
         this.policiesAdapters = policiesAdapters;
@@ -113,6 +121,8 @@ final class AdapterResolverBySignal {
         this.timeseriesQueryCommandResponseAdapter = timeseriesQueryCommandResponseAdapter;
         this.timeseriesAggregateCommandAdapter = timeseriesAggregateCommandAdapter;
         this.timeseriesAggregateCommandResponseAdapter = timeseriesAggregateCommandResponseAdapter;
+        this.timeseriesModifyCommandAdapter = timeseriesModifyCommandAdapter;
+        this.timeseriesModifyCommandResponseAdapter = timeseriesModifyCommandResponseAdapter;
     }
 
     @SuppressWarnings("unchecked")
@@ -224,6 +234,11 @@ final class AdapterResolverBySignal {
             return (Adapter<T>) timeseriesAggregateCommandResponseAdapter;
         }
 
+        if (commandResponse instanceof ModifyTimeseriesDataResponse) {
+            validateChannel(channel, commandResponse, TWIN);
+            return (Adapter<T>) timeseriesModifyCommandResponseAdapter;
+        }
+
         if (commandResponse instanceof PolicyModifyCommandResponse) {
             validateChannel(channel, commandResponse, NONE);
             return (Adapter<T>) policiesAdapters.getModifyCommandResponseAdapter();
@@ -311,6 +326,11 @@ final class AdapterResolverBySignal {
         if (command instanceof RetrieveAggregatedTimeseries) {
             validateChannel(channel, command, TWIN);
             return (Adapter<T>) timeseriesAggregateCommandAdapter;
+        }
+
+        if (command instanceof ModifyTimeseriesData) {
+            validateChannel(channel, command, TWIN);
+            return (Adapter<T>) timeseriesModifyCommandAdapter;
         }
 
         if (command instanceof PolicyModifyCommand) {

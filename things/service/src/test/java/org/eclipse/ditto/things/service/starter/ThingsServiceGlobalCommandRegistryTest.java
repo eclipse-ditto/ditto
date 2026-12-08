@@ -39,6 +39,7 @@ import org.eclipse.ditto.things.model.devops.commands.RetrieveMergedWotValidatio
 import org.eclipse.ditto.things.model.devops.commands.RetrieveWotValidationConfig;
 import org.eclipse.ditto.things.model.devops.commands.ModifyWotValidationConfig;
 import org.eclipse.ditto.timeseries.api.commands.IngestDataPoints;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesData;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseries;
 
 public final class ThingsServiceGlobalCommandRegistryTest extends GlobalCommandRegistryTestCases {
@@ -72,7 +73,8 @@ public final class ThingsServiceGlobalCommandRegistryTest extends GlobalCommandR
                 ModifyWotValidationConfig.class,
                 CheckPermissions.class,
                 IngestDataPoints.class,
-                RetrieveTimeseries.class
+                RetrieveTimeseries.class,
+                ModifyTimeseriesData.class
         );
     }
 

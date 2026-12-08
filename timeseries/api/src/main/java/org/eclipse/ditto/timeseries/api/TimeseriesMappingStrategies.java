@@ -28,7 +28,7 @@ import org.eclipse.ditto.policies.api.PoliciesMappingStrategies;
  * {@link MappingStrategies} for the Timeseries service.
  * <p>
  * The Timeseries service does not introduce its own bespoke {@link Jsonifiable} entity types — the
- * cross-cluster traffic it cares about (RetrieveTimeseries / RetrieveTimeseriesResponse) is
+ * cross-cluster traffic it cares about (its commands and responses, such as RetrieveTimeseries) is
  * already covered by the {@link GlobalMappingStrategies} via {@code @JsonParsableCommand} /
  * {@code @JsonParsableCommandResponse} annotations.
  * <p>

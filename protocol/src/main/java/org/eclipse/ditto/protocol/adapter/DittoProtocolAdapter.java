@@ -32,6 +32,8 @@ import org.eclipse.ditto.protocol.adapter.common.CheckPermissionsCommandAdapter;
 import org.eclipse.ditto.protocol.adapter.common.CheckPermissionsCommandResponseAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesAggregateCommandAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesAggregateCommandResponseAdapter;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesModifyCommandAdapter;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesModifyCommandResponseAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesQueryCommandAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesQueryCommandResponseAdapter;
 import org.eclipse.ditto.protocol.adapter.connectivity.ConnectivityCommandAdapterProvider;
@@ -61,6 +63,8 @@ public final class DittoProtocolAdapter implements ProtocolAdapter {
     private final TimeseriesQueryCommandResponseAdapter timeseriesQueryCommandResponseAdapter;
     private final TimeseriesAggregateCommandAdapter timeseriesAggregateCommandAdapter;
     private final TimeseriesAggregateCommandResponseAdapter timeseriesAggregateCommandResponseAdapter;
+    private final TimeseriesModifyCommandAdapter timeseriesModifyCommandAdapter;
+    private final TimeseriesModifyCommandResponseAdapter timeseriesModifyCommandResponseAdapter;
     private final AdapterResolver adapterResolver;
 
     private DittoProtocolAdapter(final ErrorRegistry<DittoRuntimeException> errorRegistry,
@@ -79,11 +83,14 @@ public final class DittoProtocolAdapter implements ProtocolAdapter {
         timeseriesAggregateCommandAdapter = TimeseriesAggregateCommandAdapter.of(headerTranslator);
         timeseriesAggregateCommandResponseAdapter =
                 TimeseriesAggregateCommandResponseAdapter.of(headerTranslator);
+        timeseriesModifyCommandAdapter = TimeseriesModifyCommandAdapter.of(headerTranslator);
+        timeseriesModifyCommandResponseAdapter = TimeseriesModifyCommandResponseAdapter.of(headerTranslator);
         this.adapterResolver = new DefaultAdapterResolver(thingsAdapters, policiesAdapters, connectivityAdapters,
                 acknowledgementAdapters, streamingSubscriptionCommandAdapter, streamingSubscriptionEventAdapter,
                 checkPermissionsCommandAdapter, checkPermissionsCommandResponseAdapter,
                 timeseriesQueryCommandAdapter, timeseriesQueryCommandResponseAdapter,
-                timeseriesAggregateCommandAdapter, timeseriesAggregateCommandResponseAdapter);
+                timeseriesAggregateCommandAdapter, timeseriesAggregateCommandResponseAdapter,
+                timeseriesModifyCommandAdapter, timeseriesModifyCommandResponseAdapter);
     }
 
     private DittoProtocolAdapter(final HeaderTranslator headerTranslator,
@@ -111,6 +118,8 @@ public final class DittoProtocolAdapter implements ProtocolAdapter {
         this.timeseriesAggregateCommandAdapter = TimeseriesAggregateCommandAdapter.of(headerTranslator);
         this.timeseriesAggregateCommandResponseAdapter =
                 TimeseriesAggregateCommandResponseAdapter.of(headerTranslator);
+        this.timeseriesModifyCommandAdapter = TimeseriesModifyCommandAdapter.of(headerTranslator);
+        this.timeseriesModifyCommandResponseAdapter = TimeseriesModifyCommandResponseAdapter.of(headerTranslator);
         this.adapterResolver = checkNotNull(adapterResolver, "adapterResolver");
     }
 
