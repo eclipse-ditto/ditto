@@ -118,9 +118,9 @@ public final class ShardRegions {
     }
 
     /**
-     * Return the timeseries shard region proxy. The same per-Thing sharded entity handles both
-     * the {@code IngestDataPoints} write path and the {@code RetrieveTimeseries} read path —
-     * mirroring how {@code ThingPersistenceActor} services every command for its Thing.
+     * Return the timeseries shard region proxy. The same per-Thing sharded entity handles the
+     * {@code IngestDataPoints} and {@code ModifyTimeseriesData} writes and the {@code RetrieveTimeseries}
+     * reads — mirroring how {@code ThingPersistenceActor} services every command for its Thing.
      *
      * @return timeseries shard region proxy.
      */

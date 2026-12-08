@@ -45,6 +45,7 @@ import org.eclipse.ditto.thingsearch.api.commands.sudo.SudoCountThings;
 import org.eclipse.ditto.thingsearch.model.signals.commands.query.QueryThings;
 import org.eclipse.ditto.thingsearch.model.signals.commands.subscription.CreateSubscription;
 import org.eclipse.ditto.timeseries.api.commands.IngestDataPoints;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesData;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseries;
 
 public final class GatewayServiceGlobalCommandRegistryTest extends GlobalCommandRegistryTestCases {
@@ -83,6 +84,7 @@ public final class GatewayServiceGlobalCommandRegistryTest extends GlobalCommand
                 ModifyWotValidationConfig.class,
                 RetrieveWotDiscoveryThingDirectory.class,
                 RetrieveTimeseries.class,
+                ModifyTimeseriesData.class,
                 IngestDataPoints.class
         );
     }

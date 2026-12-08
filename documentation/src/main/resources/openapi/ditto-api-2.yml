@@ -9707,6 +9707,85 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AdvancedError'
+    post:
+      summary: Write data points for properties of a Thing
+      description: |-
+        Records data points that did not arrive through the twin, such as a late readout.
+        The body mirrors a read response. At most 1 000 points per request; a path may not repeat a
+        timestamp within one request, and the command must fit into the cluster's remote message frame
+        (256 KiB by default). The same command is available through the Ditto Protocol on the topic
+        `{namespace}/{thingName}/things/twin/timeseries/modify`.
+
+        The caller needs `WRITE` on every path and on the field of every tag key; one field without it
+        rejects the whole request and nothing is written. A point does not replace one already recorded for
+        the same path and time, so values cannot be corrected here. The points are not stored atomically:
+        after a `5xx` some may already be stored. A point older than the retention of the Thing's namespace
+        is rejected, because the backend would remove it right after writing it.
+      tags:
+        - Timeseries
+      parameters:
+        - $ref: '#/components/parameters/ThingIdPathParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TimeseriesWriteRequest'
+      responses:
+        '204':
+          description: All data points were written.
+        '400':
+          description: |-
+            The request could not be completed (`timeseries:data.invalid`). Possible reasons:
+              * the body is not an array of entries with `path` and `data`, or holds no data point.
+              * more than 1 000 data points, a path repeats a timestamp, or the command exceeds the
+                remote message frame.
+              * `t` is not an ISO-8601 instant, lies before 1970 or more than one minute in the future, or is
+                older than the retention of the Thing's namespace.
+              * `v` is missing, `null`, an object or an array.
+              * `unit` is not a string, `revision` is not a non-negative integer, or a tag is not a string,
+                number or boolean, or its key is empty, contains `.` or `$`, or names a field twice.
+              * the storage backend rejects a value.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdvancedError'
+        '401':
+          description: The request could not be completed due to missing authentication.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdvancedError'
+        '403':
+          description: |-
+            The request could not be completed. Possible reasons:
+              * the caller may not write at least one of the paths or tag fields (`things:thing.notmodifiable`);
+                nothing is written.
+              * the Thing's namespace is not accessible to the caller (`gateway:namespace.notaccessible`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdvancedError'
+        '404':
+          description: |-
+            The Thing was not found, or the caller has no read or write access to any part of it
+            (`things:thing.notfound`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdvancedError'
+        '415':
+          description: The request body is not `application/json`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdvancedError'
+        5XX:
+          description: The Timeseries service is temporarily unavailable or the timeseries database is degraded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdvancedError'
   /api/2/timeseries/things:
     get:
       summary: Aggregate timeseries data across many things of one namespace
@@ -11381,6 +11460,66 @@ components:
                       description: |-
                         Present and `true` when this bucket had no data of its own and was synthesised by the
                         `fill` strategy. Absent on buckets backed by real measurements.
+    TimeseriesWriteRequest:
+      type: array
+      description: 'One entry per property path, each carrying its data points.'
+      items:
+        type: object
+        required:
+          - path
+          - data
+        properties:
+          path:
+            type: string
+            description: 'JSON pointer of the property, relative to the Thing root.'
+            example: /features/readout/properties/actual
+          unit:
+            type: string
+            description: Unit stored with every point of this entry.
+            example: m3
+          tags:
+            type: object
+            description: |-
+              Tags stored with every point of this entry. A key is the Thing path of the field it records, a
+              leading `/` is dropped, and it needs `WRITE` on that field; a value is a string, number or boolean.
+            additionalProperties:
+              oneOf:
+                - type: string
+                - type: number
+                - type: boolean
+            example:
+              attributes/location: room-1
+          revision:
+            type: integer
+            format: int64
+            minimum: 0
+            description: Revision stored with every point of this entry; `0` when omitted.
+          data:
+            type: array
+            items:
+              type: object
+              required:
+                - t
+                - v
+              properties:
+                t:
+                  type: string
+                  format: date-time
+                  description: 'ISO-8601 instant of the data point, from 1970 to one minute in the future and within the namespace''s retention.'
+                v:
+                  description: 'Value of the data point; a number, string or boolean.'
+                  oneOf:
+                    - type: number
+                    - type: string
+                    - type: boolean
+      example:
+        - path: /features/readout/properties/actual
+          unit: m3
+          data:
+            - t: '2026-10-31T23:59:59Z'
+              v: 12.5
+            - t: '2026-11-30T23:59:59Z'
+              v: 14
     Attributes:
       type: object
       description: An arbitrary JSON object describing the attributes of a thing.

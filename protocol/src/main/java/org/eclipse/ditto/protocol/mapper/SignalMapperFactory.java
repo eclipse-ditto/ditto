@@ -38,6 +38,8 @@ import org.eclipse.ditto.things.model.signals.events.ThingEvent;
 import org.eclipse.ditto.things.model.signals.events.ThingMerged;
 import org.eclipse.ditto.things.model.signals.events.ThingDefinitionMigrated;
 import org.eclipse.ditto.thingsearch.model.signals.commands.ThingSearchCommand;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesData;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesDataResponse;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveAggregatedTimeseries;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveAggregatedTimeseriesResponse;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseries;
@@ -205,6 +207,26 @@ public final class SignalMapperFactory {
     public static SignalMapper<RetrieveAggregatedTimeseriesResponse>
             newTimeseriesAggregateResponseSignalMapper() {
         return new TimeseriesAggregateResponseSignalMapper();
+    }
+
+    /**
+     * Signal mapper for {@code ModifyTimeseriesData} commands.
+     *
+     * @return the mapper.
+     * @since 4.0.0
+     */
+    public static SignalMapper<ModifyTimeseriesData> newTimeseriesModifySignalMapper() {
+        return new TimeseriesModifySignalMapper();
+    }
+
+    /**
+     * Signal mapper for {@code ModifyTimeseriesDataResponse}.
+     *
+     * @return the mapper.
+     * @since 4.0.0
+     */
+    public static SignalMapper<ModifyTimeseriesDataResponse> newTimeseriesModifyResponseSignalMapper() {
+        return new TimeseriesModifyResponseSignalMapper();
     }
 
 }
