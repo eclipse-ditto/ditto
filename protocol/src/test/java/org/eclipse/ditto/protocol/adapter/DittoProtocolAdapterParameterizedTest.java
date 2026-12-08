@@ -53,6 +53,8 @@ import org.eclipse.ditto.protocol.adapter.provider.PolicyCommandAdapterProvider;
 import org.eclipse.ditto.protocol.adapter.provider.ThingCommandAdapterProvider;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesAggregateCommandAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesAggregateCommandResponseAdapter;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesModifyCommandAdapter;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesModifyCommandResponseAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesQueryCommandAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesQueryCommandResponseAdapter;
 import org.eclipse.ditto.things.model.signals.commands.ThingErrorResponse;
@@ -265,7 +267,9 @@ public final class DittoProtocolAdapterParameterizedTest {
                 TimeseriesQueryCommandAdapter.of(HeaderTranslator.empty()),
                 TimeseriesQueryCommandResponseAdapter.of(HeaderTranslator.empty()),
                 TimeseriesAggregateCommandAdapter.of(HeaderTranslator.empty()),
-                TimeseriesAggregateCommandResponseAdapter.of(HeaderTranslator.empty()));
+                TimeseriesAggregateCommandResponseAdapter.of(HeaderTranslator.empty()),
+                TimeseriesModifyCommandAdapter.of(HeaderTranslator.empty()),
+                TimeseriesModifyCommandResponseAdapter.of(HeaderTranslator.empty()));
         underTest = DittoProtocolAdapter.newInstance(HeaderTranslator.empty(), thingCommandAdapterProvider,
                 policyCommandAdapterProvider, connectivityCommandAdapterProvider, acknowledgementAdapterProvider,
                 streamingSubscriptionCommandAdapter, streamingSubscriptionEventAdapter,

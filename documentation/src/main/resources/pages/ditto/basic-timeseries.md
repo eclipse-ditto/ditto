@@ -154,6 +154,40 @@ The retry is configured under `ditto.things.timeseries.ingest-retry` of the thin
 
 When the timeseries service restarts or scales down, or a Thing's entity is passivated, the entity waits for its writes in progress before it stops, for at most `ditto.timeseries.shutdown-timeout` (default `12s`, environment variable `TIMESERIES_SHUTDOWN_TIMEOUT`). A write still running after that, or one that takes longer than the things service waits for its acknowledgement (5 seconds), is retried by the things service and may be recorded twice.
 
+### Writing data points directly
+
+Data points that never reached the twin, such as a late meter readout older than the one the twin already holds, are written with the `ModifyTimeseriesData` command, over HTTP:
+
+```
+POST /api/2/timeseries/things/{thingId}
+```
+
+or through the Ditto Protocol (WebSocket and connections) on the topic `{namespace}/{thingName}/things/twin/timeseries/modify`, with path `/` and the same body as `value`. See [the timeseries criterion](protocol-specification-topic.html#timeseries-criterion).
+
+The body mirrors the response of a read: one entry per path, each with its points in `data`.
+
+```json
+[
+  {
+    "path": "/features/readout/properties/actual",
+    "unit": "m3",
+    "tags": { "attributes/location": "room-1" },
+    "data": [
+      { "t": "2026-10-31T23:59:59Z", "v": 12.5 },
+      { "t": "2026-11-30T23:59:59Z", "v": 14.0 }
+    ]
+  }
+]
+```
+
+* `t` is an ISO-8601 instant between 1970-01-01 and one minute in the future, and not older than the [retention](#retention) of the thing's namespace; `v` is a number, string or boolean.
+* `unit` (a string), `tags` (an object of strings, numbers and booleans) and `revision` (a non-negative integer, default `0`) are optional and apply to every point of their entry. A tag key is the Thing path of the field it records, such as `attributes/building`; a leading `/` is dropped. Tags are stored as given; WoT tag placeholders are not resolved.
+* At most 1 000 points per request, a path may not repeat a timestamp within one request, and the command must fit into the cluster's remote message frame (`REMOTE_MAX_FRAMESIZE`, 256 KiB by default, less a tenth for headers). An invalid or too large request is rejected with `400` and the error `timeseries:data.invalid`.
+* The caller needs `WRITE` on every path and on the field of every tag key. One field without it rejects the whole request and nothing is written: with `403` (`things:thing.notmodifiable`), or with `404` (`things:thing.notfound`) when the caller has no read or write access to any part of the thing, as for other thing commands.
+* A successful write returns `204`. The property does not need to be opted in.
+
+A write adds points; it does not replace a point already recorded for the same path and time. Both are kept and both are read, so a value cannot be corrected through this endpoint. The points of one request are not stored atomically: when a request fails with a `5xx`, some of its points may already be stored, and resending it stores those a second time. A point older than the [retention](#retention) of its namespace is rejected, because the backend would remove it right after writing it; to load older history, first raise the retention of that namespace with a per-namespace override (`retention-overrides`, in Helm `timeseries.config.adapter.mongodb.retentionOverrides`).
+
 ## Reading one thing
 
 ```
@@ -242,7 +276,7 @@ Cross-thing responses are an object rather than a bare array, so they can carry 
 
 ## Authorization
 
-Reading history requires the **`READ_TS`** permission, granted per resource path like any other [policy](basic-policy.html) permission. Recording is *not* gated by it: the permission governs reads, which is what makes a revocation retroactive — the data continues to exist, it simply stops being readable.
+Reading history requires the **`READ_TS`** permission, granted per resource path like any other [policy](basic-policy.html) permission. Recording from the twin is *not* gated by it (a [direct write](#writing-data-points-directly) needs `WRITE`): the permission governs reads, which is what makes a revocation retroactive — the data continues to exist, it simply stops being readable.
 
 Access is a statement about *now*, while data points are historical. Any snapshot of grants taken at ingest time would be wrong in one direction or the other, so **nothing about authorization is stored alongside the data**. Every request is decided against current policy state: a subject granted access today sees history recorded before the grant, and a revoked subject immediately loses history it could previously read.
 
@@ -271,6 +305,7 @@ Data points expire after a configurable retention period, `90d` by default, with
 | Limit | Default | Configuration |
 |---|---|---|
 | Paths per request | 100 | — |
+| Points per write request | 1 000 | — |
 | Distinct groups per cross-thing query | 1 000 (ceiling 10 000) | `maxGroups` request parameter |
 | Things authorized per cross-thing request | 1 000 | `ditto.timeseries.max-verified-things` |
 | Points scanned per path | 1 000 000 | `ditto.timeseries.adapter.mongodb.max-query-result-size` |

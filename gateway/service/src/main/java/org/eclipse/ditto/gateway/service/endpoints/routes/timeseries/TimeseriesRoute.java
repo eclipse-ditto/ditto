@@ -52,17 +52,21 @@ import org.eclipse.ditto.timeseries.model.CrossThingTimeseriesQuery;
 import org.eclipse.ditto.timeseries.model.FillStrategy;
 import org.eclipse.ditto.timeseries.model.GroupBy;
 import org.eclipse.ditto.timeseries.model.SortOrder;
+import org.eclipse.ditto.timeseries.model.TimeseriesDataInvalidException;
 import org.eclipse.ditto.timeseries.model.TimeseriesQuery;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesData;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveAggregatedTimeseries;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseries;
 
 /**
- * Route exposing timeseries reads as a top-level resource alongside {@code /things} and
+ * Route exposing timeseries reads and writes as a top-level resource alongside {@code /things} and
  * {@code /policies}, matching the Phase 1 URL shape:
  * <pre>
  *   GET /api/2/timeseries/things/{thingId}/features/{featureId}/properties/{property-pointer}
  *       ?from=&lt;ISO-8601&gt;&amp;to=&lt;ISO-8601&gt;[&amp;limit=&lt;n&gt;]
+ *   POST /api/2/timeseries/things/{thingId}
  * </pre>
+ * A {@code POST} body becomes a {@link ModifyTimeseriesData}, enforced with WRITE on the timeseries service.
  * The route translates query / path parameters into a {@link RetrieveTimeseries} command and
  * forwards it through the standard request pipeline so authorisation enforcement (READ_TS) and
  * adapter dispatch happen on the timeseries service. {@code property-pointer} may itself contain
@@ -154,12 +158,15 @@ public final class TimeseriesRoute extends AbstractRoute {
                                             return concat(
                                                     // GET /timeseries/things/{id}/features/{f}/properties/{path}
                                                     singlePropertyRoute(ctx, dittoHeaders, thingId),
-                                                    // GET /timeseries/things/{id}?paths=<p1>,<p2>,...
-                                                    pathEndOrSingleSlash(() ->
+                                                    pathEndOrSingleSlash(() -> concat(
+                                                            // POST /timeseries/things/{id}
+                                                            post(() -> modifyDataRoute(ctx, dittoHeaders,
+                                                                    thingId)),
+                                                            // GET /timeseries/things/{id}?paths=<p1>,<p2>,...
                                                             parameter(PARAM_PATHS, pathsCsv ->
                                                                     runTimeseriesQuery(ctx, dittoHeaders,
                                                                             thingId,
-                                                                            parsePathsParam(pathsCsv))))
+                                                                            parsePathsParam(pathsCsv)))))
                                             );
                                         })
                         )
@@ -608,6 +615,21 @@ public final class TimeseriesRoute extends AbstractRoute {
                 .message("Query parameter <" + name + "> has an invalid value: <" + value + ">.")
                 .description(description)
                 .build();
+    }
+
+    private Route modifyDataRoute(final RequestContext ctx, final DittoHeaders dittoHeaders,
+            final ThingId thingId) {
+        return ensureMediaTypeJsonWithFallbacksThenExtractDataBytes(ctx, dittoHeaders, payloadSource ->
+                handlePerRequest(ctx, dittoHeaders, payloadSource, body -> {
+                    final JsonValue json = JsonFactory.readFrom(body);
+                    if (!json.isArray()) {
+                        throw TimeseriesDataInvalidException.newBuilder("Expected a JSON array of series.")
+                                .dittoHeaders(dittoHeaders)
+                                .build();
+                    }
+                    return ModifyTimeseriesData.of(thingId,
+                            ModifyTimeseriesData.seriesFromJson(json.asArray(), dittoHeaders), dittoHeaders);
+                }));
     }
 
     /**

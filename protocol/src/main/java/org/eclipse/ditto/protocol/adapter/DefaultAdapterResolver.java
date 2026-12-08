@@ -32,6 +32,8 @@ import org.eclipse.ditto.protocol.adapter.common.CheckPermissionsCommandResponse
 import org.eclipse.ditto.protocol.adapter.connectivity.ConnectivityCommandAdapterProvider;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesAggregateCommandAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesAggregateCommandResponseAdapter;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesModifyCommandAdapter;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesModifyCommandResponseAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesQueryCommandAdapter;
 import org.eclipse.ditto.protocol.adapter.things.TimeseriesQueryCommandResponseAdapter;
 import org.eclipse.ditto.protocol.adapter.provider.AcknowledgementAdapterProvider;
@@ -57,7 +59,9 @@ final class DefaultAdapterResolver implements AdapterResolver {
             final TimeseriesQueryCommandAdapter timeseriesQueryCommandAdapter,
             final TimeseriesQueryCommandResponseAdapter timeseriesQueryCommandResponseAdapter,
             final TimeseriesAggregateCommandAdapter timeseriesAggregateCommandAdapter,
-            final TimeseriesAggregateCommandResponseAdapter timeseriesAggregateCommandResponseAdapter) {
+            final TimeseriesAggregateCommandResponseAdapter timeseriesAggregateCommandResponseAdapter,
+            final TimeseriesModifyCommandAdapter timeseriesModifyCommandAdapter,
+            final TimeseriesModifyCommandResponseAdapter timeseriesModifyCommandResponseAdapter) {
         final List<Adapter<?>> adapters = new ArrayList<>();
         adapters.addAll(thingsAdapters.getAdapters());
         adapters.addAll(policiesAdapters.getAdapters());
@@ -71,12 +75,15 @@ final class DefaultAdapterResolver implements AdapterResolver {
         adapters.add(timeseriesQueryCommandResponseAdapter);
         adapters.add(timeseriesAggregateCommandAdapter);
         adapters.add(timeseriesAggregateCommandResponseAdapter);
+        adapters.add(timeseriesModifyCommandAdapter);
+        adapters.add(timeseriesModifyCommandResponseAdapter);
         resolver = computeResolver(adapters);
         resolverBySignal = new AdapterResolverBySignal(thingsAdapters, policiesAdapters, connectivityAdapters,
                 acknowledgementAdapters, streamingSubscriptionCommandAdapter, streamingSubscriptionEventAdapter,
                 checkPermissionsCommandAdapter, checkPermissionsCommandResponseAdapter,
                 timeseriesQueryCommandAdapter, timeseriesQueryCommandResponseAdapter,
-                timeseriesAggregateCommandAdapter, timeseriesAggregateCommandResponseAdapter);
+                timeseriesAggregateCommandAdapter, timeseriesAggregateCommandResponseAdapter,
+                timeseriesModifyCommandAdapter, timeseriesModifyCommandResponseAdapter);
     }
 
     @Override

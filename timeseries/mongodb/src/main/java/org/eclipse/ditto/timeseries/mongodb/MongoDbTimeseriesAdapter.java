@@ -175,6 +175,11 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
         this.config = checkNotNull(config, "config");
     }
 
+    @Override
+    public Optional<Duration> getRetention(final String namespace) {
+        return config.getRetention(namespace);
+    }
+
     static MongoDbTimeseriesAdapterConfig configOf(final Config rootConfig) {
         return DefaultMongoDbTimeseriesAdapterConfig.of(
                 DefaultMongoDbConfig.of(DefaultScopedConfig.dittoScoped(rootConfig)),

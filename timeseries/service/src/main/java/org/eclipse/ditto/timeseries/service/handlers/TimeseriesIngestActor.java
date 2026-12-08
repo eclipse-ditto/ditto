@@ -17,16 +17,20 @@ import static org.eclipse.ditto.base.model.common.ConditionChecker.checkNotNull;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.stream.Stream;
 
 import javax.annotation.Nullable;
 
@@ -40,6 +44,7 @@ import org.eclipse.ditto.base.model.auth.AuthorizationContext;
 import org.eclipse.ditto.base.model.exceptions.DittoInternalErrorException;
 import org.eclipse.ditto.base.model.exceptions.DittoRuntimeException;
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
+import org.eclipse.ditto.base.model.signals.FeatureToggle;
 import org.eclipse.ditto.internal.utils.cluster.StopShardedActor;
 import org.eclipse.ditto.internal.utils.metrics.DittoMetrics;
 import org.eclipse.ditto.internal.utils.metrics.instruments.counter.Counter;
@@ -62,18 +67,25 @@ import org.eclipse.ditto.things.api.commands.sudo.SudoRetrieveThingResponse;
 import org.eclipse.ditto.things.model.Thing;
 import org.eclipse.ditto.things.model.ThingId;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotAccessibleException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotModifiableException;
 import org.eclipse.ditto.timeseries.api.TimeseriesAdapter;
 import org.eclipse.ditto.timeseries.api.TimeseriesQueryPlanner;
 import org.eclipse.ditto.timeseries.api.commands.IngestDataPoints;
 import org.eclipse.ditto.timeseries.api.commands.IngestDataPointsResponse;
+import org.eclipse.ditto.timeseries.model.TimeseriesDataPoint;
+import org.eclipse.ditto.timeseries.model.TimeseriesDataInvalidException;
+import org.eclipse.ditto.timeseries.model.TimeseriesDataSeries;
+import org.eclipse.ditto.timeseries.model.TimeseriesDataValue;
 import org.eclipse.ditto.timeseries.model.TimeseriesQuery;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseries;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseriesResponse;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesData;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesDataResponse;
 
 /**
  * Per-Thing sharded entity that forwards each {@link IngestDataPoints} batch to the
- * configured {@link TimeseriesAdapter} and serves {@link RetrieveTimeseries} reads for
- * the same Thing.
+ * configured {@link TimeseriesAdapter}, serves {@link RetrieveTimeseries} reads and
+ * {@link ModifyTimeseriesData} for the same Thing.
  *
  * <h2>No Pekko Persistence</h2>
  * Unlike {@code ThingPersistenceActor}, this actor has no entity state that evolves over
@@ -194,6 +206,7 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
      * request to a sharded actor that should respond promptly; longer timeouts only mask issues.
      */
     private static final Duration THING_LOOKUP_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration MAX_FUTURE_SKEW = Duration.ofMinutes(1);
 
     private static final JsonFieldSelector POLICY_ID_SELECTOR =
             JsonFactory.newFieldSelector(Thing.JsonFields.POLICY_ID);
@@ -223,6 +236,7 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
      * (most recent sender wins) rather than triggering a second write.
      */
     private final Map<String, ActorRef> liveSenders = new HashMap<>();
+    private int apiWritesInFlight;
 
     private final Duration shutdownTimeout;
     private boolean inCoordinatedShutdown;
@@ -320,6 +334,8 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
         return receiveBuilder()
                 .match(IngestDataPoints.class, this::handleIngest)
                 .match(RetrieveTimeseries.class, this::handleRetrieveTimeseries)
+                .match(ModifyTimeseriesData.class, this::handleModifyTimeseriesData)
+                .match(ApiWriteCompleted.class, this::handleApiWriteCompleted)
                 .match(WriteCompleted.class, msg -> {
                     handleWriteCompleted(msg);
                     requeueStopIfWritesDone();
@@ -395,8 +411,12 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
         }
     }
 
+    private boolean writesInFlight() {
+        return !liveSenders.isEmpty() || apiWritesInFlight > 0;
+    }
+
     private void stopShardedActor(final StopShardedActor trigger) {
-        if (liveSenders.isEmpty()) {
+        if (!writesInFlight()) {
             log.debug("Stopping: no writes in flight.");
             getContext().stop(getSelf());
         } else {
@@ -405,12 +425,12 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
                 inCoordinatedShutdown = true;
                 getTimers().startSingleTimer(Control.SHUTDOWN_TIMEOUT, Control.SHUTDOWN_TIMEOUT, shutdownTimeout);
             }
-            log.debug("Waiting for <{}> writes before stopping", liveSenders.size());
+            log.debug("Waiting for <{}> writes before stopping", liveSenders.size() + apiWritesInFlight);
         }
     }
 
     private void requeueStopIfWritesDone() {
-        if (inCoordinatedShutdown && liveSenders.isEmpty()) {
+        if (inCoordinatedShutdown && !writesInFlight()) {
             // messages queued behind the completed write are processed before the stop
             getSelf().tell(new StopShardedActor(), ActorRef.noSender());
         }
@@ -418,7 +438,7 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
 
     private void shutdownTimeoutReached(final Control trigger) {
         log.warning("Shutdown timeout <{}> reached; aborting <{}> writes for thing <{}>, stopping myself",
-                shutdownTimeout, liveSenders.size(), thingId);
+                shutdownTimeout, liveSenders.size() + apiWritesInFlight, thingId);
         getContext().stop(getSelf());
     }
 
@@ -496,13 +516,16 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
      * readable, so nothing is disclosed about a Thing the caller cannot read at all.
      */
     private CompletionStage<List<JsonPointer>> enforce(final RetrieveTimeseries command) {
-        final ThingId queryThingId = command.getEntityId();
-        final DittoHeaders headers = command.getDittoHeaders();
+        return resolveEnforcer(command.getEntityId(), command.getDittoHeaders())
+                .thenApply(enforcerWithContext -> permittedPaths(enforcerWithContext, command));
+    }
+
+    private CompletionStage<EnforcerWithContext> resolveEnforcer(final ThingId queryThingId,
+            final DittoHeaders headers) {
         final SudoRetrieveThing sudo = SudoRetrieveThing.of(queryThingId, POLICY_ID_SELECTOR, headers);
         return Patterns.ask(thingsShardRegion, sudo, THING_LOOKUP_TIMEOUT)
                 .thenCompose(reply -> resolveSudoReply(reply, queryThingId, headers))
-                .thenCompose(thing -> loadEnforcer(thing, queryThingId, headers))
-                .thenApply(enforcerWithContext -> permittedPaths(enforcerWithContext, command));
+                .thenCompose(thing -> loadEnforcer(thing, queryThingId, headers));
     }
 
     private CompletionStage<Thing> resolveSudoReply(final Object reply, final ThingId queryThingId,
@@ -634,6 +657,156 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
                 .setDittoHeaders(command.getDittoHeaders());
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Modify path: ModifyTimeseriesData — data points recorded through the API, e.g. late readouts.
+    // ---------------------------------------------------------------------------------------------
+
+    private void handleModifyTimeseriesData(final ModifyTimeseriesData command) {
+        final ActorRef sender = getSender();
+        apiWritesInFlight++;
+        final CompletionStage<ApiWriteCompleted> future =
+                authorizeAndWrite(command).thenApply(result -> new ApiWriteCompleted(sender, result));
+        Patterns.pipe(future, getContext().getDispatcher()).to(getSelf());
+    }
+
+    private void handleApiWriteCompleted(final ApiWriteCompleted completed) {
+        apiWritesInFlight--;
+        completed.sender().tell(completed.result(), getSelf());
+        requeueStopIfWritesDone();
+    }
+
+    private CompletionStage<Object> authorizeAndWrite(final ModifyTimeseriesData command) {
+        final CompletionStage<Object> stage;
+        try {
+            rejectTimestampsOutsideRange(command);
+            stage = (thingsShardRegion == null || policyEnforcerProvider == null)
+                    // Test-only path: no enforcement wired, run the adapter directly.
+                    ? runAdapterWrite(command)
+                    : resolveEnforcer(command.getEntityId(), command.getDittoHeaders())
+                            .thenAccept(enforcerWithContext -> checkWritable(enforcerWithContext, command))
+                            .thenCompose(ignored -> runAdapterWrite(command));
+        } catch (final DittoRuntimeException e) {
+            return CompletableFuture.completedFuture(e);
+        }
+        return stage.exceptionally(throwable -> toWriteFailure(command, throwable));
+    }
+
+    private void rejectTimestampsOutsideRange(final ModifyTimeseriesData command) {
+        final Instant now = Instant.now();
+        final Instant latestAllowed = now.plus(MAX_FUTURE_SKEW);
+        final String namespace = command.getEntityId().getNamespace();
+        final Optional<Duration> retention = adapter.getRetention(namespace);
+        for (final TimeseriesDataSeries series : command.getSeries()) {
+            for (final TimeseriesDataValue value : series.getValues()) {
+                if (value.getTimestamp().isAfter(latestAllowed)) {
+                    throw TimeseriesDataInvalidException.newBuilder("The timestamp <" + value.getTimestamp() +
+                                    "> of series <" + series.getPath() + "> lies in the future.")
+                            .dittoHeaders(command.getDittoHeaders())
+                            .build();
+                }
+                if (retention.isPresent() && value.getTimestamp().isBefore(now.minus(retention.get()))) {
+                    throw TimeseriesDataInvalidException.newBuilder("The timestamp <" + value.getTimestamp() +
+                                    "> of series <" + series.getPath() + "> is older than the retention of <" +
+                                    formatRetention(retention.get()) + "> for namespace <" + namespace +
+                                    ">, so the data point would be removed right after being recorded.")
+                            .dittoHeaders(command.getDittoHeaders())
+                            .build();
+                }
+            }
+        }
+    }
+
+    private static String formatRetention(final Duration retention) {
+        return retention.toSeconds() % Duration.ofDays(1).toSeconds() == 0
+                ? retention.toDays() + "d"
+                : retention.toString();
+    }
+
+    private CompletionStage<Object> runAdapterWrite(final ModifyTimeseriesData command) {
+        return adapter.writeBatch(toDataPoints(command))
+                .thenApply(ignored -> ModifyTimeseriesDataResponse.of(command.getEntityId(),
+                        command.getDittoHeaders()));
+    }
+
+    private static List<TimeseriesDataPoint> toDataPoints(final ModifyTimeseriesData command) {
+        final List<TimeseriesDataPoint> dataPoints = new ArrayList<>();
+        for (final TimeseriesDataSeries series : command.getSeries()) {
+            for (final TimeseriesDataValue value : series.getValues()) {
+                dataPoints.add(TimeseriesDataPoint.of(command.getEntityId(), series.getPath(),
+                        value.getTimestamp(), value.getValue().orElseThrow(), series.getRevision(),
+                        series.getTags(), series.getUnit().orElse(null)));
+            }
+        }
+        return dataPoints;
+    }
+
+    /**
+     * Denies the whole request when any path or tag field is not writable, unlike the read, which drops
+     * unreadable paths. A tag records a Thing field, so recording one needs WRITE on that field.
+     * The Thing's existence is hidden exactly as for Thing modify commands.
+     */
+    private void checkWritable(final EnforcerWithContext enforcerWithContext, final ModifyTimeseriesData command) {
+        final Set<JsonPointer> paths = new LinkedHashSet<>();
+        for (final TimeseriesDataSeries series : command.getSeries()) {
+            paths.add(series.getPath());
+            series.getTags().keySet().forEach(tagKey -> paths.add(JsonPointer.of("/" + tagKey)));
+        }
+        final Enforcer enforcer = enforcerWithContext.enforcer;
+        final AuthorizationContext authorizationContext = enforcerWithContext.authorizationContext;
+        final Permissions write = Permissions.newInstance(Permission.WRITE);
+        for (final JsonPointer path : paths) {
+            if (!enforcer.hasUnrestrictedPermissions(PoliciesResourceType.thingResource(path), authorizationContext,
+                    write)) {
+                LOGGER.withCorrelationId(command.getDittoHeaders())
+                        .info("Denied 'WRITE' on <{}> for timeseries data of thing <{}>.", path,
+                                command.getEntityId());
+                if (isThingExistenceToBeHidden(enforcer, authorizationContext)) {
+                    throw ThingNotAccessibleException.newBuilder(command.getEntityId())
+                            .dittoHeaders(command.getDittoHeaders())
+                            .build();
+                }
+                throw ThingNotModifiableException.newBuilder(command.getEntityId())
+                        .dittoHeaders(command.getDittoHeaders())
+                        .build();
+            }
+        }
+    }
+
+    /**
+     * Same rule as {@code ThingCommandEnforcement#isThingExistenceToBeHidden} in the things service.
+     */
+    private static boolean isThingExistenceToBeHidden(final Enforcer enforcer,
+            final AuthorizationContext authorizationContext) {
+
+        if (!FeatureToggle.isHideInaccessibleEntityExistenceEnabled()) {
+            return false;
+        }
+        return Stream.of(PoliciesResourceType.thingResource(JsonPointer.empty()),
+                        PoliciesResourceType.messageResource(JsonPointer.empty()))
+                .noneMatch(resourceKey ->
+                        enforcer.hasPartialPermissions(resourceKey, authorizationContext, Permission.READ) ||
+                                enforcer.hasPartialPermissions(resourceKey, authorizationContext, Permission.WRITE));
+    }
+
+    private Object toWriteFailure(final ModifyTimeseriesData command, final Throwable throwable) {
+        final Throwable cause = unwrap(throwable);
+        if (cause instanceof DittoRuntimeException dre) {
+            return dre.setDittoHeaders(command.getDittoHeaders());
+        }
+        if (cause instanceof IllegalArgumentException) {
+            // As on ingest: the backend refused a value, which a retry cannot fix.
+            return TimeseriesDataInvalidException.newBuilder(cause.getMessage())
+                    .dittoHeaders(command.getDittoHeaders())
+                    .build();
+        }
+        LOGGER.withCorrelationId(command.getDittoHeaders())
+                .warn("ModifyTimeseriesData for thing <{}> failed: {}", command.getEntityId(), cause.getMessage());
+        return DittoInternalErrorException.newBuilder()
+                .cause(cause)
+                .dittoHeaders(command.getDittoHeaders())
+                .build();
+    }
+
     /**
      * Pair of loaded {@link Enforcer} with the originating {@link AuthorizationContext}, carried
      * through the enforcement pipeline so the per-path permission check has both pieces in scope
@@ -656,6 +829,8 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
      */
     private record WriteCompleted(String correlationId, DittoHeaders headers,
                                   @Nullable Throwable failure) {}
+
+    private record ApiWriteCompleted(ActorRef sender, Object result) {}
 
     private enum Control {
         SHUTDOWN_TIMEOUT

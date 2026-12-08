@@ -13,8 +13,7 @@
 package org.eclipse.ditto.protocol;
 
 /**
- * Builder for the timeseries criterion of a {@link TopicPath} (Phase 1 carries only the {@code
- * retrieve} action, future phases will add aggregation actions). Reached through
+ * Builder for the timeseries criterion of a {@link TopicPath}. Reached through
  * {@link TopicPathBuilder#timeseries()}.
  *
  * @since 4.0.0
@@ -28,4 +27,12 @@ public interface TimeseriesTopicPathBuilder extends TopicPathBuildable {
      * @return this builder to allow method chaining.
      */
     TopicPathBuildable retrieve();
+
+    /**
+     * Sets the {@code Action} of this builder to {@link TopicPath.Action#MODIFY}. A previously
+     * set action is replaced.
+     *
+     * @return this builder to allow method chaining.
+     */
+    TopicPathBuildable modify();
 }

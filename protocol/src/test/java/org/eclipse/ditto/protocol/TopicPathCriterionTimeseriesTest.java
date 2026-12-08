@@ -14,17 +14,11 @@ package org.eclipse.ditto.protocol;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import org.eclipse.ditto.things.model.ThingId;
 import org.junit.Test;
 
 /**
- * Tests covering the {@link TopicPath.Criterion#TIMESERIES} enum value introduced for the
- * Timeseries API (GitHub issue #2291).
- * <p>
- * The full bi-directional protocol adapter (TimeseriesQueryAdapter, MappingStrategies,
- * SignalMapper, registration in DittoProtocolAdapter / DefaultAdapterResolver /
- * AdapterResolverBySignal, and a dedicated TimeseriesTopicPathBuilder) lands in a separate
- * commit; this test pins
- * the enum addition itself.
+ * Tests for the {@link TopicPath.Criterion#TIMESERIES} topic paths.
  */
 public final class TopicPathCriterionTimeseriesTest {
 
@@ -55,5 +49,15 @@ public final class TopicPathCriterionTimeseriesTest {
         // the existing RETRIEVE action — verify it remains available so the protocol adapter
         // can reuse it.
         assertThat(TopicPath.Action.forName("retrieve")).contains(TopicPath.Action.RETRIEVE);
+    }
+
+    @Test
+    public void modifyTopicPathBuildsAndParses() {
+        final TopicPath built = ProtocolFactory.newTopicPathBuilder(ThingId.of("org.eclipse.ditto", "sensor-1"))
+                .things().twin().timeseries().modify().build();
+
+        assertThat(built.getPath()).isEqualTo("org.eclipse.ditto/sensor-1/things/twin/timeseries/modify");
+        assertThat(ProtocolFactory.newTopicPath(built.getPath())).isEqualTo(built);
+        assertThat(built.getAction()).contains(TopicPath.Action.MODIFY);
     }
 }

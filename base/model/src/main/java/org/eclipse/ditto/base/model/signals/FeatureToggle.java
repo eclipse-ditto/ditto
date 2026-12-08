@@ -136,10 +136,10 @@ public final class FeatureToggle {
 
     /**
      * System property name of the property defining whether the timeseries feature
-     * (per-Thing ingest from WoT-annotated property events, RetrieveTimeseries query) is enabled.
+     * (per-Thing ingest from WoT-annotated property events, timeseries queries and direct writes) is enabled.
      * When disabled, things-service does not start the {@code TimeseriesIngestPublisher}
-     * (so no per-event WoT-resolution work on the write path) and gateway-routed
-     * {@code RetrieveTimeseries} commands are rejected with {@link UnsupportedSignalException}.
+     * (so no per-event WoT-resolution work on the write path) and timeseries commands such as
+     * {@code RetrieveTimeseries} and {@code ModifyTimeseriesData} are rejected with {@link UnsupportedSignalException}.
      *
      * @since 4.0.0
      */

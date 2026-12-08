@@ -14,10 +14,12 @@ package org.eclipse.ditto.timeseries.api;
 
 import static org.eclipse.ditto.base.model.common.ConditionChecker.checkNotNull;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
@@ -264,6 +266,17 @@ public interface TimeseriesAdapter extends DittoExtensionPoint {
 
         throw new UnsupportedOperationException(
                 getClass().getName() + " does not implement discoverContributors(...).");
+    }
+
+    /**
+     * Returns how long the data points of a namespace are kept. A point older than that is removed shortly after it
+     * is written, so the write API refuses it instead of acknowledging data that is about to disappear.
+     *
+     * @param namespace the Thing namespace.
+     * @return the retention, or empty when points of the namespace do not expire or the adapter does not report it.
+     */
+    default Optional<Duration> getRetention(final String namespace) {
+        return Optional.empty();
     }
 
     /**

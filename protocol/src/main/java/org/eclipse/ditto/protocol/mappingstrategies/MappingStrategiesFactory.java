@@ -13,6 +13,8 @@
 package org.eclipse.ditto.protocol.mappingstrategies;
 
 import org.eclipse.ditto.base.model.signals.ErrorRegistry;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesData;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesDataResponse;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveAggregatedTimeseries;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveAggregatedTimeseriesResponse;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseries;
@@ -188,6 +190,27 @@ public final class MappingStrategiesFactory {
     public static MappingStrategies<RetrieveAggregatedTimeseriesResponse>
             getTimeseriesAggregateCommandResponseMappingStrategies() {
         return TimeseriesAggregateCommandResponseMappingStrategies.getInstance();
+    }
+
+    /**
+     * Mapping strategies for {@code ModifyTimeseriesData} commands.
+     *
+     * @return the strategies.
+     * @since 4.0.0
+     */
+    public static MappingStrategies<ModifyTimeseriesData> getTimeseriesModifyCommandMappingStrategies() {
+        return TimeseriesModifyCommandMappingStrategies.getInstance();
+    }
+
+    /**
+     * Mapping strategies for {@code ModifyTimeseriesDataResponse}.
+     *
+     * @return the strategies.
+     * @since 4.0.0
+     */
+    public static MappingStrategies<ModifyTimeseriesDataResponse>
+            getTimeseriesModifyCommandResponseMappingStrategies() {
+        return TimeseriesModifyCommandResponseMappingStrategies.getInstance();
     }
 
 }

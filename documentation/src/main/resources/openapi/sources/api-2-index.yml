@@ -401,6 +401,8 @@ components:
       $ref: "./schemas/timeseries/timeseriesQueryResult.yml"
     AggregatedTimeseriesResult:
       $ref: "./schemas/timeseries/aggregatedTimeseriesResult.yml"
+    TimeseriesWriteRequest:
+      $ref: "./schemas/timeseries/timeseriesWriteRequest.yml"
     Attributes:
       $ref: "./schemas/things/attributes.yml"
     Definition:
