@@ -15,6 +15,7 @@ package org.eclipse.ditto.placeholders;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -49,7 +50,7 @@ final class PipelineFunctionSplit implements PipelineFunction {
         return PipelineElement.resolved(value.toStream()
                 .flatMap(valueToSplit -> {
                     if (valueToSplit.contains(splitValue)) {
-                        return Arrays.stream(valueToSplit.split(splitValue));
+                        return Arrays.stream(valueToSplit.split(Pattern.quote(splitValue)));
                     } else {
                         return Stream.of(valueToSplit);
                     }
