@@ -30,6 +30,12 @@ import org.eclipse.ditto.protocol.TopicPath;
 import org.eclipse.ditto.protocol.adapter.common.CheckPermissionsCommandAdapter;
 import org.eclipse.ditto.protocol.adapter.common.CheckPermissionsCommandResponseAdapter;
 import org.eclipse.ditto.protocol.adapter.connectivity.ConnectivityCommandAdapterProvider;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesAggregateCommandAdapter;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesAggregateCommandResponseAdapter;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesModifyCommandAdapter;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesModifyCommandResponseAdapter;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesQueryCommandAdapter;
+import org.eclipse.ditto.protocol.adapter.things.TimeseriesQueryCommandResponseAdapter;
 import org.eclipse.ditto.protocol.adapter.provider.AcknowledgementAdapterProvider;
 import org.eclipse.ditto.protocol.adapter.provider.PolicyCommandAdapterProvider;
 import org.eclipse.ditto.protocol.adapter.provider.ThingCommandAdapterProvider;
@@ -49,7 +55,13 @@ final class DefaultAdapterResolver implements AdapterResolver {
             final StreamingSubscriptionCommandAdapter streamingSubscriptionCommandAdapter,
             final StreamingSubscriptionEventAdapter streamingSubscriptionEventAdapter,
             final CheckPermissionsCommandAdapter checkPermissionsCommandAdapter,
-            final CheckPermissionsCommandResponseAdapter checkPermissionsCommandResponseAdapter) {
+            final CheckPermissionsCommandResponseAdapter checkPermissionsCommandResponseAdapter,
+            final TimeseriesQueryCommandAdapter timeseriesQueryCommandAdapter,
+            final TimeseriesQueryCommandResponseAdapter timeseriesQueryCommandResponseAdapter,
+            final TimeseriesAggregateCommandAdapter timeseriesAggregateCommandAdapter,
+            final TimeseriesAggregateCommandResponseAdapter timeseriesAggregateCommandResponseAdapter,
+            final TimeseriesModifyCommandAdapter timeseriesModifyCommandAdapter,
+            final TimeseriesModifyCommandResponseAdapter timeseriesModifyCommandResponseAdapter) {
         final List<Adapter<?>> adapters = new ArrayList<>();
         adapters.addAll(thingsAdapters.getAdapters());
         adapters.addAll(policiesAdapters.getAdapters());
@@ -59,10 +71,19 @@ final class DefaultAdapterResolver implements AdapterResolver {
         adapters.add(streamingSubscriptionEventAdapter);
         adapters.add(checkPermissionsCommandAdapter);
         adapters.add(checkPermissionsCommandResponseAdapter);
+        adapters.add(timeseriesQueryCommandAdapter);
+        adapters.add(timeseriesQueryCommandResponseAdapter);
+        adapters.add(timeseriesAggregateCommandAdapter);
+        adapters.add(timeseriesAggregateCommandResponseAdapter);
+        adapters.add(timeseriesModifyCommandAdapter);
+        adapters.add(timeseriesModifyCommandResponseAdapter);
         resolver = computeResolver(adapters);
         resolverBySignal = new AdapterResolverBySignal(thingsAdapters, policiesAdapters, connectivityAdapters,
                 acknowledgementAdapters, streamingSubscriptionCommandAdapter, streamingSubscriptionEventAdapter,
-                checkPermissionsCommandAdapter, checkPermissionsCommandResponseAdapter);
+                checkPermissionsCommandAdapter, checkPermissionsCommandResponseAdapter,
+                timeseriesQueryCommandAdapter, timeseriesQueryCommandResponseAdapter,
+                timeseriesAggregateCommandAdapter, timeseriesAggregateCommandResponseAdapter,
+                timeseriesModifyCommandAdapter, timeseriesModifyCommandResponseAdapter);
     }
 
     @Override

@@ -25,6 +25,19 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
   enables `alternative-thing-definitions`: writes failing WoT validation against the Thing's definition are
   accepted if they pass one of the listed alternative Thing definitions
   ([#2598](https://github.com/eclipse-ditto/ditto/pull/2598))
+- New optional `timeseries` service (`timeseries.enabled`, default `false`) with its Deployment, ConfigMap,
+  PodDisruptionBudget and PodMonitor.
+- New `global.featureFlags.timeseriesEnabled` (default `false`), passed to the things, gateway and connectivity
+  services as `DITTO_DEVOPS_FEATURE_TIMESERIES_ENABLED`. It switches on the ingest of WoT-annotated properties and
+  the `/api/2/timeseries` endpoints; enable it together with `timeseries.enabled`.
+- New `things.config.timeseries.maxMeasurementAge` (default `35d`), passed to the things service as
+  `THINGS_TIMESERIES_MAX_MEASUREMENT_AGE`: how far before its event a data point's measurement time may lie.
+- New `things.config.timeseries.ingestRetry` (`maxAttempts` 10, `backoff` 500ms, `maxBackoff` 30s,
+  `maxPendingRetries` 20000), passed to the things service as `THINGS_TIMESERIES_INGEST_RETRY_*`: how long a batch of
+  data points is retried while the timeseries service cannot store it, and how many batches may wait at once.
+- New `timeseries.config.shutdownTimeout` (default `12s`), passed to the timeseries service as
+  `TIMESERIES_SHUTDOWN_TIMEOUT`: how long a stopping Thing actor (passivation or shard hand-off) waits for its
+  in-flight writes before it stops anyway.
 
 ## [4.11.0]
 
