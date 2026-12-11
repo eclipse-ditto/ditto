@@ -107,6 +107,10 @@ public final class SnapshotStreamingActorRestartTest {
 
         final ActorRef parent = system.actorOf(Props.create(RestartingParent.class, () ->
                 new RestartingParent(props)));
+        // The parent creates the child asynchronously, and a message to a child that does not exist yet is lost:
+        // wait for the first incarnation before killing it.
+        Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).untilAsserted(() ->
+                assertThat(built.get()).as("the first incarnation built its resources").isEqualTo(1));
         // force a restart of the child
         system.actorSelection(parent.path().child("streaming")).tell(Kill.getInstance(), ActorRef.noSender());
 
