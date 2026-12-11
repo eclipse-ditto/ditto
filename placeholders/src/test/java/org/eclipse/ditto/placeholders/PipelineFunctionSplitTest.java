@@ -69,6 +69,34 @@ public class PipelineFunctionSplitTest {
     }
 
     @Test
+    public void applyWithPipeAsSeparator() {
+        assertThat(function.apply(PipelineElement.resolved("admin|user"), "('|')", expressionResolver).toStream())
+                .containsExactly("admin", "user");
+    }
+
+    @Test
+    public void applyWithRegexMetaCharactersAsSeparator() {
+        for (final String separator : Arrays.asList(".", "|", "+", "*", "?", "^", "$", "(", ")", "[", "{")) {
+            assertThat(function.apply(PipelineElement.resolved("a" + separator + "b"), "('" + separator + "')",
+                    expressionResolver).toStream())
+                    .as("separator <%s>", separator)
+                    .containsExactly("a", "b");
+        }
+    }
+
+    @Test
+    public void applyKeepsLeadingAndInnerEmptyElementsAndDropsTrailingOnes() {
+        assertThat(function.apply(PipelineElement.resolved("|a||b||"), "('|')", expressionResolver).toStream())
+                .containsExactly("", "a", "", "b");
+    }
+
+    @Test
+    public void applyWithEmptySeparatorSplitsBetweenAllCharacters() {
+        assertThat(function.apply(PipelineElement.resolved("abc"), "('')", expressionResolver).toStream())
+                .containsExactly("a", "b", "c");
+    }
+
+    @Test
     public void throwsOnInvalidParameters() {
         // has not enough parameters
         assertThatExceptionOfType(PlaceholderFunctionSignatureInvalidException.class).isThrownBy(() ->

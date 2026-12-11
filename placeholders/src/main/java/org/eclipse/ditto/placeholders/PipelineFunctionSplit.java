@@ -12,6 +12,7 @@
  */
 package org.eclipse.ditto.placeholders;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -49,12 +50,33 @@ final class PipelineFunctionSplit implements PipelineFunction {
         return PipelineElement.resolved(value.toStream()
                 .flatMap(valueToSplit -> {
                     if (valueToSplit.contains(splitValue)) {
-                        return Arrays.stream(valueToSplit.split(splitValue));
+                        return splitLiteral(valueToSplit, splitValue).stream();
                     } else {
                         return Stream.of(valueToSplit);
                     }
                 })
                 .collect(Collectors.toList()));
+    }
+
+    private static List<String> splitLiteral(final String value, final String separator) {
+        if (separator.isEmpty()) {
+            // indexOf would not move forward for an empty separator, so split between all characters as before
+            return Arrays.asList(value.split(""));
+        }
+        final List<String> result = new ArrayList<>();
+        int from = 0;
+        int index;
+        while ((index = value.indexOf(separator, from)) >= 0) {
+            result.add(value.substring(from, index));
+            from = index + separator.length();
+        }
+        result.add(value.substring(from));
+        // same as String.split: remove trailing empty strings
+        int size = result.size();
+        while (size > 0 && result.get(size - 1).isEmpty()) {
+            result.remove(--size);
+        }
+        return result;
     }
 
     private String parseAndResolve(final String paramsIncludingParentheses,
