@@ -36,6 +36,7 @@ public class ImmutableExpressionResolverTest {
                     .putHeader("one", "1")
                     .putHeader("two", "2")
                     .putHeader("splitted", "one two three")
+                    .putHeader("roles", "admin|user")
                     .build();
     private static final String UNKNOWN_HEADER_EXPRESSION = "{{ header:missing }}";
     private static final String UNKNOWN_THING_EXPRESSION = "{{ thing:missing }}";
@@ -71,6 +72,12 @@ public class ImmutableExpressionResolverTest {
                         .map(String::toUpperCase)
                         .collect(Collectors.toList())
                 );
+    }
+
+    @Test
+    public void testSuccessfulArrayExpressionResolutionWithPipeAsSplitSeparator() {
+        assertThat(underTest.resolve("{{ header:roles | fn:split('|') }}").toStream())
+                .containsExactly("admin", "user");
     }
 
     @Test

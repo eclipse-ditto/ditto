@@ -85,6 +85,18 @@ public class PipelineFunctionSplitTest {
     }
 
     @Test
+    public void applyKeepsLeadingAndInnerEmptyElementsAndDropsTrailingOnes() {
+        assertThat(function.apply(PipelineElement.resolved("|a||b||"), "('|')", expressionResolver).toStream())
+                .containsExactly("", "a", "", "b");
+    }
+
+    @Test
+    public void applyWithEmptySeparatorSplitsBetweenAllCharacters() {
+        assertThat(function.apply(PipelineElement.resolved("abc"), "('')", expressionResolver).toStream())
+                .containsExactly("a", "b", "c");
+    }
+
+    @Test
     public void throwsOnInvalidParameters() {
         // has not enough parameters
         assertThatExceptionOfType(PlaceholderFunctionSignatureInvalidException.class).isThrownBy(() ->
