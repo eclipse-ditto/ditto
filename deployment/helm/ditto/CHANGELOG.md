@@ -21,6 +21,10 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
   error for every rejected request, regardless of whether the entity exists. Set it to `false` to restore the
   previous, resource-specific errors (e.g. `403 things:thing.notmodifiable`) which allow to determine whether an
   entity exists ([#2596](https://github.com/eclipse-ditto/ditto/pull/2596))
+- `things.config.wot.tmValidation.dynamicConfig[].configOverrides` now renders list values as HOCON lists, which
+  enables `alternative-thing-definitions`: writes failing WoT validation against the Thing's definition are
+  accepted if they pass one of the listed alternative Thing definitions
+  ([#2598](https://github.com/eclipse-ditto/ditto/pull/2598))
 - The Helm side of the opt-in PostgreSQL persistence and search backends: the two entries that follow. Everything
   PostgreSQL is off by default. A deployment on MongoDB renders the same manifests as before, except for the seven
   new `ENFORCEMENT_CREATED_POLICY_ROLLBACK_*` environment variables of the things Deployment (the last entry), whose
@@ -44,6 +48,24 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
   `BACKOFF_DELAY`, `retryAttempts` 3, `fixedDelay` 2s, `backOffDelay` 500ms–4s with `randomFactor` 0.5), passed to
   the things service as `ENFORCEMENT_CREATED_POLICY_ROLLBACK_*`. It configures the bounded retries of the deletion of
   a policy that the things service created for a thing whose creation then failed.
+
+## [4.11.0]
+
+Bumped Ditto `appVersion` to `3.9.11`.
+
+## [4.10.1]
+
+### Removed
+- The JVM option `-XX:-UseBASE64Intrinsics`, added to the default `global.jvmOptions` in 4.9.0 as mitigation of the
+  JDK vulnerability [CVE-2026-114938](https://nvd.nist.gov/vuln/detail/CVE-2026-114938) ("Java4Shell"), is removed
+  again: the Ditto `3.9.10` Docker images are based on the fixed JDK `25.0.5.1`. Installations running older Ditto
+  images (`3.9.9` or earlier) with this chart version should keep adding the option to `global.jvmOptions` until they
+  update the images
+
+### Fixed
+- The policies deployment appended `policies.additionalJvmOptions` directly to the `global.pekkoOptions` in
+  `JAVA_TOOL_OPTIONS`, without a separating space, so that the policies service could not start when
+  `policies.additionalJvmOptions` was set
 
 ## [4.10.0]
 

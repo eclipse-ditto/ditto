@@ -14,6 +14,7 @@ package org.eclipse.ditto.gateway.service.streaming.actors;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BiPredicate;
 
 import javax.annotation.Nullable;
@@ -37,6 +38,8 @@ import org.eclipse.ditto.rql.query.filter.QueryFilterCriteriaFactory;
 import org.eclipse.ditto.rql.query.things.ThingPredicateVisitor;
 import org.eclipse.ditto.things.model.Thing;
 import org.eclipse.ditto.things.model.ThingFieldSelector;
+import org.eclipse.ditto.things.model.ThingId;
+import org.eclipse.ditto.things.model.signals.events.ThingEvent;
 import org.eclipse.ditto.things.model.signals.events.ThingEventToThingConverter;
 
 import org.apache.pekko.actor.ActorRef;
@@ -70,26 +73,33 @@ public final class StreamingSession {
     private static final DittoProtocolAdapter PROTOCOL_ADAPTER = DittoProtocolAdapter.newInstance();
 
     private final List<String> namespaces;
+    private final Set<ThingId> thingIds;
     private final BiPredicate<Thing, Signal<?>> thingPredicate;
+    @Nullable private final BiPredicate<Thing, Signal<?>> changePredicate;
     @Nullable private final ThingFieldSelector extraFields;
     private final ActorRef streamingSessionActor;
     private final ThreadSafeDittoLoggingAdapter logger;
 
-    private StreamingSession(final List<String> namespaces, @Nullable final Criteria filterCriteria,
-            @Nullable final ThingFieldSelector extraFields, final ActorRef streamingSessionActor,
-            final ThreadSafeDittoLoggingAdapter logger) {
+    private StreamingSession(final List<String> namespaces, final Set<ThingId> thingIds,
+            @Nullable final Criteria filterCriteria, @Nullable final Criteria changeFilterCriteria,
+            @Nullable final ThingFieldSelector extraFields,
+            final ActorRef streamingSessionActor, final ThreadSafeDittoLoggingAdapter logger) {
         this.namespaces = namespaces;
+        this.thingIds = thingIds;
         thingPredicate = toThingPredicate(filterCriteria);
+        changePredicate = changeFilterCriteria == null ? null : toThingPredicate(changeFilterCriteria);
         this.extraFields = extraFields;
         this.streamingSessionActor = streamingSessionActor;
         this.logger = logger;
     }
 
-    static StreamingSession of(final List<String> namespaces, @Nullable final Criteria filterCriteria,
+    static StreamingSession of(final List<String> namespaces, final Set<ThingId> thingIds,
+            @Nullable final Criteria filterCriteria, @Nullable final Criteria changeFilterCriteria,
             @Nullable final ThingFieldSelector extraFields, final ActorRef streamingSessionActor,
             final ThreadSafeDittoLoggingAdapter logger) {
 
-        return new StreamingSession(namespaces, filterCriteria, extraFields, streamingSessionActor, logger);
+        return new StreamingSession(namespaces, thingIds, filterCriteria, changeFilterCriteria, extraFields,
+                streamingSessionActor, logger);
     }
 
     /**
@@ -128,6 +138,17 @@ public final class StreamingSession {
     }
 
     /**
+     * Test whether a signal concerns one of the thing IDs this session is restricted to.
+     *
+     * @param signal the signal.
+     * @return {@code true} if the session is not restricted to thing IDs or the signal's entity ID is one of them.
+     * @since 3.9.11
+     */
+    public boolean matchesThingIds(final Signal<?> signal) {
+        return thingIds.isEmpty() || WithEntityId.getEntityId(signal).filter(thingIds::contains).isPresent();
+    }
+
+    /**
      * @return extra fields of the session if any is given.
      */
     public Optional<ThingFieldSelector> getExtraFields() {
@@ -157,6 +178,55 @@ public final class StreamingSession {
      */
     public boolean matchesFilter(final Thing thing, final Signal<?> signal) {
         return thingPredicate.test(thing, signal);
+    }
+
+    /**
+     * @return whether this session defines a change filter.
+     */
+    public boolean hasChangeFilter() {
+        return changePredicate != null;
+    }
+
+    /**
+     * Test whether the thing data carried by the signal itself, without extra fields, matches the change filter
+     * defined in this session. Evaluated before signal enrichment, so non-matching signals are not enriched.
+     * A failure to evaluate it is logged and treated as non-match.
+     *
+     * @param signal the signal.
+     * @return the thing data carried by the signal if it passes the change filter, to be passed to
+     * {@link #mergeThingWithExtra(Signal, Thing, JsonObject)}, or an empty optional if it does not pass.
+     */
+    public Optional<Thing> matchChangeFilter(final Signal<?> signal) {
+        try {
+            final Thing changedThing = signal instanceof ThingEvent<?> thingEvent
+                    ? ThingEventToThingConverter.thingEventToThingOrEmpty(thingEvent)
+                    : Thing.newBuilder().build();
+            return Optional.of(changedThing)
+                    .filter(thing -> changePredicate == null || changePredicate.test(thing, signal));
+        } catch (final RuntimeException e) {
+            logger.withCorrelationId(signal)
+                    .debug("Evaluating the change-filter failed with <{}>: <{}> - dropping the signal.",
+                            e.getClass().getSimpleName(), e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Merge the thing data of a signal which passed the change filter together with extra fields from signal
+     * enrichment, without converting the signal again.
+     *
+     * @param signal the signal.
+     * @param changedThing the thing data carried by the signal as returned by {@link #matchChangeFilter(Signal)}, or
+     * {@code null} if the session has no change filter.
+     * @param extra extra fields from signal enrichment.
+     * @return the merged thing.
+     */
+    public Thing mergeThingWithExtra(final Signal<?> signal, @Nullable final Thing changedThing,
+            final JsonObject extra) {
+        if (changedThing == null) {
+            return mergeThingWithExtra(signal, extra);
+        }
+        return ThingEventToThingConverter.mergeThingWithExtraFields(changedThing, signal, extraFields, extra);
     }
 
     public ActorRef getStreamingSessionActor() {

@@ -14,9 +14,11 @@ package org.eclipse.ditto.things.model.signals.events;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Instant;
 import java.util.Optional;
 
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
+import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonFieldSelector;
 import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.json.JsonPointer;
@@ -124,6 +126,116 @@ public final class ThingEventToThingConverterTest {
     }
 
     @Test
+    public void thingMergedDeletingThingDefinitionConvertsToThingWithoutDefinition() {
+        final Thing thing = convertThingMerged("/definition", JsonValue.nullLiteral());
+
+        assertThat(thing.getEntityId()).contains(TestConstants.Thing.THING_ID);
+        assertThat(thing.getRevision()).contains(ThingRevision.newInstance(23L));
+        assertThat(thing.getDefinition()).isEmpty();
+        assertThat(thing.getAttributes()).isEmpty();
+        assertThat(thing.getFeatures()).isEmpty();
+    }
+
+    @Test
+    public void thingMergedDeletingFeatureDefinitionConvertsToFeatureWithoutDefinition() {
+        final Thing thing = convertThingMerged("/features/Vehicle/definition", JsonValue.nullLiteral());
+
+        assertThat(thing.getFeatures()).isPresent();
+        assertThat(thing.getFeatures().get().getFeature("Vehicle"))
+                .contains(Feature.newBuilder().withId("Vehicle").build());
+    }
+
+    @Test
+    public void thingMergedDeletingFeaturePropertyKeepsOnlyItsParentObjects() {
+        final Thing thing = convertThingMerged("/features/Vehicle/properties/speed", JsonValue.nullLiteral());
+
+        assertThat(thing.toJson()).isEqualTo(JsonObject.newBuilder()
+                .set(Thing.JsonFields.ID, TestConstants.Thing.THING_ID.toString())
+                .set("features", JsonObject.newBuilder()
+                        .set("Vehicle", JsonObject.newBuilder()
+                                .set("properties", JsonObject.empty())
+                                .build())
+                        .build())
+                .build());
+    }
+
+    @Test
+    public void thingMergedDeletingAttributeDoesNotContainTheAttribute() {
+        final Thing thing = convertThingMerged("/attributes/foo", JsonValue.nullLiteral());
+
+        assertThat(thing.getAttributes()).contains(Attributes.newBuilder().build());
+        assertThat(thing.getAttributes().get().getValue("foo")).isEmpty();
+    }
+
+    @Test
+    public void thingMergedDeletingAllAttributesConvertsToThingWithoutAttributes() {
+        final Thing thing = convertThingMerged("/attributes", JsonValue.nullLiteral());
+
+        assertThat(thing.getEntityId()).contains(TestConstants.Thing.THING_ID);
+        assertThat(thing.getAttributes()).isEmpty();
+    }
+
+    @Test
+    public void thingMergedWithNestedNullValuesOmitsThem() {
+        final JsonObject mergedValue = JsonObject.newBuilder()
+                .set("definition", JsonValue.nullLiteral())
+                .set("attributes", JsonObject.newBuilder()
+                        .set("foo", "bar")
+                        .set("baz", JsonValue.nullLiteral())
+                        .build())
+                .set("features", JsonObject.newBuilder()
+                        .set("Vehicle", JsonObject.newBuilder()
+                                .set("definition", JsonValue.nullLiteral())
+                                .build())
+                        .build())
+                .build();
+
+        final Thing thing = convertThingMerged("/", mergedValue);
+
+        assertThat(thing.getDefinition()).isEmpty();
+        assertThat(thing.getAttributes()).contains(Attributes.newBuilder().set("foo", "bar").build());
+        assertThat(thing.getFeatures()).isPresent();
+        assertThat(thing.getFeatures().get().getFeature("Vehicle"))
+                .contains(Feature.newBuilder().withId("Vehicle").build());
+    }
+
+    @Test
+    public void thingMergedWithArrayValueIsKeptAsIs() {
+        final Thing thing = convertThingMerged("/features/Vehicle/definition",
+                JsonFactory.newArrayBuilder().add("org.example:vehicle:1.0.0").build());
+
+        assertThat(thing.getFeatures()).isPresent();
+        assertThat(thing.getFeatures().get().getFeature("Vehicle").flatMap(Feature::getDefinition))
+                .contains(FeatureDefinition.fromIdentifier("org.example:vehicle:1.0.0"));
+    }
+
+    @Test
+    public void mergeWithExtraFieldsOfThingMergedDeletingDefinitionDoesNotFail() {
+        final ThingMerged thingMerged = ThingMerged.of(TestConstants.Thing.THING_ID, JsonPointer.of("/definition"),
+                JsonValue.nullLiteral(), 23L, null, DittoHeaders.empty(), null);
+        final JsonFieldSelector extraSelector = JsonFieldSelector.newInstance("attributes");
+        final JsonObject extra = JsonObject.newBuilder()
+                .set("attributes", JsonObject.newBuilder().set(ATTR_KEY_CITY, KNOWN_CITY).build())
+                .build();
+
+        final Optional<Thing> thingOpt =
+                ThingEventToThingConverter.mergeThingWithExtraFields(thingMerged, extraSelector, extra);
+
+        assertThat(thingOpt).isPresent();
+        assertThat(thingOpt.get().getDefinition()).isEmpty();
+        assertThat(thingOpt.get().getAttributes())
+                .contains(Attributes.newBuilder().set(ATTR_KEY_CITY, KNOWN_CITY).build());
+    }
+
+    private static Thing convertThingMerged(final String path, final JsonValue value) {
+        final ThingMerged thingMerged = ThingMerged.of(TestConstants.Thing.THING_ID, JsonPointer.of(path), value,
+                23L, null, DittoHeaders.empty(), null);
+        final Optional<Thing> thingOpt = ThingEventToThingConverter.thingEventToThing(thingMerged);
+        assertThat(thingOpt).isPresent();
+        return thingOpt.get();
+    }
+
+    @Test
     public void testThingEventToThingConvertsFeatureDesiredPropertiesCreated() {
         long revision = 23L;
         FeatureDesiredPropertiesCreated desiredPropertiesCreated = FeatureDesiredPropertiesCreated.of(
@@ -222,4 +334,38 @@ public final class ThingEventToThingConverterTest {
         assertThat(thing.getEntityId()).contains(TestConstants.Thing.THING_ID);
         assertThat(thing.getRevision()).contains(ThingRevision.newInstance(revision));
     }
+
+    @Test
+    public void thingEventToThingOrEmptyReturnsTheThingOfTheEvent() {
+        final FeaturePropertyModified event = FeaturePropertyModified.of(TestConstants.Thing.THING_ID, "f",
+                JsonPointer.of("speed"), JsonValue.of(1), 23L, null, DittoHeaders.empty(), null);
+
+        assertThat(ThingEventToThingConverter.thingEventToThingOrEmpty(event))
+                .isEqualTo(ThingEventToThingConverter.thingEventToThing(event).get());
+    }
+
+    @Test
+    public void thingEventToThingOrEmptyFallsBackToThingWithIdRevisionAndModified() {
+        final Instant timestamp = Instant.parse("2026-11-27T10:00:00Z");
+        final FeatureDefinitionModified event = FeatureDefinitionModified.of(TestConstants.Thing.THING_ID, "f",
+                FeatureDefinition.fromIdentifier("org.example:f:1.0.0"), 23L, timestamp, DittoHeaders.empty(), null);
+
+        assertThat(ThingEventToThingConverter.thingEventToThing(event)).isEmpty();
+        assertThat(ThingEventToThingConverter.thingEventToThingOrEmpty(event))
+                .isEqualTo(Thing.newBuilder()
+                        .setId(TestConstants.Thing.THING_ID)
+                        .setRevision(23L)
+                        .setModified(timestamp)
+                        .build());
+    }
+
+    @Test
+    public void thingEventToThingOrEmptyFallbackHasNoModifiedWithoutTimestamp() {
+        final FeatureDefinitionModified event = FeatureDefinitionModified.of(TestConstants.Thing.THING_ID, "f",
+                FeatureDefinition.fromIdentifier("org.example:f:1.0.0"), 23L, null, DittoHeaders.empty(), null);
+
+        assertThat(ThingEventToThingConverter.thingEventToThingOrEmpty(event))
+                .isEqualTo(Thing.newBuilder().setId(TestConstants.Thing.THING_ID).setRevision(23L).build());
+    }
+
 }

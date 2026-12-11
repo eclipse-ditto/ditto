@@ -69,7 +69,7 @@ export class TableFilter extends HTMLElement implements FilterListener {
         result = JSONPath({
           path: this.validatedFilter,
           json: items,
-        });
+        }) as any[];
       }
       catch (error) {
         console.log(error.message);

@@ -22,6 +22,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
 
 import org.eclipse.ditto.base.model.exceptions.DittoRuntimeException;
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
@@ -81,6 +82,12 @@ import org.apache.pekko.util.ByteString;
  */
 @RunWith(MockitoJUnitRunner.class)
 public final class HttpPushClientActorTest extends AbstractBaseClientActorTest {
+
+    private static final ClientCertificateCredentials SELF_SIGNED_CLIENT_CREDENTIALS =
+            ClientCertificateCredentials.newBuilder()
+                    .clientKey(TestConstants.Certificates.CLIENT_SELF_SIGNED_KEY)
+                    .clientCertificate(TestConstants.Certificates.CLIENT_SELF_SIGNED_CRT)
+                    .build();
 
     private static final ProtocolAdapter ADAPTER = DittoProtocolAdapter.newInstance();
 
@@ -249,6 +256,72 @@ public final class HttpPushClientActorTest extends AbstractBaseClientActorTest {
             expectMsg(new Status.Success("successfully connected + initialized mapper"));
             expectTerminated(underTest);
         }};
+    }
+
+    @Test
+    public void testTLSConnectionFailsIfServerRejectsMissingClientCertificate() {
+        // GIVEN: server requires a client certificate, but the connection has none
+        connection = getHttpConnectionBuilderToLocalBinding(true, binding.localAddress().getPort())
+                .trustedCertificates(TestConstants.Certificates.CLIENT_SELF_SIGNED_CRT)
+                .build();
+        rebindHttpsServerRequiringClientAuth();
+
+        new TestKit(actorSystem) {{
+            // WHEN: the connection is tested
+            final ActorRef underTest = watch(actorSystem.actorOf(createClientActor(getRef(), getConnection(false))));
+            underTest.tell(TestConnection.of(connection, DittoHeaders.empty()), getRef());
+
+            // THEN: the test fails although the client completed its TLS 1.3 handshake
+            final Status.Failure failure = expectMsgClass(Status.Failure.class);
+            assertThat(failure.cause()).isInstanceOf(DittoRuntimeException.class);
+            assertThat(((DittoRuntimeException) failure.cause()).getDescription().orElse(""))
+                    .contains("certificate_required");
+            expectTerminated(underTest);
+        }};
+    }
+
+    @Test
+    public void testTLSConnectionWithClientCertificateAcceptedByServer() {
+        // GIVEN: server requires a client certificate and the connection has a trusted one
+        connection = getHttpConnectionBuilderToLocalBinding(true, binding.localAddress().getPort())
+                .credentials(SELF_SIGNED_CLIENT_CREDENTIALS)
+                .trustedCertificates(TestConstants.Certificates.CLIENT_SELF_SIGNED_CRT)
+                .build();
+        rebindHttpsServerRequiringClientAuth();
+
+        new TestKit(actorSystem) {{
+            // WHEN: the connection is tested
+            final ActorRef underTest = watch(actorSystem.actorOf(createClientActor(getRef(), getConnection(false))));
+            underTest.tell(TestConnection.of(connection, DittoHeaders.empty()), getRef());
+
+            // THEN: the connection is connected successfully
+            expectMsg(new Status.Success("successfully connected + initialized mapper"));
+            expectTerminated(underTest);
+        }};
+    }
+
+    private void rebindHttpsServerRequiringClientAuth() {
+        final Connection serverConnection = connection.toBuilder()
+                .trustedCertificates(TestConstants.Certificates.CLIENT_SELF_SIGNED_CRT)
+                .build();
+        final SSLContext sslContext =
+                SSLContextCreator.fromConnection(serverConnection, DittoHeaders.empty(), connectionLogger)
+                        .clientCertificate(SELF_SIGNED_CLIENT_CREDENTIALS);
+        final HttpsConnectionContext httpsContext = ConnectionContext.httpsServer(() -> {
+            final SSLEngine engine = sslContext.createSSLEngine();
+            engine.setUseClientMode(false);
+            engine.setNeedClientAuth(true);
+            return engine;
+        });
+
+        final int port = binding.localAddress().getPort();
+        binding.terminate(Duration.ofMillis(1L)).toCompletableFuture().join();
+        binding = Http.get(actorSystem)
+                .newServerAt("127.0.0.1", port)
+                .enableHttps(httpsContext)
+                .bindFlow(handler)
+                .toCompletableFuture()
+                .join();
     }
 
     @Test

@@ -191,7 +191,7 @@ file, so reaching it takes a hand-split configuration.
 - **Dev profiles** `<service>-pg-dev.conf` (four, shipped inert in the allinone JARs) and six `.run/*-Postgres.run.xml`
   run configurations (one per service plus the compound; the gateway one carries no PostgreSQL config) exist for
   local runs only.
-- **Helm.** The chart (4.11.0) activates no backend by itself, and `/opt/ditto/<service>-extension.conf` is
+- **Helm.** The chart (4.13.0) activates no backend by itself, and `/opt/ditto/<service>-extension.conf` is
   chart-owned there (rendered from the chart's own template), so the activation config is injected as a file-based
   overlay: an operator ConfigMap holding the production include and the narrowing, mounted through `extraVolumes` /
   `extraVolumeMounts` and selected with `extraEnv` `HOSTING_ENVIRONMENT=filebased` plus

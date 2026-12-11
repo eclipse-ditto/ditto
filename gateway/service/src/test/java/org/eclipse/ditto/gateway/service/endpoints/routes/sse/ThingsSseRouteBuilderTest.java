@@ -52,9 +52,11 @@ import org.eclipse.ditto.things.model.Features;
 import org.eclipse.ditto.things.model.Thing;
 import org.eclipse.ditto.things.model.ThingFieldSelector;
 import org.eclipse.ditto.things.model.ThingId;
+import org.eclipse.ditto.things.model.ThingIdInvalidException;
 import org.eclipse.ditto.base.model.auth.AuthorizationContext;
 import org.eclipse.ditto.base.model.auth.AuthorizationSubject;
 import org.eclipse.ditto.base.model.headers.DittoHeaderDefinition;
+import org.eclipse.ditto.base.model.signals.commands.streaming.SubscribeForPersistedEvents;
 import org.eclipse.ditto.internal.utils.protocol.PartialAccessSignalFilter;
 import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveThing;
@@ -86,6 +88,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
 
+import org.apache.pekko.actor.ActorRef;
 import org.apache.pekko.actor.ActorSystem;
 import org.apache.pekko.http.javadsl.model.HttpHeader;
 import org.apache.pekko.http.javadsl.model.HttpRequest;
@@ -127,6 +130,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
     private CharSequence connectionCorrelationId;
     private TestProbe streamingActor;
     private TestRoute underTest;
+    private TestRoute underTestWithExceptionHandling;
     private TestProbe proxyActor;
 
     @BeforeClass
@@ -156,6 +160,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
         sseRouteBuilder.withProxyActor(proxyActor.ref());
         final Route sseRoute = extractRequestContext(ctx -> sseRouteBuilder.build(ctx, dittoHeadersSupplier));
         underTest = testRoute(handleExceptions(() -> sseRoute));
+        underTestWithExceptionHandling = underTest;
     }
 
     @Test
@@ -201,7 +206,9 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
         executeThingsRouteTest(HttpRequest.GET(THINGS_ROUTE + "/org.eclipse.ditto:my-thing-1").addHeader(acceptHeader),
                 StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
                         AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
-                                Collections.emptySet())).build());
+                                Collections.emptySet()))
+                        .withThingIds(List.of(ThingId.of("org.eclipse.ditto:my-thing-1")))
+                        .build());
     }
 
     @Test
@@ -290,6 +297,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
                                 AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
                                         Collections.emptySet()))
+                        .withThingIds(List.of(ThingId.of("org.eclipse.ditto:my-thing-1")))
                         .withFilter(filter)
                         .build());
     }
@@ -335,6 +343,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
                                 AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
                                         Collections.emptySet()))
+                        .withThingIds(List.of(ThingId.of("org.eclipse.ditto:my-thing-1")))
                         .build());
     }
 
@@ -347,6 +356,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 StartStreaming.getBuilder(StreamingType.MESSAGES, connectionCorrelationId,
                                 AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
                                         Collections.emptySet()))
+                        .withThingIds(List.of(ThingId.of("org.eclipse.ditto:my-thing-1")))
                         .withFilter(String.format("and(eq(entity:id,'%s'),like(resource:path,'%s*'))", thingId,
                                 "/inbox/messages"))
                         .build());
@@ -361,9 +371,70 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 StartStreaming.getBuilder(StreamingType.MESSAGES, connectionCorrelationId,
                                 AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
                                         Collections.emptySet()))
+                        .withThingIds(List.of(ThingId.of("org.eclipse.ditto:my-thing-1")))
                         .withFilter(String.format("and(eq(entity:id,'%s'),eq(resource:path,'%s'))", thingId,
                                 "/inbox/messages/hello-world"))
                         .build());
+    }
+
+    @Test
+    public void getWithAcceptHeaderAndIdsParameterOpensSseConnection() {
+        final List<ThingId> thingIds =
+                List.of(ThingId.of("org.eclipse.ditto:my-thing-1"), ThingId.of("org.eclipse.ditto:my-thing-2"));
+
+        final String requestUrl = THINGS_ROUTE + "?ids=" + thingIds.get(0) + "," + thingIds.get(1);
+
+        executeThingsRouteTest(HttpRequest.GET(requestUrl).addHeader(acceptHeader),
+                StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
+                                AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
+                                        Collections.emptySet()))
+                        .withThingIds(thingIds)
+                        .build());
+    }
+
+    @Test
+    public void getWithAcceptHeaderOnSpecificThingWithCommaInItsIdOpensSseConnectionForThatThing() {
+        // ',' is allowed in thing names - the thing ID of the path must not be split like the "ids" parameter
+        final ThingId thingId = ThingId.of("org.eclipse.ditto:my-thing-1,org.eclipse.ditto:my-thing-2");
+
+        executeThingsRouteTest(HttpRequest.GET(THINGS_ROUTE + "/" + thingId).addHeader(acceptHeader),
+                StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
+                                AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
+                                        Collections.emptySet()))
+                        .withThingIds(List.of(thingId))
+                        .build());
+    }
+
+    @Test
+    public void getWithAcceptHeaderOnSpecificThingWithCommaInItsNameOpensSseConnection() {
+        final ThingId thingId = ThingId.of("org.eclipse.ditto:my,thing");
+
+        executeThingsRouteTest(HttpRequest.GET(THINGS_ROUTE + "/" + thingId).addHeader(acceptHeader),
+                StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
+                                AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
+                                        Collections.emptySet()))
+                        .withThingIds(List.of(thingId))
+                        .build());
+    }
+
+    @Test
+    public void getHistoryWithAcceptHeaderWithoutThingIdFails() {
+        underTest.run(HttpRequest.GET(THINGS_ROUTE + "?from-historical-revision=1").addHeader(acceptHeader))
+                .assertStatusCode(StatusCodes.BAD_REQUEST);
+        underTest.run(HttpRequest.GET(THINGS_ROUTE + "?from-historical-timestamp=2026-01-01T00:00:00Z")
+                        .addHeader(acceptHeader))
+                .assertStatusCode(StatusCodes.BAD_REQUEST);
+    }
+
+    @Test
+    public void getHistoryWithAcceptHeaderForSeveralThingIdsFails() {
+        final String requestUrl = THINGS_ROUTE + "?ids=org.eclipse.ditto:my-thing-1,org.eclipse.ditto:my-thing-2" +
+                "&from-historical-revision=1";
+
+        final TestRouteResult result = underTest.run(HttpRequest.GET(requestUrl).addHeader(acceptHeader));
+
+        result.assertStatusCode(StatusCodes.BAD_REQUEST);
+        assertThat(result.entityString()).contains(ThingIdInvalidException.ERROR_CODE);
     }
 
     @Test
@@ -393,6 +464,74 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                                         Collections.emptySet()))
                         .withExtraFields(extraFields)
                         .build());
+    }
+
+    @Test
+    public void getWithAcceptHeaderAndChangeFilterParameterOpensSseConnection() {
+        final String changeFilter = "exists(features/location)";
+        final ThingFieldSelector extraFields = ThingFieldSelector.fromString("features/location");
+
+        final String requestUrl = THINGS_ROUTE + "?change-filter=" + changeFilter + "&extraFields=" + extraFields;
+
+        executeThingsRouteTest(HttpRequest.GET(requestUrl).addHeader(acceptHeader),
+                StartStreaming.getBuilder(StreamingType.EVENTS, connectionCorrelationId,
+                                AuthorizationModelFactory.newAuthContext(DittoAuthorizationContextType.UNSPECIFIED,
+                                        Collections.emptySet()))
+                        .withChangeFilter(changeFilter)
+                        .withExtraFields(extraFields)
+                        .build());
+    }
+
+    @Test
+    public void historicalStreamAndCombinesFilterAndChangeFilter() {
+        assertHistoricalFilter(
+                "?from-historical-revision=1&filter=exists(attributes/a)&change-filter=exists(features/f)",
+                "and(exists(attributes/a),exists(features/f))");
+    }
+
+    @Test
+    public void historicalStreamWithChangeFilterOnlyUsesIt() {
+        assertHistoricalFilter("?from-historical-revision=1&change-filter=exists(features/f)", "exists(features/f)");
+    }
+
+    @Test
+    public void historicalStreamRejectsPlaceholderTerms() {
+        for (final String query : List.of(
+                "?from-historical-revision=1&change-filter=eq(topic:action,'deleted')",
+                "?from-historical-timestamp=2026-10-26T00:00:00Z&filter=like(resource:path,'/features/f*')")) {
+            underTestWithExceptionHandling.run(HttpRequest.GET(THINGS_ROUTE + "/org.eclipse.ditto:my-thing-1" + query)
+                            .addHeader(acceptHeader))
+                    .assertStatusCode(StatusCodes.BAD_REQUEST);
+        }
+    }
+
+    @Test
+    public void historicalStreamErrorNamesTheParameterHoldingThePlaceholderTerm() {
+        final TestRouteResult result = underTestWithExceptionHandling.run(
+                HttpRequest.GET(THINGS_ROUTE + "/org.eclipse.ditto:my-thing-1?from-historical-revision=1" +
+                                "&filter=exists(attributes/a)&change-filter=eq(topic:action,'deleted')")
+                        .addHeader(acceptHeader));
+
+        result.assertStatusCode(StatusCodes.BAD_REQUEST);
+        assertThat(result.entityString()).contains("'change-filter'").doesNotContain("and(");
+    }
+
+    private void assertHistoricalFilter(final String query, final String expectedFilter) {
+        new TestKit(actorSystem) {{
+            final TestRouteResult routeResult =
+                    underTest.run(HttpRequest.GET(THINGS_ROUTE + "/org.eclipse.ditto:my-thing-1" + query)
+                            .addHeader(acceptHeader));
+            final CompletableFuture<Void> routeTestAssertions = CompletableFuture.runAsync(
+                    () -> routeResult.assertStatusCode(StatusCodes.OK), ASYNC_TEST_EXECUTOR);
+
+            streamingActor.expectMsgClass(Connect.class);
+            streamingActor.reply(streamingActor.ref());
+
+            final SubscribeForPersistedEvents subscribe =
+                    streamingActor.expectMsgClass(SubscribeForPersistedEvents.class);
+            assertThat(subscribe.getFilter()).contains(expectedFilter);
+            routeTestAssertions.cancel(true);
+        }};
     }
 
     @Test
@@ -599,7 +738,6 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
     @Test
     public void sessionSummaryCountsSignalsOfTheSession() {
         final ThingId thingId = ThingId.of("org.eclipse.ditto:my-thing-1");
-        final ThingId otherThingId = ThingId.of("org.eclipse.ditto:other-thing");
         final String filter = "eq(attributes/manufacturer,\"ACME\")";
         final ThingFieldSelector extraFields =
                 ThingFieldSelector.fromJsonFieldSelector(JsonFieldSelector.newInstance("attributes"));
@@ -618,6 +756,16 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
         appender.start();
         statisticsLogger.addAppender(appender);
         statisticsLogger.setLevel(Level.INFO);
+        // see offerSessioned: build the sessioned signals before the SSE stream is opened
+        final List<SessionedJsonifiable> sessionedJsonifiables = List.of(
+                // no signal, so not received:
+                SessionedSignals.subscriptionConfirmation(StreamingType.EVENTS),
+                // delivered:
+                sessioned(manufacturerModified(thingId, "ACME"), filter, null),
+                // filtered out by the RQL filter:
+                sessioned(manufacturerModified(thingId, "Foo Inc."), filter, null),
+                // extra fields retrieval fails as no enrichment facade is configured, the error is delivered:
+                sessioned(manufacturerModified(thingId, "ACME"), filter, extraFields));
         try {
             new TestKit(actorSystem) {{
                 final TestRouteResult routeResult = underTest.run(HttpRequest.GET(requestUrl).addHeader(acceptHeader));
@@ -632,14 +780,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue =
                         receivedConnect.getEventAndResponsePublisher();
 
-                // delivered:
-                offer(publisherQueue, manufacturerModified(thingId, "ACME"), filter, null);
-                // filtered out by the RQL filter:
-                offer(publisherQueue, manufacturerModified(thingId, "Foo Inc."), filter, null);
-                // not targeted as the session only subscribed for "thingId":
-                offer(publisherQueue, manufacturerModified(otherThingId, "ACME"), filter, null);
-                // extra fields retrieval fails as no enrichment facade is configured, the error is delivered:
-                offer(publisherQueue, manufacturerModified(thingId, "ACME"), filter, extraFields);
+                sessionedJsonifiables.forEach(sessioned -> offerSessioned(publisherQueue, sessioned));
                 publisherQueue.complete();
                 routeTestAssertions.join();
 
@@ -657,7 +798,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 .containsEntry(SseSessionStatistics.MDC_PATH, THINGS_ROUTE)
                 .containsEntry(SseSessionStatistics.MDC_FILTER, "true")
                 .containsEntry(SseSessionStatistics.MDC_EXTRA_FIELDS, "false")
-                .containsEntry(SseSessionStatistics.MDC_RECEIVED, "4")
+                .containsEntry(SseSessionStatistics.MDC_RECEIVED, "3")
                 .containsEntry(SseSessionStatistics.MDC_TARGETED, "3")
                 .containsEntry(SseSessionStatistics.MDC_FILTERED_OUT, "1")
                 .containsEntry(SseSessionStatistics.MDC_ENRICHMENT_FAILED, "1")
@@ -702,6 +843,11 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
         final AttributesModified rev4 = AttributesModified.of(thingId,
                 Attributes.newBuilder().set("pub", "p2").set("secret", "s2").build(), 4L, null, partialForCarol,
                 null);
+        // see offerSessioned: build the sessioned signals before the SSE stream is opened
+        final List<SessionedJsonifiable> sessionedJsonifiables = List.of(
+                SessionedSignals.of(rev3, carolSessionHeaders, null, extraFields),
+                SessionedSignals.of(rev4, carolSessionHeaders, "eq(attributes/secret,\"s2\")", extraFields),
+                SessionedSignals.of(rev4, carolSessionHeaders, "eq(attributes/pub,\"p2\")", extraFields));
 
         final AtomicReference<String> entity = new AtomicReference<>();
         new TestKit(actorSystem) {{
@@ -718,11 +864,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
             final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue =
                     receivedConnect.getEventAndResponsePublisher();
 
-            offerSessioned(publisherQueue, SessionedSignals.of(rev3, carolSessionHeaders, null, extraFields));
-            offerSessioned(publisherQueue, SessionedSignals.of(rev4, carolSessionHeaders,
-                    "eq(attributes/secret,\"s2\")", extraFields));
-            offerSessioned(publisherQueue, SessionedSignals.of(rev4, carolSessionHeaders,
-                    "eq(attributes/pub,\"p2\")", extraFields));
+            sessionedJsonifiables.forEach(sessioned -> offerSessioned(publisherQueue, sessioned));
             publisherQueue.complete();
             routeTestAssertions.join();
         }};
@@ -765,6 +907,11 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
         appender.start();
         statisticsLogger.addAppender(appender);
         statisticsLogger.setLevel(Level.INFO);
+        // see offerSessioned: build the sessioned signals before the SSE stream is opened
+        final List<SessionedJsonifiable> sessionedJsonifiables = List.of(
+                SessionedSignals.of(secretDeleted, sessionHeaders, null, null),
+                SessionedSignals.of(secretModified, sessionHeaders, null, null),
+                SessionedSignals.of(pubModified, sessionHeaders, null, null));
         final AtomicReference<String> entity = new AtomicReference<>();
         try {
             new TestKit(actorSystem) {{
@@ -781,9 +928,7 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue =
                         receivedConnect.getEventAndResponsePublisher();
 
-                offerSessioned(publisherQueue, SessionedSignals.of(secretDeleted, sessionHeaders, null, null));
-                offerSessioned(publisherQueue, SessionedSignals.of(secretModified, sessionHeaders, null, null));
-                offerSessioned(publisherQueue, SessionedSignals.of(pubModified, sessionHeaders, null, null));
+                sessionedJsonifiables.forEach(sessioned -> offerSessioned(publisherQueue, sessioned));
                 publisherQueue.complete();
                 routeTestAssertions.join();
 
@@ -805,19 +950,69 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                 .containsEntry(SseSessionStatistics.MDC_DELIVERED, "1");
     }
 
+    @Test
+    public void changeFilterIsEvaluatedOnlyOnReadableFields() {
+        final ThingId thingId = ThingId.of("org.eclipse.ditto:my-thing-1");
+        final AuthorizationSubject alice = AuthorizationSubject.newInstance("nginx:alice");
+        final DittoHeaders revokedForGroupX = DittoHeaders.newBuilder()
+                .putHeader(DittoHeaderDefinition.REVOKED_ACCESS_PATHS.getKey(),
+                        "{\"subjects\":[\"nginx:group-x\"],\"paths\":{\"attributes/secret\":[0]}}")
+                .readGrantedSubjects(List.of(alice))
+                .build();
+        final DittoHeaders sessionHeaders = dittoHeaders.toBuilder()
+                .authorizationContext(AuthorizationContext.newInstance(DittoAuthorizationContextType.UNSPECIFIED,
+                        alice, AuthorizationSubject.newInstance("nginx:group-x")))
+                .build();
+        final AttributesModified rev2 = AttributesModified.of(thingId,
+                Attributes.newBuilder().set("pub", "p1").set("secret", "s").build(), 2L, null, revokedForGroupX, null);
+        final AttributesModified rev3 = AttributesModified.of(thingId,
+                Attributes.newBuilder().set("pub", "p2").set("secret", "s").build(), 3L, null, revokedForGroupX, null);
+        // see offerSessioned: build the sessioned signals before the SSE stream is opened
+        final List<SessionedJsonifiable> sessionedJsonifiables = List.of(
+                SessionedSignals.of(rev2, sessionHeaders, null, "eq(attributes/secret,\"s\")", null,
+                        ActorRef.noSender()),
+                SessionedSignals.of(rev3, sessionHeaders, null, "eq(attributes/pub,\"p2\")", null,
+                        ActorRef.noSender()));
+
+        final AtomicReference<String> entity = new AtomicReference<>();
+        new TestKit(actorSystem) {{
+            final TestRouteResult routeResult =
+                    underTest.run(HttpRequest.GET(THINGS_ROUTE + "?ids=" + thingId).addHeader(acceptHeader));
+            final CompletableFuture<Void> routeTestAssertions = CompletableFuture.runAsync(() -> {
+                routeResult.assertStatusCode(StatusCodes.OK);
+                entity.set(routeResult.entityString());
+            }, ASYNC_TEST_EXECUTOR);
+
+            final Connect receivedConnect = streamingActor.expectMsgClass(Connect.class);
+            streamingActor.reply(streamingActor.ref());
+            streamingActor.expectMsgClass(StartStreaming.class);
+            final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue =
+                    receivedConnect.getEventAndResponsePublisher();
+
+            sessionedJsonifiables.forEach(sessioned -> offerSessioned(publisherQueue, sessioned));
+            publisherQueue.complete();
+            routeTestAssertions.join();
+        }};
+
+        assertThat(entity.get().split("data:", -1)).hasSize(2);
+        assertThat(entity.get()).doesNotContain("secret").doesNotContain("p1").contains("\"pub\":\"p2\"");
+    }
+
+    /*
+     * Tests offering signals to an open SSE stream build them before the stream is opened: the first SessionedSignals
+     * built in a JVM can take more than a second (creating the first Mockito mock, initializing StreamingSession),
+     * and if no element reaches the SSE stream for a second, the route injects a keep-alive heartbeat, an empty
+     * "data:" event, which the tests would count as delivered event.
+     */
     private static void offerSessioned(final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue,
             final SessionedJsonifiable sessionedJsonifiable) {
         publisherQueue.offer(sessionedJsonifiable).toCompletableFuture().join();
     }
 
-    private void offer(final SourceQueueWithComplete<SessionedJsonifiable> publisherQueue,
-            final ThingModified event,
-            final String filter,
+    private SessionedJsonifiable sessioned(final ThingModified event, final String filter,
             @Nullable final ThingFieldSelector extraFields) {
 
-        publisherQueue.offer(SessionedSignals.of(event, dittoHeaders, filter, extraFields))
-                .toCompletableFuture()
-                .join();
+        return SessionedSignals.of(event, dittoHeaders, filter, extraFields);
     }
 
     private static ThingModified manufacturerModified(final ThingId thingId, final String manufacturer) {
@@ -857,8 +1052,12 @@ public final class ThingsSseRouteBuilderTest extends EndpointTestBase {
                     .isEqualTo(expectedStartStreaming.getExtraFields());
             assertThat(receivedStartStreaming.getFilter())
                     .isEqualTo(expectedStartStreaming.getFilter());
+            assertThat(receivedStartStreaming.getChangeFilter())
+                    .isEqualTo(expectedStartStreaming.getChangeFilter());
             assertThat(receivedStartStreaming.getNamespaces())
                     .isEqualTo(expectedStartStreaming.getNamespaces());
+            assertThat(receivedStartStreaming.getThingIds())
+                    .isEqualTo(expectedStartStreaming.getThingIds());
             assertThat(receivedStartStreaming.getStreamingType())
                     .isEqualTo(expectedStartStreaming.getStreamingType());
 

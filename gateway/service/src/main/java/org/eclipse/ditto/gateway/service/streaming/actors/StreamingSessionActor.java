@@ -49,6 +49,7 @@ import org.eclipse.ditto.base.model.entity.id.NamespacedEntityId;
 import org.eclipse.ditto.base.model.entity.id.WithEntityId;
 import org.eclipse.ditto.base.model.exceptions.DittoHeaderInvalidException;
 import org.eclipse.ditto.base.model.exceptions.DittoRuntimeException;
+import org.eclipse.ditto.base.model.exceptions.InvalidRqlExpressionException;
 import org.eclipse.ditto.base.model.headers.DittoHeaderDefinition;
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
 import org.eclipse.ditto.base.model.headers.translator.HeaderTranslator;
@@ -348,6 +349,9 @@ final class StreamingSessionActor extends AbstractActorWithTimers {
 
     private Receive createOutgoingSignalBehavior() {
         final PartialFunction<Object, Object> setCorrelationIdAndStartAckForwarder = new PFBuilder<>()
+                // drop signals of other things or namespaces before any work is done for them, e.g. starting an
+                // acknowledgement forwarder
+                .match(Signal.class, this::isNotTargetedBySession, signal -> Done.getInstance())
                 .match(Signal.class, this::startAckForwarder)
                 .match(DittoRuntimeException.class, x -> x)
                 .build();
@@ -398,6 +402,8 @@ final class StreamingSessionActor extends AbstractActorWithTimers {
                     final var session = StreamingSession.of(
                             streamPersistedEvents.getEntityId() instanceof NamespacedEntityId nsEid ?
                                     List.of(nsEid.getNamespace()) : List.of(),
+                            Set.of(),
+                            null,
                             null,
                             null,
                             getSelf(),
@@ -434,13 +440,18 @@ final class StreamingSessionActor extends AbstractActorWithTimers {
                 .match(StartStreaming.class, startStreaming -> {
                     authorizationContext = startStreaming.getAuthorizationContext();
                     namespaces = startStreaming.getNamespaces();
-                    Criteria criteria;
+                    @Nullable final Criteria criteria;
+                    @Nullable final Criteria changeCriteria;
                     try {
+                        final DittoHeaders criteriaHeaders = DittoHeaders.newBuilder()
+                                .correlationId(startStreaming.getCorrelationId()
+                                        .orElse(startStreaming.getConnectionCorrelationId()))
+                                .build();
                         criteria = startStreaming.getFilter()
-                                .map(f -> parseCriteria(f, DittoHeaders.newBuilder()
-                                        .correlationId(startStreaming.getCorrelationId()
-                                                .orElse(startStreaming.getConnectionCorrelationId()))
-                                        .build()))
+                                .map(f -> parseCriteria(f, criteriaHeaders))
+                                .orElse(null);
+                        changeCriteria = startStreaming.getChangeFilter()
+                                .map(f -> parseChangeCriteria(f, startStreaming.getStreamingType(), criteriaHeaders))
                                 .orElse(null);
                     } catch (final DittoRuntimeException e) {
                         logger.info("Got 'DittoRuntimeException' <{}> session during 'StartStreaming' processing:" +
@@ -448,7 +459,8 @@ final class StreamingSessionActor extends AbstractActorWithTimers {
                         eventAndResponsePublisher.offer(SessionedJsonifiable.error(e));
                         return;
                     }
-                    final var session = StreamingSession.of(startStreaming.getNamespaces(), criteria,
+                    final var session = StreamingSession.of(startStreaming.getNamespaces(),
+                            startStreaming.getThingIds(), criteria, changeCriteria,
                             startStreaming.getExtraFields().orElse(null), getSelf(), logger);
                     streamingSessions.put(startStreaming.getStreamingType(), session);
 
@@ -735,13 +747,34 @@ final class StreamingSessionActor extends AbstractActorWithTimers {
             // recipients of policy announcements are authorized because the affected subjects are the pubsub topics
             return true;
         } else {
+            // the session's thing IDs and namespaces were already checked by isNotTargetedBySession
             final var headers = signal.getDittoHeaders();
-            final boolean isAuthorizedToRead = authorizationContext.isAuthorized(headers.getReadGrantedSubjects(),
-                    headers.getReadRevokedSubjects());
-            final boolean matchesNamespace = matchesNamespaces(signal, session);
-            final boolean namespaceAccessible = isNamespaceAccessible(signal);
-            return isAuthorizedToRead && matchesNamespace && namespaceAccessible;
+            return authorizationContext.isAuthorized(headers.getReadGrantedSubjects(),
+                    headers.getReadRevokedSubjects()) &&
+                    isNamespaceAccessible(signal);
         }
+    }
+
+    /**
+     * Determines whether an outgoing signal can be dropped right away, because the session it would be published in
+     * does not exist or is restricted to other thing IDs or namespaces.
+     * Done before the acknowledgement forwarder is started, so that signals of other things cost as little as possible.
+     *
+     * @param signal the outgoing signal.
+     * @return {@code true} if the signal would never be published.
+     */
+    private boolean isNotTargetedBySession(final Signal<?> signal) {
+        if (signal instanceof CommandResponse || signal instanceof SubscriptionEvent ||
+                signal instanceof StreamingSubscriptionEvent) {
+            // not published in a streaming session
+            return false;
+        }
+        final var streamingType = determineStreamingType(signal);
+        if (streamingType == StreamingType.POLICY_ANNOUNCEMENTS) {
+            return false;
+        }
+        @Nullable final var session = streamingSessions.get(streamingType);
+        return null == session || !session.matchesThingIds(signal) || !matchesNamespaces(signal, session);
     }
 
     private void startSessionTimeout(final Instant sessionExpirationTime) {
@@ -902,6 +935,20 @@ final class StreamingSessionActor extends AbstractActorWithTimers {
         return WithEntityId.getEntityId(signal)
                 .flatMap(NamespaceReader::fromEntityId)
                 .orElse(null);
+    }
+
+    private static Criteria parseChangeCriteria(final String changeFilter, final StreamingType streamingType,
+            final DittoHeaders dittoHeaders) {
+        if (streamingType != StreamingType.EVENTS && streamingType != StreamingType.LIVE_EVENTS) {
+            throw InvalidRqlExpressionException.newBuilder()
+                    .message("The 'change-filter' parameter is only supported when subscribing for twin or " +
+                            "live events.")
+                    .description("Messages, live commands and policy announcements carry no thing data to " +
+                            "filter on - for messages and live commands, use 'filter' instead.")
+                    .dittoHeaders(dittoHeaders)
+                    .build();
+        }
+        return parseCriteria(changeFilter, dittoHeaders);
     }
 
     private static Criteria parseCriteria(final String filter, final DittoHeaders dittoHeaders) {

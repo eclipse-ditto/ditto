@@ -203,10 +203,13 @@ public abstract class AbstractSSLContextTest {
                         .getSocketFactory()
                         .createSocket(serverSocket.getInetAddress(), serverSocket.getLocalPort())) {
 
-            // for JDK 11 < 11.0.12, an SSLException is expected:
-            // for JDK 11 >= 11.0.12, an SocketException is expected:
-            // both are IOExceptions:
-            assertThatExceptionOfType(IOException.class).isThrownBy(() -> underTest.getOutputStream().write(234));
+            // with TLS 1.2 the server rejects the client certificate during the handshake, so the write fails;
+            // with TLS 1.3 the client finishes its handshake before the server checks the client certificate,
+            // so the rejection only surfaces when reading the server's response:
+            assertThatExceptionOfType(IOException.class).isThrownBy(() -> {
+                underTest.getOutputStream().write(234);
+                underTest.getInputStream().read();
+            });
         }
     }
 
@@ -234,12 +237,21 @@ public abstract class AbstractSSLContextTest {
         }
     }
 
-    private ServerSocket startServer(final boolean needClientAuth) throws Exception {
+    protected SSLServerSocket startServer(final boolean needClientAuth) throws Exception {
         return startServer(needClientAuth, SERVER_CREDENTIALS);
     }
 
-    private ServerSocket startServer(final boolean needClientAuth, final ClientCertificateCredentials credentials)
+    /**
+     * Starts a server which only enables the given protocols. They must be set before accepting connections: an
+     * accepted socket copies the configuration of the server socket when {@code accept()} is entered.
+     */
+    protected SSLServerSocket startServer(final boolean needClientAuth, final String... enabledProtocols)
             throws Exception {
+        return startServer(needClientAuth, SERVER_CREDENTIALS, enabledProtocols);
+    }
+
+    private SSLServerSocket startServer(final boolean needClientAuth, final ClientCertificateCredentials credentials,
+            final String... enabledProtocols) throws Exception {
 
         final SSLServerSocket serverSocket =
                 (SSLServerSocket) SSLContextCreator.of(Certificates.CA_CRT, null, HOSTNAME, connectionLoggerMock)
@@ -248,6 +260,9 @@ public abstract class AbstractSSLContextTest {
                         .createServerSocket(0);
 
         serverSocket.setNeedClientAuth(needClientAuth);
+        if (enabledProtocols.length > 0) {
+            serverSocket.setEnabledProtocols(enabledProtocols);
+        }
 
         Thread.ofPlatform().daemon(true).start(() -> {
             while (true) {

@@ -323,7 +323,7 @@ function fillThingsTable(thingsList: any[]) {
       const elem = JSONPath({
         json: item,
         path: path,
-      });
+      }) as any[];
       Utils.addCellToRow(row, elem.length !== 0 ? elem[0] : '').setAttribute('jsonPath', path);
     });
   }
@@ -368,7 +368,7 @@ export function updateTableRow(thingUpdateJson) {
       const elem = JSONPath({
         json: thingUpdateJson,
         path: path,
-      });
+      }) as any[];
       if (elem.length !== 0) {
         cell.innerHTML = sanitizeHTML(elem[0]);
       }
