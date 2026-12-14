@@ -114,8 +114,10 @@ public final class ThingSupervisorActor extends AbstractPersistenceSupervisor<Th
 
     /**
      * The policy created by the enforcer for the CreateThing currently being processed, used to roll back that policy
-     * if the creation of the Thing fails. Reset whenever processing of a twin signal starts, so that a rollback can
-     * only ever delete a policy created for the very same CreateThing (twin signals are processed one after another).
+     * if the creation of the Thing fails. Reset whenever processing of a twin signal starts. As the enforcer reports a
+     * created policy asynchronously (it can arrive after the supervisor's enforcement ask timed out, while the next
+     * twin signal is processed), a rollback additionally checks that the policy was created for the very same
+     * CreateThing (by its correlation ID).
      */
     @Nullable
     private ThingPolicyCreated policyCreatedEvent;
@@ -380,7 +382,13 @@ public final class ThingSupervisorActor extends AbstractPersistenceSupervisor<Th
     private void handleRollbackCreatedPolicy(final RollbackCreatedPolicy rollback) {
         final String correlationId = rollback.initialCommand().getDittoHeaders().getCorrelationId()
                 .orElse("unexpected:" + UUID.randomUUID());
-        if (policyCreatedEvent != null) {
+        if (policyCreatedEvent != null && !wasCreatedFor(policyCreatedEvent, rollback.initialCommand())) {
+            // e.g. a late ThingPolicyCreated of an earlier CreateThing whose enforcement timed out in this supervisor:
+            log.withCorrelationId(rollback.initialCommand())
+                    .warning("Not rolling back policy <{}> as it was not created for the failed CreateThing.",
+                            policyCreatedEvent.policyId());
+            rollback.completeInitialResponse();
+        } else if (policyCreatedEvent != null) {
             log.withCorrelationId(rollback.initialCommand())
                     .warning("Rolling back created policy as consequence of received RollbackCreatedPolicy " +
                             "message: {}", rollback);
@@ -410,6 +418,17 @@ public final class ThingSupervisorActor extends AbstractPersistenceSupervisor<Th
             rollback.completeInitialResponse();
         }
         policyCreatedEvent = null;
+    }
+
+    /**
+     * Determines whether the policy reported by {@code thingPolicyCreated} was created when enforcing the passed
+     * {@code initialCommand}, based on the correlation ID the enforcer copies from the CreateThing.
+     */
+    private static boolean wasCreatedFor(final ThingPolicyCreated thingPolicyCreated, final Signal<?> initialCommand) {
+        return initialCommand instanceof CreateThing createThing &&
+                thingPolicyCreated.thingId().equals(createThing.getEntityId()) &&
+                thingPolicyCreated.dittoHeaders().getCorrelationId()
+                        .equals(createThing.getDittoHeaders().getCorrelationId());
     }
 
     private void enrichSignalWithPreDefinedExtraFields(final EnrichSignalWithPreDefinedExtraFields command) {
