@@ -83,7 +83,7 @@ Tags capture the thing's state **at ingestion time**. Moving a thing from buildi
 
 ### Measurement time
 
-A data point carries the time of the event that changed the property. A device that reports its measurement time alongside the value, for example after a delayed or batched uplink, can declare that property as `time`:
+A data point carries the time of the event that changed the property: the timestamp the things service gives every change, which is also the Thing's `_modified`. A device that reports its measurement time alongside the value, for example after a delayed or batched uplink, can declare that property as `time`:
 
 ```json
 "status": {
@@ -141,7 +141,9 @@ The value and its time must be written by the same event, e.g. one merge of the 
 - A time further back than the things service's `ditto.things.timeseries.max-measurement-age` (`35d` by default, environment variable `THINGS_TIMESERIES_MAX_MEASUREMENT_AGE`) before the event is taken as a reset device clock.
 - An unchanged value with an unchanged time, from a device re-sending its last reading or a Thing replaced as a whole, records nothing.
 
-Every point taking the event time instead of its declared time increments the `timeseries_ingest_time_fallback` metric, tagged with the `reason`; every skipped re-sent point increments `timeseries_ingest_resent`.
+Every point taking the event time instead of its declared time increments the `timeseries_ingest_time_fallback` metric, tagged with the `reason`; every skipped re-sent point increments `timeseries_ingest_resent`. An `invalid`, `future` or `past` time is also logged as a warning with the Thing, the property, the received time and the reason, at most once per Thing, property and reason within 10 minutes.
+
+Whenever no `time` is declared, or the declared one cannot be used, the point takes the event time. Every Thing change the things service persists has a timestamp; an event without one would take the time it is processed.
 
 Declare the annotation on the value itself, not on the object holding the value and its time: an annotation applies to every value below it, so the time would be recorded as a series of its own.
 

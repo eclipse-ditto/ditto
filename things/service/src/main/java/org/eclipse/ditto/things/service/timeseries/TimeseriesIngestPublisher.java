@@ -113,8 +113,8 @@ import org.eclipse.ditto.wot.model.ThingModel;
  *
  * <h2>Concurrency</h2>
  * The data points are built on the dispatcher, outside the actor, so events are processed in parallel; the only
- * state they share is the thread-safe {@link ResolvedLeafCache}. Only the finished {@link IngestDataPoints} is sent
- * back to the actor.
+ * state they share is the thread-safe {@link ResolvedLeafCache} and {@link TimeFallbackWarnings}. Only the finished
+ * {@link IngestDataPoints} is sent back to the actor.
  */
 public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
 
@@ -157,6 +157,7 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
     private final Duration askTimeout;
     private final TimeseriesIngestConfig ingestConfig;
     private final ResolvedLeafCache resolvedLeaves = new ResolvedLeafCache(RESOLVED_LEAVES_CACHE_SIZE);
+    private final TimeFallbackWarnings timeFallbackWarnings = new TimeFallbackWarnings();
     // Keyed by correlation-id so a reply of a retry started before an actor restart cannot unbalance the count.
     private final Set<String> pendingRetries = new HashSet<>();
 
@@ -244,11 +245,12 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
         final ActorRef self = getSelf();
         final Executor dispatcher = getContext().getDispatcher();
         final ResolvedLeafCache leafCache = resolvedLeaves;
+        final TimeFallbackWarnings fallbackWarnings = timeFallbackWarnings;
         final Duration maxAge = ingestConfig.getMaxMeasurementAge();
         wotResolver.resolveThingModel(tmIri.get(), headers)
                 .thenCompose(tm -> wotResolver.resolveThingModelSubmodels(tm, headers))
                 .thenApplyAsync(submodels -> buildDataPointsOrDrop(thingId, leaves, thing, previousThing, submodels,
-                        event, leafCache, maxAge), dispatcher)
+                        event, leafCache, fallbackWarnings, maxAge), dispatcher)
                 .thenAccept(batch -> {
                     if (!batch.dataPoints().isEmpty()) {
                         self.tell(IngestDataPoints.of(thingId, batch.dataPoints(), batch.ingestIntervals(),
@@ -360,11 +362,12 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
             final Map<ThingSubmodel, ThingModel> submodels,
             final ThingEvent<?> event,
             final ResolvedLeafCache leafCache,
+            final TimeFallbackWarnings fallbackWarnings,
             final Duration maxMeasurementAge) {
 
         try {
             return buildDataPoints(thingId, leaves, thing, previousThing, submodels, event, leafCache,
-                    maxMeasurementAge);
+                    fallbackWarnings, maxMeasurementAge);
         } catch (final RuntimeException e) {
             DROPPED_BATCHES.increment();
             LOGGER.warn("Dropping timeseries data points of thing <{}> for event <{}>: {}",
@@ -380,11 +383,12 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
             final Map<ThingSubmodel, ThingModel> submodels,
             final ThingEvent<?> event,
             final ResolvedLeafCache leafCache,
+            final TimeFallbackWarnings fallbackWarnings,
             final Duration maxMeasurementAge) {
 
         final Instant eventTime = event.getTimestamp().orElse(Instant.now());
         final MeasurementTimes times = new MeasurementTimes(thingId, event, eventTime,
-                eventTime.minus(maxMeasurementAge), previousThing);
+                eventTime.minus(maxMeasurementAge), previousThing, fallbackWarnings);
         final long revision = event.getRevision();
         final List<TimeseriesDataPoint> dataPoints = new ArrayList<>();
         final Map<JsonPointer, Duration> ingestIntervals = new HashMap<>();
@@ -446,14 +450,17 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
         private final Instant eventTime;
         private final Instant earliest;
         private final Supplier<Optional<JsonObject>> previousThingJson;
+        private final TimeFallbackWarnings fallbackWarnings;
 
         private MeasurementTimes(final ThingId thingId, final ThingEvent<?> event, final Instant eventTime,
-                final Instant earliest, @Nullable final Thing previousThing) {
+                final Instant earliest, @Nullable final Thing previousThing,
+                final TimeFallbackWarnings fallbackWarnings) {
 
             this.thingId = thingId;
             this.event = event;
             this.eventTime = eventTime;
             this.earliest = earliest;
+            this.fallbackWarnings = fallbackWarnings;
             previousThingJson = memoize(() -> Optional.ofNullable(previousThing)
                     .map(previous -> previous.toJson(FieldType.REGULAR)));
         }
@@ -469,7 +476,8 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
             if (written.isEmpty()) {
                 final boolean missing =
                         thingJson.get().getValue(timePath).filter(time -> !time.isNull()).isEmpty();
-                return Optional.of(fallBack(missing ? TimeFallback.MISSING : TimeFallback.UNCHANGED, timePath));
+                return Optional.of(fallBack(missing ? TimeFallback.MISSING : TimeFallback.UNCHANGED, timePath,
+                        valuePath, null));
             }
             if (isResent(timePath, written.get(), valuePath, value)) {
                 RESENT.increment();
@@ -481,13 +489,13 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
             try {
                 measured = Instant.parse(written.get().asString());
             } catch (final UnsupportedOperationException | DateTimeParseException e) {
-                return Optional.of(fallBack(TimeFallback.INVALID, timePath));
+                return Optional.of(fallBack(TimeFallback.INVALID, timePath, valuePath, written.get()));
             }
             if (measured.isAfter(eventTime)) {
-                return Optional.of(fallBack(TimeFallback.FUTURE, timePath));
+                return Optional.of(fallBack(TimeFallback.FUTURE, timePath, valuePath, written.get()));
             }
             if (measured.isBefore(earliest)) {
-                return Optional.of(fallBack(TimeFallback.PAST, timePath));
+                return Optional.of(fallBack(TimeFallback.PAST, timePath, valuePath, written.get()));
             }
             return Optional.of(measured);
         }
@@ -501,10 +509,18 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
                     .isPresent();
         }
 
-        private Instant fallBack(final TimeFallback reason, final JsonPointer timePath) {
+        private Instant fallBack(final TimeFallback reason, final JsonPointer timePath, final JsonPointer valuePath,
+                @Nullable final JsonValue received) {
+
             reason.counter.increment();
-            LOGGER.debug("Using the event time for a data point of thing <{}>: time field <{}> is {}.",
-                    thingId, timePath, reason.tag);
+            if (reason.rejected && fallbackWarnings.shouldWarn(thingId, valuePath, reason.tag)) {
+                LOGGER.warn("Using the event time for property <{}> of thing <{}>: time <{}> in field <{}> is {}." +
+                                " Further cases are not logged for {}.",
+                        valuePath, thingId, received, timePath, reason.tag, TimeFallbackWarnings.WINDOW);
+            } else {
+                LOGGER.debug("Using the event time for property <{}> of thing <{}>: time field <{}> is {}.",
+                        valuePath, thingId, timePath, reason.tag);
+            }
             return eventTime;
         }
 
@@ -532,17 +548,20 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
      * {@code timeseries_ingest_time_fallback} with the {@code reason} tag.
      */
     private enum TimeFallback {
-        UNCHANGED("unchanged"),
-        MISSING("missing"),
-        INVALID("invalid"),
-        FUTURE("future"),
-        PAST("past");
+        UNCHANGED("unchanged", false),
+        MISSING("missing", false),
+        INVALID("invalid", true),
+        FUTURE("future", true),
+        PAST("past", true);
 
         private final String tag;
+        // A time the event wrote but that cannot be used, as opposed to no time written.
+        private final boolean rejected;
         private final Counter counter;
 
-        TimeFallback(final String tag) {
+        TimeFallback(final String tag, final boolean rejected) {
             this.tag = tag;
+            this.rejected = rejected;
             counter = DittoMetrics.counter("timeseries_ingest_time_fallback").tag("reason", tag);
         }
     }

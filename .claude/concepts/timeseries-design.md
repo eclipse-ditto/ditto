@@ -469,7 +469,9 @@ event with the Thing snapshot to `TimeseriesIngestPublisher` (one per things nod
 1. resolves the Thing's WoT model and the annotated leaves of the changed paths (`ResolvedLeafCache`,
    `WotLeafResolver`), dropping tags that break the tag rules (`TagRules`, section 4.2);
 2. builds one `TimeseriesDataPoint` per annotated leaf, with the measurement time from the annotation's `time` field
-   (older than `max-measurement-age` → event time), the resolved tags and the requested retention;
+   (missing, invalid, in the future or older than `max-measurement-age` → event time, the Thing's `_modified`; a
+   rejected time is logged at WARN at most once per Thing, property and reason in 10 minutes), the resolved tags and
+   the requested retention;
 3. asks the Timeseries shard region with `IngestDataPoints` (5 s ask timeout) and retries an unacknowledged batch
    with backoff (`ingest-retry`, capped number of pending retries, `timeseries_ingest_dropped` on give-up).
 
