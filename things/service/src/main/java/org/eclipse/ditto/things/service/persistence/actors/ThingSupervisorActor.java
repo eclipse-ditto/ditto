@@ -111,6 +111,11 @@ public final class ThingSupervisorActor extends AbstractPersistenceSupervisor<Th
     private final SupervisorLiveChannelDispatching liveChannelDispatching;
     private final SupervisorSmartChannelDispatching smartChannelDispatching;
 
+    /**
+     * The policy created by the enforcer for the CreateThing currently being processed, used to roll back that policy
+     * if the creation of the Thing fails. Reset whenever processing of a twin signal starts, so that a rollback can
+     * only ever delete a policy created for the very same CreateThing (twin signals are processed one after another).
+     */
     @Nullable
     private ThingPolicyCreated policyCreatedEvent;
 
@@ -458,6 +463,13 @@ public final class ThingSupervisorActor extends AbstractPersistenceSupervisor<Th
     protected DittoRuntimeExceptionBuilder<?> getUnavailableExceptionBuilder(@Nullable final ThingId entityId) {
         return ThingUnavailableException.newBuilder(
                 Objects.requireNonNullElseGet(entityId, () -> ThingId.of("UNKNOWN:ID")));
+    }
+
+    @Override
+    protected void becomeTwinSignalProcessingAwaiting() {
+        // a policy created for a previous (already completed) CreateThing must never be rolled back:
+        policyCreatedEvent = null;
+        super.becomeTwinSignalProcessingAwaiting();
     }
 
     @Override
