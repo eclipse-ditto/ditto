@@ -380,7 +380,7 @@ function createFilterOptions(thing?: any): Term[] {
     ['features', 'attributes'].forEach((part) => {
       if (thing[part]) {
         Object.keys(thing[part]).forEach((name) => {
-          result.push(new Term(FilterType.PROP_LIKE, `/${part}/${name}`, '_context.path', 'Path'));
+          result.push(new Term(FilterType.PROP_PATH, `/${part}/${name}`, '_context.path', 'Path'));
         });
       }
     });

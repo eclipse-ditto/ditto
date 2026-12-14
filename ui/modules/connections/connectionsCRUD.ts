@@ -147,6 +147,9 @@ function onCreateConnectionClick() {
 }
 
 function onConnectionTemplatesClick(event) {
+  if (!event.target?.classList.contains('dropdown-item')) {
+    return;
+  }
   dom.inputConnectionTemplate.value = event.target.textContent;
   const newConnection = JSON.parse(JSON.stringify(connectionTemplates[dom.inputConnectionTemplate.value]));
   setConnection(newConnection);
