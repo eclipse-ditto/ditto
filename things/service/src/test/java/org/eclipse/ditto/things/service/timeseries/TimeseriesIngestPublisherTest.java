@@ -143,9 +143,9 @@ public final class TimeseriesIngestPublisherTest {
     public void tagPlaceholdersAreResolvedAgainstThing() {
         new TestKit(actorSystem) {{
             final TestProbe shardProbe = new TestProbe(actorSystem);
-            // "building" is a placeholder into the Thing's attributes; "env" is a constant.
+            // "attributes/building" is a placeholder into the Thing's attributes; "env" is a constant.
             final WotThingModelResolver resolver = resolverWith(annotatedSubmodel("ALL", Map.of(
-                    "building", "{{ thing-json:attributes/building }}",
+                    "attributes/building", "{{ thing-json:attributes/building }}",
                     "env", "prod")));
 
             final ActorRef publisher = actorSystem.actorOf(
@@ -158,7 +158,7 @@ public final class TimeseriesIngestPublisherTest {
             shardProbe.reply(IngestDataPointsResponse.of(THING_ID, command.getDittoHeaders()));
 
             assertThat(command.getDataPoints().get(0).getTags())
-                    .containsEntry("building", JsonValue.of("A"))
+                    .containsEntry("attributes/building", JsonValue.of("A"))
                     .containsEntry("env", JsonValue.of("prod"));
         }};
     }
@@ -168,11 +168,12 @@ public final class TimeseriesIngestPublisherTest {
         new TestKit(actorSystem) {{
             final TestProbe shardProbe = new TestProbe(actorSystem);
             final WotThingModelResolver resolver = resolverWith(annotatedSubmodel("ALL", Map.of(
-                    "floor", "{{ thing-json:attributes/floor }}",
-                    "label", "floor-{{ thing-json:attributes/floor }}",
+                    "attributes/floor", "{{ thing-json:attributes/floor }}",
+                    "attributes/level", "level-{{ thing-json:attributes/level }}",
                     "env", "2")));
             final Thing thing = thingWithDefinitionAndAttributes()
-                    .setAttribute(JsonPointer.of("floor"), JsonValue.of(2));
+                    .setAttribute(JsonPointer.of("floor"), JsonValue.of(2))
+                    .setAttribute(JsonPointer.of("level"), JsonValue.of(2));
 
             final ActorRef publisher = actorSystem.actorOf(
                     TimeseriesIngestPublisher.props(shardProbe.ref(), resolver, INGEST_CONFIG, Duration.ofSeconds(2)));
@@ -184,8 +185,8 @@ public final class TimeseriesIngestPublisherTest {
             shardProbe.reply(IngestDataPointsResponse.of(THING_ID, command.getDittoHeaders()));
 
             assertThat(command.getDataPoints().get(0).getTags())
-                    .containsEntry("floor", JsonValue.of(2))
-                    .containsEntry("label", JsonValue.of("floor-2"))
+                    .containsEntry("attributes/floor", JsonValue.of(2))
+                    .containsEntry("attributes/level", JsonValue.of("level-2"))
                     .containsEntry("env", JsonValue.of("2"));
         }};
     }
@@ -195,9 +196,9 @@ public final class TimeseriesIngestPublisherTest {
         new TestKit(actorSystem) {{
             final TestProbe shardProbe = new TestProbe(actorSystem);
             final WotThingModelResolver resolver = resolverWith(annotatedSubmodel("ALL", Map.of(
-                    "building", "{{ thing-json:attributes/building }}",
-                    "revision", "{{ thing-json:_revision }}",
-                    "source", "{{ thing-json:_metadata/attributes/building/source }}")));
+                    "attributes/building", "{{ thing-json:attributes/building }}",
+                    "_revision", "{{ thing-json:_revision }}",
+                    "_metadata/attributes/building/source", "{{ thing-json:_metadata/attributes/building/source }}")));
             final Thing thing = thingWithDefinitionAndAttributes().toBuilder()
                     .setRevision(7L)
                     .setMetadata(ThingsModelFactory.newMetadataBuilder()
@@ -215,8 +216,8 @@ public final class TimeseriesIngestPublisherTest {
             shardProbe.reply(IngestDataPointsResponse.of(THING_ID, command.getDittoHeaders()));
 
             assertThat(command.getDataPoints().get(0).getTags())
-                    .containsOnlyKeys("building")
-                    .containsEntry("building", JsonValue.of("A"));
+                    .containsOnlyKeys("attributes/building")
+                    .containsEntry("attributes/building", JsonValue.of("A"));
         }};
     }
 
@@ -224,10 +225,10 @@ public final class TimeseriesIngestPublisherTest {
     public void unresolvableTagPlaceholderIsDroppedNotStoredEmpty() {
         new TestKit(actorSystem) {{
             final TestProbe shardProbe = new TestProbe(actorSystem);
-            // "floor" points to an attribute the Thing does not have -> that tag is dropped for the
+            // "attributes/floor" points to an attribute the Thing does not have -> that tag is dropped for the
             // point (not stored empty, not failing ingestion); the constant "env" survives.
             final WotThingModelResolver resolver = resolverWith(annotatedSubmodel("ALL", Map.of(
-                    "floor", "{{ thing-json:attributes/floor }}",
+                    "attributes/floor", "{{ thing-json:attributes/floor }}",
                     "env", "prod")));
 
             final ActorRef publisher = actorSystem.actorOf(
@@ -241,8 +242,95 @@ public final class TimeseriesIngestPublisherTest {
 
             assertThat(command.getDataPoints().get(0).getTags())
                     .containsEntry("env", JsonValue.of("prod"))
-                    .doesNotContainKey("floor");
+                    .doesNotContainKey("attributes/floor");
         }};
+    }
+
+    @Test
+    public void tagsAreRecordedOnlyWithTheFieldTheirKeyNames() {
+        new TestKit(actorSystem) {{
+            final TestProbe shardProbe = new TestProbe(actorSystem);
+            final WotThingModelResolver resolver = resolverWith(annotatedSubmodel("ALL", Map.of(
+                    "attributes/note", "source: thing-json:attributes/building",
+                    "attributes/floor", "{{ thing-json:attributes/floor | fn:default('thing-json:attributes/x') }}",
+                    "attributes/my room", "{{ thing-json:attributes/my room }}",
+                    "attributes/level",
+                    "{{ thing-json:attributes/level | fn:default(thing-json:attributes/building) }}",
+                    "attributes/public", "{{ thing-json:attributes/building }}")));
+            final Thing thing = thingWithDefinitionAndAttributes()
+                    .setAttribute(JsonPointer.of("my room"), JsonValue.of(3));
+
+            final ActorRef publisher = actorSystem.actorOf(
+                    TimeseriesIngestPublisher.props(shardProbe.ref(), resolver, INGEST_CONFIG, Duration.ofSeconds(2)));
+
+            publisher.tell(new TimeseriesIngestPublisher.IngestRequest(
+                    sampleEvent(JsonValue.of(21.5)), thing), getRef());
+
+            final IngestDataPoints command = shardProbe.expectMsgClass(IngestDataPoints.class);
+            shardProbe.reply(IngestDataPointsResponse.of(THING_ID, command.getDittoHeaders()));
+
+            assertThat(command.getDataPoints()).hasSize(1);
+            assertThat(command.getDataPoints().get(0).getTags()).containsOnly(
+                    Map.entry("attributes/note", JsonValue.of("source: thing-json:attributes/building")),
+                    Map.entry("attributes/floor", JsonValue.of("thing-json:attributes/x")),
+                    Map.entry("attributes/my room", JsonValue.of(3)));
+        }};
+    }
+
+    @Test
+    public void aTagReadingAnotherFieldIsNotRecordedButThePointIs() {
+        new TestKit(actorSystem) {{
+            final TestProbe shardProbe = new TestProbe(actorSystem);
+            final WotThingModelResolver resolver = resolverWith(annotatedSubmodel("ALL", Map.of(
+                    "attributes/building", "{{ thing-json:attributes/building }}",
+                    "attributes/public", "{{ thing-json:attributes/building }}",
+                    "building", "{{ thing-json:attributes/building }}")));
+
+            final ActorRef publisher = actorSystem.actorOf(
+                    TimeseriesIngestPublisher.props(shardProbe.ref(), resolver, INGEST_CONFIG, Duration.ofSeconds(2)));
+
+            publisher.tell(new TimeseriesIngestPublisher.IngestRequest(
+                    sampleEvent(JsonValue.of(21.5)), thingWithDefinitionAndAttributes()), getRef());
+
+            final IngestDataPoints command = shardProbe.expectMsgClass(IngestDataPoints.class);
+            shardProbe.reply(IngestDataPointsResponse.of(THING_ID, command.getDittoHeaders()));
+
+            assertThat(command.getDataPoints()).hasSize(1);
+            assertThat(command.getDataPoints().get(0).getTags())
+                    .containsOnly(Map.entry("attributes/building", JsonValue.of("A")));
+        }};
+    }
+
+    @Test
+    public void ingestIntervalOfTheAnnotationTravelsWithTheBatch() {
+        final IngestDataPoints command = ingest(annotatedSubmodel("6h", Map.of()),
+                sampleEvent(JsonValue.of(21.5)), thingWithDefinition());
+
+        assertThat(command.getDataPoints()).hasSize(1);
+        assertThat(command.getIngestIntervals())
+                .containsExactly(Map.entry(JsonPointer.of("/features/env/properties/temperature"),
+                        Duration.ofHours(6)));
+    }
+
+    @Test
+    public void retentionOfTheAnnotationTravelsWithTheBatch() {
+        final IngestDataPoints command = ingest(submodelWithAnnotation(JsonFactory.newObjectBuilder()
+                        .set("ingest", "6h")
+                        .set("retention", "3650d")
+                        .build()),
+                sampleEvent(JsonValue.of(21.5)), thingWithDefinition());
+
+        assertThat(command.getRetentions())
+                .containsExactly(Map.entry(JsonPointer.of("/features/env/properties/temperature"),
+                        Duration.ofDays(3650)));
+    }
+
+    @Test
+    public void ingestAllSendsNoIngestInterval() {
+        final IngestDataPoints command = ingest(annotatedSubmodel("ALL", Map.of()),
+                sampleEvent(JsonValue.of(21.5)), thingWithDefinition());
+
+        assertThat(command.getIngestIntervals()).isEmpty();
     }
 
     @Test
@@ -1052,13 +1140,16 @@ public final class TimeseriesIngestPublisherTest {
     private static ThingModel annotatedSubmodel(final String ingestMode, final Map<String, String> tags) {
         final JsonObject tagsJson = tags.entrySet().stream()
                 .reduce(JsonFactory.newObjectBuilder(),
-                        (b, e) -> b.set(e.getKey(), e.getValue()),
+                        (b, e) -> b.set(JsonFactory.newKey(e.getKey()), e.getValue()),
                         (a, b) -> a)
                 .build();
-        final JsonObject annotation = JsonFactory.newObjectBuilder()
+        return submodelWithAnnotation(JsonFactory.newObjectBuilder()
                 .set("ingest", ingestMode)
                 .set("tags", tagsJson)
-                .build();
+                .build());
+    }
+
+    private static ThingModel submodelWithAnnotation(final JsonObject annotation) {
         final JsonObject propertyJson = JsonFactory.newObjectBuilder()
                 .set("type", "number")
                 .set("unit", "Cel")

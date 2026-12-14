@@ -14,6 +14,7 @@ package org.eclipse.ditto.timeseries.model;
 
 import static org.eclipse.ditto.base.model.common.ConditionChecker.checkNotNull;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import javax.annotation.Nullable;
@@ -30,6 +32,7 @@ import javax.annotation.concurrent.Immutable;
 import org.eclipse.ditto.base.model.exceptions.DittoJsonException;
 import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonField;
+import org.eclipse.ditto.json.JsonFieldDefinition;
 import org.eclipse.ditto.json.JsonKey;
 import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.json.JsonObjectBuilder;
@@ -48,49 +51,106 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
     private static final String ATTRIBUTES = "attributes";
     private static final String FEATURES = "features";
     private static final String PROPERTIES = "properties";
+    private static final Pattern DURATION = Pattern.compile("([1-9][0-9]{0,8})([smhd])");
 
     private final Ingest ingest;
+    @Nullable private final Duration ingestInterval;
+    @Nullable private final Duration retention;
     private final Map<String, String> tags;
     @Nullable private final String time;
 
-    private ImmutableWotTimeseriesAnnotation(final Ingest ingest, final Map<String, String> tags,
-            @Nullable final String time) {
+    private ImmutableWotTimeseriesAnnotation(final Ingest ingest, @Nullable final Duration ingestInterval,
+            @Nullable final Duration retention, final Map<String, String> tags, @Nullable final String time) {
         this.ingest = ingest;
+        this.ingestInterval = ingestInterval;
+        this.retention = retention;
         this.tags = tags;
         this.time = time;
     }
 
-    static WotTimeseriesAnnotation of(final Ingest ingest, final Map<String, String> tags,
-            @Nullable final String time) {
+    static WotTimeseriesAnnotation of(final Ingest ingest, @Nullable final Duration ingestInterval,
+            @Nullable final Duration retention, final Map<String, String> tags, @Nullable final String time) {
         checkNotNull(ingest, "ingest");
         checkNotNull(tags, "tags");
+        checkWholePositiveSeconds("ingest interval", ingestInterval);
+        checkWholePositiveSeconds("retention", retention);
+        if (ingestInterval != null && ingest != Ingest.ALL) {
+            throw new IllegalArgumentException("An ingest interval requires ingest <ALL> but was <" + ingest + ">.");
+        }
         return new ImmutableWotTimeseriesAnnotation(
                 ingest,
+                ingestInterval,
+                retention,
                 Collections.unmodifiableMap(new LinkedHashMap<>(tags)),
                 time == null ? null : checkTime(JsonValue.of(time)));
+    }
+
+    private static void checkWholePositiveSeconds(final String name, @Nullable final Duration duration) {
+        if (duration != null && (duration.isNegative() || duration.isZero() || duration.getNano() != 0)) {
+            throw new IllegalArgumentException("The " + name + " <" + duration +
+                    "> is not a positive number of whole seconds.");
+        }
     }
 
     static WotTimeseriesAnnotation fromJson(final JsonObject jsonObject) {
         checkNotNull(jsonObject, "jsonObject");
 
         final String rawIngest = jsonObject.getValueOrThrow(JsonFields.INGEST);
-        final Ingest ingest = Ingest.forName(rawIngest)
-                .orElseThrow(() -> new DittoJsonException(JsonParseException.newBuilder()
-                        .message("Field <" + JsonFields.INGEST.getPointer() +
-                                "> has an unknown value: <" + rawIngest + ">.")
-                        .description("Expected one of: ALL, NONE.")
-                        .build()));
+        final Optional<Ingest> namedIngest = Ingest.forName(rawIngest);
+        final Duration ingestInterval = namedIngest.isPresent() ? null : parseDuration(JsonFields.INGEST, rawIngest,
+                "Expected ALL, NONE or an interval: a positive whole number followed by s, m, h or d, e.g. \"6h\".");
+        final Ingest ingest = namedIngest.orElse(Ingest.ALL);
 
         final Map<String, String> tags = jsonObject.getValue(JsonFields.TAGS)
                 .map(ImmutableWotTimeseriesAnnotation::tagsFromJson)
                 .orElseGet(Collections::emptyMap);
+
+        final Duration retention = jsonObject.getValue(JsonFields.RETENTION.getPointer())
+                .map(value -> value.isString() ? value.asString() : value.toString())
+                .map(raw -> parseDuration(JsonFields.RETENTION, raw,
+                        "Expected a positive whole number followed by s, m, h or d, e.g. \"3650d\"."))
+                .orElse(null);
 
         final String time = jsonObject.getValue(JsonFields.TIME.getPointer())
                 .map(ImmutableWotTimeseriesAnnotation::checkTime)
                 .orElse(null);
 
         return new ImmutableWotTimeseriesAnnotation(
-                ingest, Collections.unmodifiableMap(new LinkedHashMap<>(tags)), time);
+                ingest, ingestInterval, retention, Collections.unmodifiableMap(new LinkedHashMap<>(tags)), time);
+    }
+
+    private static Duration parseDuration(final JsonFieldDefinition<String> field, final String raw,
+            final String description) {
+        final Matcher matcher = DURATION.matcher(raw);
+        if (!matcher.matches()) {
+            throw new DittoJsonException(JsonParseException.newBuilder()
+                    .message("Field <" + field.getPointer() + "> has an invalid value: <" + raw + ">.")
+                    .description(description)
+                    .build());
+        }
+        final long amount = Long.parseLong(matcher.group(1));
+        switch (matcher.group(2)) {
+            case "s":
+                return Duration.ofSeconds(amount);
+            case "m":
+                return Duration.ofMinutes(amount);
+            case "h":
+                return Duration.ofHours(amount);
+            default:
+                return Duration.ofDays(amount);
+        }
+    }
+
+    private static String formatDuration(final Duration duration) {
+        final long seconds = duration.getSeconds();
+        if (seconds % 86_400 == 0) {
+            return seconds / 86_400 + "d";
+        } else if (seconds % 3_600 == 0) {
+            return seconds / 3_600 + "h";
+        } else if (seconds % 60 == 0) {
+            return seconds / 60 + "m";
+        }
+        return seconds + "s";
     }
 
     static Optional<WotTimeseriesAnnotation> findInProperty(final JsonObject propertySchema,
@@ -170,6 +230,16 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
     }
 
     @Override
+    public Optional<Duration> getIngestInterval() {
+        return Optional.ofNullable(ingestInterval);
+    }
+
+    @Override
+    public Optional<Duration> getRetention() {
+        return Optional.ofNullable(retention);
+    }
+
+    @Override
     public Map<String, String> getTags() {
         return tags;
     }
@@ -214,7 +284,7 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
     @Override
     public JsonObject toJson() {
         final JsonObjectBuilder builder = JsonFactory.newObjectBuilder()
-                .set(JsonFields.INGEST, ingest.getName());
+                .set(JsonFields.INGEST, ingestInterval != null ? formatDuration(ingestInterval) : ingest.getName());
 
         if (!tags.isEmpty()) {
             final JsonObjectBuilder tagsBuilder = JsonFactory.newObjectBuilder();
@@ -222,6 +292,9 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
                 tagsBuilder.set(JsonKey.of(entry.getKey()), entry.getValue());
             }
             builder.set(JsonFields.TAGS, tagsBuilder.build());
+        }
+        if (retention != null) {
+            builder.set(JsonFields.RETENTION, formatDuration(retention));
         }
         if (time != null) {
             builder.set(JsonFields.TIME, time);
@@ -239,18 +312,22 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
             return false;
         }
         final ImmutableWotTimeseriesAnnotation that = (ImmutableWotTimeseriesAnnotation) o;
-        return ingest == that.ingest && Objects.equals(tags, that.tags) && Objects.equals(time, that.time);
+        return ingest == that.ingest && Objects.equals(ingestInterval, that.ingestInterval) &&
+                Objects.equals(retention, that.retention) && Objects.equals(tags, that.tags) &&
+                Objects.equals(time, that.time);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(ingest, tags, time);
+        return Objects.hash(ingest, ingestInterval, retention, tags, time);
     }
 
     @Override
     public String toString() {
         return getClass().getSimpleName() + " [" +
                 "ingest=" + ingest +
+                ", ingestInterval=" + ingestInterval +
+                ", retention=" + retention +
                 ", tags=" + tags +
                 ", time=" + time +
                 "]";

@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -248,9 +249,10 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
                 .thenCompose(tm -> wotResolver.resolveThingModelSubmodels(tm, headers))
                 .thenApplyAsync(submodels -> buildDataPointsOrDrop(thingId, leaves, thing, previousThing, submodels,
                         event, leafCache, maxAge), dispatcher)
-                .thenAccept(dataPoints -> {
-                    if (!dataPoints.isEmpty()) {
-                        self.tell(IngestDataPoints.of(thingId, dataPoints, headers), self);
+                .thenAccept(batch -> {
+                    if (!batch.dataPoints().isEmpty()) {
+                        self.tell(IngestDataPoints.of(thingId, batch.dataPoints(), batch.ingestIntervals(),
+                                batch.retentions(), headers), self);
                     }
                 })
                 .exceptionally(throwable -> {
@@ -351,7 +353,7 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
         return IRI.of(def.toString());
     }
 
-    private static List<TimeseriesDataPoint> buildDataPointsOrDrop(final ThingId thingId,
+    private static Batch buildDataPointsOrDrop(final ThingId thingId,
             final List<PropertyLeaf> leaves,
             final Thing thing,
             @Nullable final Thing previousThing,
@@ -367,11 +369,11 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
             DROPPED_BATCHES.increment();
             LOGGER.warn("Dropping timeseries data points of thing <{}> for event <{}>: {}",
                     thingId, event.getType(), e.toString());
-            return List.of();
+            return new Batch(List.of(), Map.of(), Map.of());
         }
     }
 
-    private static List<TimeseriesDataPoint> buildDataPoints(final ThingId thingId,
+    private static Batch buildDataPoints(final ThingId thingId,
             final List<PropertyLeaf> leaves,
             final Thing thing,
             @Nullable final Thing previousThing,
@@ -385,6 +387,8 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
                 eventTime.minus(maxMeasurementAge), previousThing);
         final long revision = event.getRevision();
         final List<TimeseriesDataPoint> dataPoints = new ArrayList<>();
+        final Map<JsonPointer, Duration> ingestIntervals = new HashMap<>();
+        final Map<JsonPointer, Duration> retentions = new HashMap<>();
 
         // Resolve tag placeholders (e.g. "{{ thing-json:attributes/building }}") against the
         // post-event Thing once per event — all leaves of one event share the same Thing snapshot.
@@ -418,11 +422,13 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
                 continue;
             }
             final Map<String, JsonValue> resolvedTags =
-                    resolveTags(annotation.getTags(), tagResolver, thing);
+                    resolveTags(resolved.get().tags(), tagResolver, thing);
             dataPoints.add(TimeseriesDataPoint.of(thingId, thingPath, timestamp.get(), leaf.value(), revision,
                     resolvedTags, resolved.get().unit()));
+            annotation.getIngestInterval().ifPresent(interval -> ingestIntervals.put(thingPath, interval));
+            annotation.getRetention().ifPresent(retention -> retentions.put(thingPath, retention));
         }
-        return dataPoints;
+        return new Batch(dataPoints, ingestIntervals, retentions);
     }
 
     /**
@@ -562,8 +568,17 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
                 resolved.put(entry.getKey(), JsonValue.of(expression));
                 continue;
             }
+            final Optional<JsonPointer> field = TagRules.fieldOf(entry.getKey());
+            if (field.isEmpty()) {
+                continue;
+            }
             try {
-                resolver.get().resolve(expression).ifPresent(value -> resolved.put(entry.getKey(), value));
+                resolver.get().resolve(expression, field.get())
+                        .ifPresent(value -> resolved.put(entry.getKey(), value));
+            } catch (final TagExpressionResolver.OtherFieldException e) {
+                TagRules.TAGS_SKIPPED.increment();
+                LOGGER.debug("Not recording timeseries tag <{}> for thing <{}>: {}",
+                        entry.getKey(), thing.getEntityId().orElse(null), e.getMessage());
             } catch (final RuntimeException e) {
                 // Malformed/unknown placeholder in the model — drop this tag, never break ingest.
                 LOGGER.debug("Dropping timeseries tag <{}> for thing <{}>: {}",
@@ -610,6 +625,9 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
             this(event, thing, null);
         }
     }
+
+    private record Batch(List<TimeseriesDataPoint> dataPoints, Map<JsonPointer, Duration> ingestIntervals,
+            Map<JsonPointer, Duration> retentions) {}
 
     /** Self-message scheduling a retry on the actor thread so it doesn't race the next message. */
     private record RetrySend(IngestDataPoints command, int attempt) {}

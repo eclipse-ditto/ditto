@@ -12,6 +12,7 @@
  */
 package org.eclipse.ditto.timeseries.model;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 
@@ -61,7 +62,7 @@ public interface WotTimeseriesAnnotation extends Jsonifiable<JsonObject> {
      * @throws NullPointerException if any argument is {@code null}.
      */
     static WotTimeseriesAnnotation of(final Ingest ingest, final Map<String, String> tags) {
-        return ImmutableWotTimeseriesAnnotation.of(ingest, tags, null);
+        return ImmutableWotTimeseriesAnnotation.of(ingest, null, null, tags, null);
     }
 
     /**
@@ -77,7 +78,29 @@ public interface WotTimeseriesAnnotation extends Jsonifiable<JsonObject> {
      */
     static WotTimeseriesAnnotation of(final Ingest ingest, final Map<String, String> tags,
             @Nullable final String time) {
-        return ImmutableWotTimeseriesAnnotation.of(ingest, tags, time);
+        return ImmutableWotTimeseriesAnnotation.of(ingest, null, null, tags, time);
+    }
+
+    /**
+     * Returns a new {@code WotTimeseriesAnnotation}.
+     *
+     * @param ingest the ingestion mode.
+     * @param ingestInterval the interval, see {@link #getIngestInterval()}, or {@code null} to store every value.
+     * Only allowed with {@link Ingest#ALL}.
+     * @param retention how long the data points are kept, see {@link #getRetention()}, or {@code null} for the
+     * retention of the namespace.
+     * @param tags the declared tag map. Must not be {@code null}; may be empty.
+     * @param time the path of the field holding the measurement time, see {@link #getTime()}, or {@code null} to
+     * timestamp data points with the time of the event.
+     * @return the new annotation.
+     * @throws NullPointerException if {@code ingest} or {@code tags} is {@code null}.
+     * @throws IllegalArgumentException if {@code ingestInterval} or {@code retention} is not a positive number of
+     * whole seconds, or {@code ingestInterval} is given with {@link Ingest#NONE}.
+     * @throws org.eclipse.ditto.base.model.exceptions.DittoJsonException if {@code time} is no valid path.
+     */
+    static WotTimeseriesAnnotation of(final Ingest ingest, @Nullable final Duration ingestInterval,
+            @Nullable final Duration retention, final Map<String, String> tags, @Nullable final String time) {
+        return ImmutableWotTimeseriesAnnotation.of(ingest, ingestInterval, retention, tags, time);
     }
 
     /**
@@ -88,8 +111,8 @@ public interface WotTimeseriesAnnotation extends Jsonifiable<JsonObject> {
      * @return the parsed annotation.
      * @throws NullPointerException if {@code jsonObject} is {@code null}.
      * @throws org.eclipse.ditto.json.JsonMissingFieldException if {@code ingest} is missing.
-     * @throws org.eclipse.ditto.json.JsonParseException if {@code ingest} has an unknown value, a tag value is not a
-     * JSON string, or {@code time} is no valid path.
+     * @throws org.eclipse.ditto.json.JsonParseException if {@code ingest} is neither {@code ALL}, {@code NONE} nor an
+     * interval such as {@code 6h}, a tag value is not a JSON string, or {@code time} is no valid path.
      */
     static WotTimeseriesAnnotation fromJson(final JsonObject jsonObject) {
         return ImmutableWotTimeseriesAnnotation.fromJson(jsonObject);
@@ -125,9 +148,23 @@ public interface WotTimeseriesAnnotation extends Jsonifiable<JsonObject> {
     }
 
     /**
-     * @return the ingestion mode declared by this annotation.
+     * @return the ingestion mode declared by this annotation; {@link Ingest#ALL} when {@code ingest} declares an
+     * interval.
      */
     Ingest getIngest();
+
+    /**
+     * @return the interval declared as {@code ingest}, e.g. {@code 6h}: of all values whose time falls into one
+     * window of this length, aligned like the buckets of a read with that step in UTC, only the first stored one is
+     * kept. Empty when every value is stored.
+     */
+    Optional<Duration> getIngestInterval();
+
+    /**
+     * @return how long the data points of the property are kept, e.g. {@code 3650d}; empty to keep them as long as
+     * the retention of their namespace. The storage may round it up to one of its retention tiers.
+     */
+    Optional<Duration> getRetention();
 
     /**
      * @return the declared tag map, keyed by tag name. Always non-null; may be empty. The returned
@@ -176,7 +213,7 @@ public interface WotTimeseriesAnnotation extends Jsonifiable<JsonObject> {
     final class JsonFields {
 
         /**
-         * The ingest-mode token (e.g. {@code "ALL"}).
+         * The ingest-mode token ({@code "ALL"}, {@code "NONE"}) or an interval such as {@code "6h"}.
          */
         public static final JsonFieldDefinition<String> INGEST =
                 JsonFactory.newStringFieldDefinition("ingest", FieldType.REGULAR, JsonSchemaVersion.V_2);
@@ -186,6 +223,13 @@ public interface WotTimeseriesAnnotation extends Jsonifiable<JsonObject> {
          */
         public static final JsonFieldDefinition<JsonObject> TAGS =
                 JsonFactory.newJsonObjectFieldDefinition("tags", FieldType.REGULAR, JsonSchemaVersion.V_2);
+
+        /**
+         * How long the data points are kept, see {@link #getRetention()}. Optional; absent means the retention of
+         * the namespace.
+         */
+        public static final JsonFieldDefinition<String> RETENTION =
+                JsonFactory.newStringFieldDefinition("retention", FieldType.REGULAR, JsonSchemaVersion.V_2);
 
         /**
          * The path of the field holding the measurement time, see {@link #getTime()}.

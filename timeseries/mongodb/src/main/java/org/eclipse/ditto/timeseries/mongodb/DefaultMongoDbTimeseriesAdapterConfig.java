@@ -29,6 +29,7 @@ import javax.annotation.concurrent.Immutable;
 import org.eclipse.ditto.internal.utils.config.DittoConfigError;
 import org.eclipse.ditto.internal.utils.persistence.mongo.config.MongoDbConfig;
 import org.eclipse.ditto.timeseries.api.Capabilities;
+import org.eclipse.ditto.timeseries.api.RetentionTiers;
 import org.eclipse.ditto.timeseries.model.Aggregation;
 import org.eclipse.ditto.timeseries.model.FillStrategy;
 
@@ -120,6 +121,7 @@ public final class DefaultMongoDbTimeseriesAdapterConfig implements MongoDbTimes
     private final Granularity granularity;
     @Nullable private final Duration retention;
     private final Map<String, Duration> retentionOverrides;
+    private final RetentionTiers retentionTiers;
     private final int maxQueryResultSize;
     private final Duration queryTimeout;
     private final Capabilities capabilities;
@@ -129,6 +131,7 @@ public final class DefaultMongoDbTimeseriesAdapterConfig implements MongoDbTimes
             final Granularity granularity,
             @Nullable final Duration retention,
             final Map<String, Duration> retentionOverrides,
+            final RetentionTiers retentionTiers,
             final int maxQueryResultSize,
             final Duration queryTimeout,
             final Capabilities capabilities) {
@@ -138,6 +141,7 @@ public final class DefaultMongoDbTimeseriesAdapterConfig implements MongoDbTimes
         this.granularity = granularity;
         this.retention = retention;
         this.retentionOverrides = Map.copyOf(retentionOverrides);
+        this.retentionTiers = retentionTiers;
         this.maxQueryResultSize = maxQueryResultSize;
         this.queryTimeout = queryTimeout;
         this.capabilities = capabilities;
@@ -162,6 +166,7 @@ public final class DefaultMongoDbTimeseriesAdapterConfig implements MongoDbTimes
                 checkNotNull(granularity, "granularity"),
                 null,
                 Map.of(),
+                RetentionTiers.disabled(),
                 DEFAULT_MAX_QUERY_RESULT_SIZE,
                 DEFAULT_QUERY_TIMEOUT,
                 DEFAULT_CAPABILITIES);
@@ -189,6 +194,7 @@ public final class DefaultMongoDbTimeseriesAdapterConfig implements MongoDbTimes
                 checkNotNull(granularity, "granularity"),
                 retention,
                 Map.of(),
+                RetentionTiers.disabled(),
                 DEFAULT_MAX_QUERY_RESULT_SIZE,
                 DEFAULT_QUERY_TIMEOUT,
                 DEFAULT_CAPABILITIES);
@@ -208,8 +214,25 @@ public final class DefaultMongoDbTimeseriesAdapterConfig implements MongoDbTimes
     public static DefaultMongoDbTimeseriesAdapterConfig of(final MongoDbConfig mongoDbConfig,
             final Config adapterConfig) {
 
+        return of(mongoDbConfig, adapterConfig, RetentionTiers.disabled());
+    }
+
+    /**
+     * Loads the config like {@link #of(MongoDbConfig, Config)}, with the tiers of per-property retention.
+     *
+     * @param mongoDbConfig the shared Ditto MongoDB connection config.
+     * @param adapterConfig the {@code mongodb} sub-tree of {@code ditto.timeseries.adapter}.
+     * @param retentionTiers the tiers of per-property retention, configured for every adapter.
+     * @return the loaded config.
+     * @throws NullPointerException if any argument is {@code null}.
+     * @throws DittoConfigError if the adapter config is invalid.
+     */
+    public static DefaultMongoDbTimeseriesAdapterConfig of(final MongoDbConfig mongoDbConfig,
+            final Config adapterConfig, final RetentionTiers retentionTiers) {
+
         checkNotNull(mongoDbConfig, "mongoDbConfig");
         checkNotNull(adapterConfig, "adapterConfig");
+        checkNotNull(retentionTiers, "retentionTiers");
 
         final String collectionPrefix =
                 stringOrDefault(adapterConfig, KEY_COLLECTION_PREFIX, DEFAULT_COLLECTION_PREFIX);
@@ -236,7 +259,7 @@ public final class DefaultMongoDbTimeseriesAdapterConfig implements MongoDbTimes
         }
 
         return new DefaultMongoDbTimeseriesAdapterConfig(mongoDbConfig, collectionPrefix,
-                granularity, retention, retentionOverrides, maxQueryResultSize, queryTimeout,
+                granularity, retention, retentionOverrides, retentionTiers, maxQueryResultSize, queryTimeout,
                 parseCapabilities(adapterConfig));
     }
 
@@ -389,6 +412,11 @@ public final class DefaultMongoDbTimeseriesAdapterConfig implements MongoDbTimes
     }
 
     @Override
+    public RetentionTiers getRetentionTiers() {
+        return retentionTiers;
+    }
+
+    @Override
     public int getMaxQueryResultSize() {
         return maxQueryResultSize;
     }
@@ -417,6 +445,7 @@ public final class DefaultMongoDbTimeseriesAdapterConfig implements MongoDbTimes
                 granularity == that.granularity &&
                 Objects.equals(retention, that.retention) &&
                 Objects.equals(retentionOverrides, that.retentionOverrides) &&
+                Objects.equals(retentionTiers, that.retentionTiers) &&
                 maxQueryResultSize == that.maxQueryResultSize &&
                 Objects.equals(queryTimeout, that.queryTimeout) &&
                 Objects.equals(capabilities, that.capabilities);
@@ -425,7 +454,7 @@ public final class DefaultMongoDbTimeseriesAdapterConfig implements MongoDbTimes
     @Override
     public int hashCode() {
         return Objects.hash(mongoDbConfig, collectionPrefix, granularity, retention,
-                retentionOverrides, maxQueryResultSize, queryTimeout, capabilities);
+                retentionOverrides, retentionTiers, maxQueryResultSize, queryTimeout, capabilities);
     }
 
     @Override
@@ -436,6 +465,7 @@ public final class DefaultMongoDbTimeseriesAdapterConfig implements MongoDbTimes
                 ", granularity=" + granularity +
                 ", retention=" + retention +
                 ", retentionOverrides=" + retentionOverrides +
+                ", retentionTiers=" + retentionTiers +
                 ", maxQueryResultSize=" + maxQueryResultSize +
                 ", queryTimeout=" + queryTimeout +
                 ", capabilities=" + capabilities +

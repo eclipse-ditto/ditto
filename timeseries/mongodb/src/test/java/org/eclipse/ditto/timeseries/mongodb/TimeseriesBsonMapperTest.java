@@ -79,6 +79,21 @@ public final class TimeseriesBsonMapperTest {
     }
 
     @Test
+    public void metaCarriesTheRetentionLabelOnlyWhenGiven() {
+        final TimeseriesDataPoint point = dp(JsonValue.of(3.1), Collections.emptyMap(), null);
+
+        final Document labelled = (Document) TimeseriesBsonMapper.toDocument(point, "3650d")
+                .get(TimeseriesBsonMapper.FIELD_META);
+        final Document plain = (Document) TimeseriesBsonMapper.toDocument(point)
+                .get(TimeseriesBsonMapper.FIELD_META);
+
+        assertThat(labelled.getString(TimeseriesBsonMapper.META_RETENTION)).isEqualTo("3650d");
+        assertThat(plain.containsKey(TimeseriesBsonMapper.META_RETENTION)).isFalse();
+        assertThat(TimeseriesBsonMapper.toDataValue(TimeseriesBsonMapper.toDocument(point, "90d")))
+                .isEqualTo(TimeseriesBsonMapper.toDataValue(TimeseriesBsonMapper.toDocument(point)));
+    }
+
+    @Test
     public void metaOmitsTagsWhenEmpty() {
         final Document doc = TimeseriesBsonMapper.toDocument(
                 dp(JsonValue.of(0), Collections.emptyMap(), null));

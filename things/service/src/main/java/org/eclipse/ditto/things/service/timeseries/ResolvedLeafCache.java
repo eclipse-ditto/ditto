@@ -12,6 +12,8 @@
  */
 package org.eclipse.ditto.things.service.timeseries;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 
 import javax.annotation.concurrent.ThreadSafe;
@@ -31,8 +33,9 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 
 /**
  * Caches the {@code ditto:timeseries} annotation resolved for a property path of a submodel. A path whose
- * annotation cannot be parsed is cached as not ingested and counted in {@code timeseries_ingest_dropped}, so an invalid
- * model fails once per model version instead of on every event.
+ * annotation cannot be parsed is cached as not ingested and counted in {@code timeseries_ingest_dropped}, and a tag
+ * breaking {@link TagRules} is left out and counted in {@code timeseries_ingest_tags_skipped}, so an invalid model
+ * fails once per model version instead of on every event.
  */
 @ThreadSafe
 final class ResolvedLeafCache {
@@ -68,13 +71,28 @@ final class ResolvedLeafCache {
             final JsonPointer path) {
 
         try {
-            return WotLeafResolver.resolveLeaf(submodelTm, path);
+            return WotLeafResolver.resolveLeaf(submodelTm, path).map(leaf -> withRecordableTags(submodel, path, leaf));
         } catch (final RuntimeException e) {
             DROPPED.increment();
             LOGGER.warn("Not ingesting property <{}> of model <{}>: invalid ditto:timeseries annotation: {}",
                     path, submodel, e.getMessage());
             return Optional.empty();
         }
+    }
+
+    private static ResolvedLeaf withRecordableTags(final IRI submodel, final JsonPointer path,
+            final ResolvedLeaf leaf) {
+
+        final Map<String, String> recordable = new LinkedHashMap<>(leaf.tags().size());
+        leaf.tags().forEach((key, expression) -> TagRules.fieldOf(key).ifPresentOrElse(
+                field -> recordable.put(key, expression), () -> {
+                    TagRules.TAGS_SKIPPED.increment();
+                    LOGGER.warn("Not recording tag <{}> of property <{}> of model <{}>: the key is no thing path",
+                            key, path, submodel);
+                }));
+        return recordable.size() == leaf.tags().size()
+                ? leaf
+                : new ResolvedLeaf(leaf.annotation(), leaf.annotatedProperty(), leaf.unit(), recordable);
     }
 
     private record LeafKey(IRI submodel, JsonPointer path) {}

@@ -43,6 +43,7 @@ import org.eclipse.ditto.policies.enforcement.PolicyEnforcerProviderExtension;
 import org.eclipse.ditto.things.api.Permission;
 import org.eclipse.ditto.things.api.ThingsMessagingConstants;
 import org.eclipse.ditto.timeseries.api.HealthStatus;
+import org.eclipse.ditto.timeseries.api.RetentionTiers;
 import org.eclipse.ditto.timeseries.api.TimeseriesAdapter;
 import org.eclipse.ditto.timeseries.api.TimeseriesMessagingConstants;
 import org.eclipse.ditto.timeseries.service.handlers.TimeseriesAggregateActor;
@@ -111,7 +112,13 @@ public final class TimeseriesRootActor extends DittoRootActor {
         // while leaving the node in the cluster.
         final int maxVerifiedThings = resolveMaxVerifiedThings(rootConfig);
         final Duration shutdownTimeout = resolveShutdownTimeout(rootConfig);
+        final RetentionTiers retentionTiers = RetentionTiers.fromConfig(rootConfig);
         adapter = loadAdapter(getContext().getSystem(), rootConfig);
+        if (retentionTiers.isEnabled() && !adapter.supportsPropertyRetention()) {
+            log.warning("<{}> is configured, but the timeseries adapter <{}> does not support per-property " +
+                    "retention; every data point is kept as long as its namespace.", RetentionTiers.TIERS_CONFIG_PATH,
+                    adapter.getClass().getName());
+        }
 
         // Closes the adapter's connection pool at SIGTERM; without it the driver's threads are
         // interrupted mid-flight on every rolling restart.
@@ -149,7 +156,7 @@ public final class TimeseriesRootActor extends DittoRootActor {
         ShardRegionCreator.start(getContext().getSystem(),
                 TimeseriesMessagingConstants.SHARD_REGION,
                 TimeseriesIngestActor.props(adapter, thingsShardRegion, policyEnforcerProvider,
-                        simplifiedReadPermission, shutdownTimeout),
+                        simplifiedReadPermission, shutdownTimeout, retentionTiers),
                 numberOfShards,
                 TimeseriesMessagingConstants.CLUSTER_ROLE);
 
@@ -208,12 +215,27 @@ public final class TimeseriesRootActor extends DittoRootActor {
     }
 
     private void scheduleAdapterInitRetry(final AdapterInitFailed failed) {
+        if (causedByConfigError(failed.getCause())) {
+            log.error(failed.getCause(), "Timeseries adapter cannot work with this configuration; " +
+                    "terminating the actor system");
+            getContext().getSystem().terminate();
+            return;
+        }
         log.error(failed.getCause(), "Timeseries adapter initialisation failed; health: {}, retrying in {}",
                 adapter.getHealth(), initRetryDelay);
         getContext().getSystem().scheduler().scheduleOnce(initRetryDelay, getSelf(), RetryAdapterInit.INSTANCE,
                 getContext().getDispatcher(), getSelf());
         final Duration doubled = initRetryDelay.multipliedBy(2);
         initRetryDelay = doubled.compareTo(INIT_RETRY_MAX_DELAY) > 0 ? INIT_RETRY_MAX_DELAY : doubled;
+    }
+
+    static boolean causedByConfigError(@Nullable final Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof DittoConfigError) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

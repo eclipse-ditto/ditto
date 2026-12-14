@@ -16,6 +16,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import javax.annotation.Nullable;
+
 import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.json.JsonValue;
@@ -36,30 +38,33 @@ final class TagExpressionResolver {
 
     private static final Placeholder<JsonObject> THING_JSON = PlaceholderFactory.newThingJsonPlaceholder();
 
-    private final JsonObject thingJson;
     private final List<List<JsonValue>> lookups = new ArrayList<>();
     private final ExpressionResolver resolver;
+    @Nullable private JsonPointer field;
 
     TagExpressionResolver(final JsonObject thingJson) {
-        this.thingJson = thingJson;
         resolver = PlaceholderFactory.newExpressionResolver(new RecordingThingJsonPlaceholder(), thingJson);
     }
 
     /**
+     * @param expression the declared tag value.
+     * @param field the Thing field the tag key names, the only one the expression may read.
      * @return the resolved tag value, or empty if the expression resolves to nothing, e.g. a missing or null field.
+     * @throws OtherFieldException if the expression reads another field.
      * @throws RuntimeException if the expression is malformed or uses an unknown placeholder.
      */
-    Optional<JsonValue> resolve(final String expression) {
+    Optional<JsonValue> resolve(final String expression, final JsonPointer field) {
+        this.field = field;
         lookups.clear();
         final Optional<String> resolved = PlaceholderFilter.applyOrElseDelete(expression, resolver);
         if (resolved.isEmpty()) {
             return Optional.empty();
         }
         if (lookups.size() == 1 && !lookups.get(0).isEmpty()) {
-            final JsonValue field = lookups.get(0).get(0);
+            final JsonValue value = lookups.get(0).get(0);
             // JsonNull reports isObject() as true, so a null array element stays a string.
-            if (field.formatAsString().equals(resolved.get()) && !field.isObject() && !field.isArray()) {
-                return Optional.of(field);
+            if (value.formatAsString().equals(resolved.get()) && !value.isObject() && !value.isArray()) {
+                return Optional.of(value);
             }
         }
         return Optional.of(JsonValue.of(resolved.get()));
@@ -84,19 +89,28 @@ final class TagExpressionResolver {
 
         @Override
         public List<String> resolveValues(final JsonObject placeholderSource, final String name) {
-            final List<String> values = THING_JSON.resolveValues(placeholderSource, name);
-            lookups.add(typedValues(name));
-            return values;
-        }
-
-        private List<JsonValue> typedValues(final String name) {
-            final String path = name.trim();
-            if (path.isEmpty()) {
-                return List.of();
+            final JsonPointer pointer = JsonPointer.of(name.trim());
+            if (!pointer.equals(field)) {
+                throw new OtherFieldException(name.trim());
             }
-            return thingJson.getValue(JsonPointer.of(path))
+            // Read the checked pointer directly. The generic placeholder can strip another prefix from the name.
+            final List<JsonValue> values = placeholderSource.getValue(pointer)
                     .map(value -> value.isArray() ? value.asArray().stream().toList() : List.of(value))
                     .orElse(List.of());
+            lookups.add(values);
+            return values.stream().map(JsonValue::formatAsString).toList();
+        }
+    }
+
+    /**
+     * Thrown before reading a field other than the one the tag key names.
+     */
+    static final class OtherFieldException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        private OtherFieldException(final String path) {
+            super("it reads <" + path + ">, not the field its key names", null, false, false);
         }
     }
 

@@ -46,7 +46,11 @@ Nothing is recorded until a property's WoT Thing Model says so. Add a `ditto:tim
 }
 ```
 
-`ingest` is `ALL` to record every change, or `NONE` (equivalently, omitting the annotation) to record nothing. The annotation may sit on a nested scalar, so a single value can be opted in without dragging in its siblings.
+`ingest` is `ALL` to record every change, `NONE` (equivalently, omitting the annotation) to record nothing, or an interval to record at most one value per interval. The annotation may sit on a nested scalar, so a single value can be opted in without dragging in its siblings.
+
+An interval is a positive whole number followed by `s`, `m`, `h` or `d`, such as `"ingest": "6h"`. Time is cut into windows of that length, the same windows as the buckets of a read with that `step` in UTC, so `6h` gives the windows 00:00–06:00, 06:00–12:00, 12:00–18:00 and 18:00–24:00 UTC. Of the values whose time falls into one window, only the first to arrive is recorded (within one update, the earliest): with a device sending every 20 minutes, the values of 00:30 and 06:10 are recorded, those in between are not. An interval suits slowly changing values such as a battery voltage, which may also be kept longer than its namespace with [`retention`](#retention-per-property). Every value not recorded increments `timeseries_ingest_sampled_out`.
+
+While the thing is active, the timeseries service remembers the windows it recorded per property. A value of a window it does not know, for example after the thing was idle or the service restarted, reads the storage to learn whether that window already holds a value. The windows of all properties of an update are looked up together, with one read on MongoDB per 256 windows; as a thing goes idle after 5 minutes, a device reporting less often costs one such read per update, for up to 256 unknown windows. When that read fails or takes longer than 4 seconds, the value is recorded and `timeseries_ingest_window_lookup_failures` is incremented, so a window can occasionally hold two values. A write that reports a failure makes its windows unknown again, so the retry looks them up. Values [written directly](#writing-data-points-directly) are not sampled; they make the windows they fall into unknown, and windows up to a minute ahead are never assumed empty, so the next twin value of such a window looks up the storage and is not recorded when the direct write holds the window. A direct write and a twin value for the same window that are processed at the same time can still both be recorded.
 
 Recording is **forward-only**: annotating a property records values from that point on. Existing history is never backfilled, and removing the annotation stops recording without deleting what was already stored.
 
@@ -69,9 +73,13 @@ A data point can carry **tags** — labels frozen onto the point at the moment i
 A tag declared as exactly one `{{ thing-json:<path> }}` keeps the JSON type of that field, so a number stays a number and `ge(attributes/floor,2)` compares numerically; constants and other expressions are strings.
 {%endraw%}
 
-Tag keys are full thing paths, which is what makes them checkable as [policy](basic-policy.html) resources. A tag whose placeholder resolves to no value on a given thing is simply omitted from that point rather than stored empty, so one shared model can declare tags that only some things carry.
+Tag keys must be valid, non-empty thing paths. Ditto checks `READ` on each key's [policy](basic-policy.html) resource. A placeholder may read only the field named by its tag key. For example, Ditto skips {%raw%}`"attributes/building": "{{ thing-json:attributes/owner }}"`{%endraw%} before reading the owner field. Constants can use any valid tag key.
 
-Because tags are frozen at ingest, they describe **the state of the world when the measurement was taken**. For a thing moved from building A to building B, points recorded while it was in A keep `building=A` forever. This is deliberate, and it differs from selecting things by their current attributes.
+A quoted function argument such as `fn:default('thing-json:attributes/building')` supplies literal text. The unquoted form `fn:default(thing-json:attributes/building)` uses unsupported argument syntax, so Ditto skips that tag. Ditto also omits a tag if its expression resolves to no value. In each case, the measurement and its other valid tags are still recorded.
+
+Ditto increments `timeseries_ingest_tags_skipped` for invalid keys and attempts to read a different field. It logs a warning for an invalid key once per model version.
+
+Tags capture the thing's state **at ingestion time**. Moving a thing from building A to building B leaves earlier tags unchanged. A late measurement ingested after the move can carry building B even if it was taken in building A.
 
 ### Measurement time
 
@@ -204,7 +212,7 @@ GET /api/2/timeseries/things/{thingId}?paths=<p1>,<p2>,...
 | `fill` | `linear` interpolates empty interior buckets; `previous` carries the last value forward. |
 | `tz` | Zone the bucket grid aligns to (DST-aware). |
 | `limit`, `cursor`, `order` | Keyset pagination and sort direction on raw reads. |
-| `tagFilter` | Comma-separated `key:value` tag predicates. A value is read like an RQL literal: `floor:2` matches the number 2 and the string "2", `floor:"2"` only the string. Any other value, such as `null` or `1.10`, is matched as text. |
+| `tagFilter` | Comma-separated `key:value` tag predicates, keyed by thing path. A value is read like an RQL literal: `attributes/floor:2` matches the number 2 and the string "2", `attributes/floor:"2"` only the string. Any other value, such as `null` or `1.10`, is matched as text. Each key needs `READ` on its thing path, otherwise the read fails with 404. |
 | `timeFormat` | `ms` emits epoch millis instead of ISO-8601. |
 
 At most **100 paths** per request.
@@ -282,6 +290,8 @@ Access is a statement about *now*, while data points are historical. Any snapsho
 
 Set `ditto.timeseries.simplified-read-permission=true` to let a plain `READ` grant unlock timeseries reads instead, for deployments that prefer "if you can read the current value, you can read its history".
 
+A single-thing read returns in `meta.tags` only the tags whose field the caller may `READ`; a tag records the value its field had at ingest.
+
 ### Cross-thing checks
 
 A cross-thing aggregation enumerates, so it is gated more tightly than a single-thing read:
@@ -294,9 +304,39 @@ A cross-thing aggregation enumerates, so it is gated more tightly than a single-
 
 By default, data points are stored in MongoDB Time Series collections. Another backend plugs in as an [extension](installation-extending.html): a class implementing `org.eclipse.ditto.timeseries.api.TimeseriesAdapter` with a public `(ActorSystem, Config)` constructor, configured in the timeseries service as `ditto.extensions.timeseries-adapter` and added as a JAR to `/opt/ditto/extensions`.
 
+The MongoDB adapter creates an index on thing, property and time (`ditto_series`) in each collection, with the first write to it after the service starts. On a collection that already holds many points the index is built in the background; until it is ready, reads of one thing look at the points of all things of that namespace in the requested time range.
+
 ## Retention
 
 Data points expire after a configurable retention period, `90d` by default, with per-namespace overrides. Changing the configured value is applied to an existing namespace the next time that namespace is written to.
+
+### Retention per property
+
+A property can be kept longer or shorter than its namespace with `retention` in its annotation, written like an ingest interval:
+
+```json
+"voltage": {
+  "type": "number",
+  "ditto:timeseries": { "ingest": "6h", "retention": "3650d" }
+}
+```
+
+It takes effect only when the operator configures retention tiers, in the timeseries service under `ditto.timeseries` (in Helm `timeseries.config.retentionTiers` and `timeseries.config.maxPropertyRetention`). The tiers apply to every storage backend:
+
+```hocon
+retention-tiers = [ 30d, 90d, 365d, 730d, 1825d, 3650d ]
+max-property-retention = 3650d
+```
+
+A requested retention is rounded up to the next tier, or to `max-property-retention` when it is longer than every tier, so a point is kept at least as long as asked: `45d` is kept for `90d`, `3650d` for `3650d`. A retention longer than `max-property-retention` is capped at it and counted in `timeseries_ingest_retention_capped` (per point sent to storage, so a retried write counts again); a capped retention never ends up shorter than the namespace retention, so when the cap falls below the namespace retention it keeps that instead. A property may ask for less than its namespace: `20d` in a `90d` namespace is kept for `30d`. A shorter retention whose tier would be longer than the namespace keeps the namespace retention. A property without `retention` keeps the retention of its namespace. Changing the annotation affects new points only. Direct writes keep the retention of their namespace. Without tiers, `retention` is ignored.
+
+Whether a backend honours the tiers depends on its adapter. The MongoDB adapter does; with an adapter that does not, the service logs a warning at startup and every point keeps the retention of its namespace.
+
+With tiers, the MongoDB adapter labels every point with its retention (`meta.ret`), keeps each collection as long as `max-property-retention` (or the namespace retention, if longer; not at all if the namespace is unlimited) and expires every shorter label through a partial TTL index. These indexes are built in the background, for every tier and the namespace retention, when a collection is first used after a start, without delaying writes; until one exists, its points are kept as long as the collection, and a TTL index also expires the points recorded before it. If a build fails, a write after a minute retries it and the adapter's health reads `DEGRADED` until a retry succeeds; a namespace that receives no more writes stays `DEGRADED` until the next write or restart. Partial TTL indexes on time series collections need MongoDB 7.0 or newer: with tiers configured, the service stops at startup on an older server. Like the collection's own expiry, a TTL index removes points per bucket, so a point may outlive its retention by up to the bucket span of the collection's granularity.
+
+When tiers are first configured, the first write to an existing namespace starts, in the background, to label the points recorded before with the namespace retention and to create the index for that label and for every stored label the new expiry would keep longer; only then is the collection's expiry changed, so those points keep expiring as before. The same happens when raising `max-property-retention` raises the expiry: points labelled with the old maximum get their own index first. A step that fails leaves the expiry unchanged and is retried by a later write, after a minute at first and twice as long after each failure in a row, up to an hour; until it succeeds, the adapter's health reads `DEGRADED`. Labelling reads the whole collection once, and a retry after successful labelling only changes the expiry; a collection whose expiry already matches is not read again. Until the expiry is raised, points are removed at the old expiry: in a namespace whose retention is shorter than the things service's `max-measurement-age` (35 days by default), a point whose measurement time is already older than that retention can be removed right after it is recorded. Before configuring tiers or raising `max-property-retention`, raise such namespace retentions to at least `max-measurement-age`, or lower `max-measurement-age` until the migration has finished. Configure the same tiers on every timeseries node: points written without a label by nodes still running without tiers during a rolling update are kept as long as the collection.
+
+Changing a namespace's retention while tiers are configured affects the points recorded afterwards, as long as the collection's expiry does not change. These changes do shorten recorded points: lowering `max-property-retention`, lowering a namespace retention that is longer than `max-property-retention`, removing the tiers, or going back to a version without them. Each lowers the collection's expiry, which then applies to every point not expired earlier by a TTL index of its label. Removing the tiers leaves the TTL indexes of shorter labels in place, so points labelled with them keep expiring by them.
 
 {% include note.html content="Deleting a thing does not delete its recorded history. Orphaned points survive until retention expires them, and because no policy governs them any more they are unreadable — they are counted as excluded on cross-thing queries covering that period." %}
 

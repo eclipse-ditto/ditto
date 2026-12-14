@@ -2016,6 +2016,16 @@ timeseries:
     # shutdownTimeout is how long a stopping Thing actor (passivation or shard hand-off) waits for its in-flight writes
     # before it stops anyway; keep it below the coordinated-shutdown phase "cluster-sharding-shutdown-region" (15s)
     shutdownTimeout: 12s
+    # retentionTiers are the retentions a property may request in its WoT model ("retention" in ditto:timeseries),
+    # for every adapter; a requested one is rounded up to the next tier. Empty disables it, so every point is kept as
+    # long as its namespace. Each tier needs a unit (s, m, h or d). With MongoDB (7.0+, checked at startup), every
+    # collection is then kept up to maxPropertyRetention, overriding the shorter collection retention below, and each
+    # shorter tier expires through a partial TTL index. Configure the same tiers on every node. Example:
+    #   retentionTiers: ["30d", "90d", "365d", "730d", "1825d", "3650d"]
+    retentionTiers: []
+    # maxPropertyRetention is the longest retention a property may request; longer ones are capped at it.
+    # Empty inherits the timeseries.conf default ("3650d").
+    maxPropertyRetention: ""
     # adapter configures the timeseries storage backend
     adapter:
       # mongodb carries adapter-specific tuning for the MongoDB Time Series implementation.
@@ -2032,12 +2042,13 @@ timeseries:
         # retention is the default expiry for time-series collections (HOCON duration, e.g. "30d",
         # "8760h"); "unlimited" disables expiration. Empty inherits the timeseries.conf default
         # ("90d") — timeseries is append-only, so leaving it unbounded grows storage forever. The
-        # adapter reconciles EXISTING collections to this value on startup via collMod, so changes
-        # take effect without a manual migration.
+        # adapter reconciles EXISTING collections to this value via collMod on the first write to a
+        # namespace after a restart, so changes take effect without a manual migration. With
+        # retentionTiers it is the retention of points that request none.
         retention: ""
         # retentionOverrides sets per-namespace retention, keyed by Thing namespace. A listed
         # namespace uses its own duration instead of `retention` above; others fall back to it.
-        # Reconciled onto existing collections on startup, same as the default. Example:
+        # Reconciled onto existing collections on the first write, same as the default. Example:
         #   retentionOverrides:
         #     com.acme.hifreq: "7d"
         #     org.eclipse.ditto: "365d"

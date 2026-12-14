@@ -12,6 +12,7 @@
  */
 package org.eclipse.ditto.things.service.timeseries;
 
+import java.util.Map;
 import java.util.Optional;
 
 import javax.annotation.Nullable;
@@ -104,7 +105,7 @@ final class WotLeafResolver {
         }
         found.resolveTimePath("feature", ANY_FEATURE_PROPERTIES.append(annotatedProperty));
         final String unit = (schema == null) ? null : schema.getUnit().orElse(null);
-        return Optional.of(new ResolvedLeaf(found, annotatedProperty, unit));
+        return Optional.of(new ResolvedLeaf(found, annotatedProperty, unit, found.getTags()));
     }
 
     @Nullable
@@ -153,8 +154,10 @@ final class WotLeafResolver {
 
     /**
      * @param annotatedProperty the path of the property carrying the annotation within the feature's properties.
+     * @param tags the declared tags to record.
      */
-    record ResolvedLeaf(WotTimeseriesAnnotation annotation, JsonPointer annotatedProperty, @Nullable String unit) {}
+    record ResolvedLeaf(WotTimeseriesAnnotation annotation, JsonPointer annotatedProperty, @Nullable String unit,
+            Map<String, String> tags) {}
 
     private record MatchedProperty(SingleDataSchema schema, JsonPointer remaining) {}
 }

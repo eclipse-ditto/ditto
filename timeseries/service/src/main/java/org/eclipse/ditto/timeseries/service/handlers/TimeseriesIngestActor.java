@@ -18,18 +18,25 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import javax.annotation.Nullable;
@@ -54,6 +61,8 @@ import org.eclipse.ditto.internal.utils.pekko.logging.ThreadSafeDittoLogger;
 import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonFieldSelector;
 import org.eclipse.ditto.json.JsonPointer;
+import org.eclipse.ditto.json.JsonRuntimeException;
+import org.eclipse.ditto.json.JsonValue;
 import org.eclipse.ditto.policies.enforcement.PolicyEnforcer;
 import org.eclipse.ditto.policies.enforcement.PolicyEnforcerProvider;
 import org.eclipse.ditto.policies.model.PoliciesResourceType;
@@ -68,15 +77,20 @@ import org.eclipse.ditto.things.model.Thing;
 import org.eclipse.ditto.things.model.ThingId;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotModifiableException;
+import org.eclipse.ditto.timeseries.api.RetentionTiers;
+import org.eclipse.ditto.timeseries.api.SeriesRange;
 import org.eclipse.ditto.timeseries.api.TimeseriesAdapter;
 import org.eclipse.ditto.timeseries.api.TimeseriesQueryPlanner;
 import org.eclipse.ditto.timeseries.api.commands.IngestDataPoints;
 import org.eclipse.ditto.timeseries.api.commands.IngestDataPointsResponse;
+import org.eclipse.ditto.timeseries.api.compute.TimeseriesComputeKernel;
 import org.eclipse.ditto.timeseries.model.TimeseriesDataPoint;
 import org.eclipse.ditto.timeseries.model.TimeseriesDataInvalidException;
 import org.eclipse.ditto.timeseries.model.TimeseriesDataSeries;
 import org.eclipse.ditto.timeseries.model.TimeseriesDataValue;
 import org.eclipse.ditto.timeseries.model.TimeseriesQuery;
+import org.eclipse.ditto.timeseries.model.TimeseriesQueryResult;
+import org.eclipse.ditto.timeseries.model.TimeseriesResultMeta;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseries;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseriesResponse;
 import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesData;
@@ -114,7 +128,7 @@ import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesDataR
  * </ol>
  *
  * <h2>Idempotency window — and its limit</h2>
- * The bounded {@link #recentlyApplied} LRU is the <em>only</em> dedup in the write path, and it
+ * The bounded {@link #recentlyApplied} LRU is the only dedup of retried batches, and it
  * covers the duplicate-on-success window only within the current actor lifetime. After passivation
  * or actor restart the ring is empty, so a duplicate retry that lands across a restart can produce
  * one duplicate row in the time-series collection.
@@ -131,6 +145,20 @@ import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesDataR
  * attempt). At 1024 entries that is roughly 7 writes/second for a single Thing — well above any
  * expected device rate. Raise it before onboarding a device class that writes faster than that, or
  * when raising the things service's {@code ingest-retry} settings.
+ *
+ * <h2>Ingest interval</h2>
+ * A batch may declare an ingest interval for some paths ({@link IngestDataPoints#getIngestIntervals()}): of the
+ * points of such a path whose time falls into one window of that length, aligned like the buckets of a read with that
+ * step ({@link TimeseriesComputeKernel#bucketStart}), only the first stored one is kept. The actor remembers the
+ * windows it stored per path and asks the adapter with one {@link TimeseriesAdapter#occupiedRanges} call, for the
+ * windows of all paths of a batch at once, whether any other window already holds a point, except for windows newer
+ * than one it decided while it was current. Batches are decided in order: a batch waits while a lookup runs or while
+ * a write of one of its windows is still in flight. A failed lookup, or an adapter without {@code scan}, keeps the
+ * point. A failed write forgets its windows, so the next point of them is looked up again.
+ *
+ * <h2>Retention per property</h2>
+ * The retentions a batch requests ({@link IngestDataPoints#getRetentions()}) are resolved with the configured
+ * {@link RetentionTiers} and the namespace retention before they reach the adapter; without tiers none is passed.
  *
  * <h2>Read path</h2>
  * Co-located on the same per-Thing entity so the edge forwarder can route
@@ -186,6 +214,21 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
     private static final Counter REJECTED_BATCHES =
             DittoMetrics.counter("timeseries_ingest_rejected");
 
+    /** Kamon {@code timeseries_ingest_sampled_out} — points not stored because their window already holds one. */
+    private static final Counter SAMPLED_OUT = DittoMetrics.counter("timeseries_ingest_sampled_out");
+
+    /** Kamon {@code timeseries_ingest_window_lookup_failures} — lookups that failed, so their point was kept. */
+    private static final Counter LOOKUP_FAILURES = DittoMetrics.counter("timeseries_ingest_window_lookup_failures");
+
+    /** Kamon {@code timeseries_ingest_retention_capped} — requested retentions longer than the maximum. */
+    private static final Counter RETENTIONS_CAPPED = DittoMetrics.counter("timeseries_ingest_retention_capped");
+
+    /** Below the publisher's ask timeout, so a slow lookup does not make it retry the batch. */
+    private static final Duration WINDOW_LOOKUP_TIMEOUT = Duration.ofSeconds(4);
+
+    /** Windows looked up with one {@link TimeseriesAdapter#occupiedRanges} call. */
+    private static final int WINDOWS_PER_LOOKUP = 256;
+
     /**
      * Bound on the in-memory ring of recently-applied correlation-ids. Sized for the
      * publisher's default retry window: it can re-ask up to ~150 s after the original send. At 1024
@@ -200,6 +243,12 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
      * this up, and raise this bound before onboarding a faster-writing device class.
      */
     private static final int APPLIED_RING_CAPACITY = 1024;
+
+    /**
+     * Stored windows remembered per path with an ingest interval, so a late point for one of them needs no lookup.
+     * Older windows are looked up again.
+     */
+    private static final int STORED_WINDOWS_PER_PATH = 64;
 
     /**
      * Timeout for the {@link SudoRetrieveThing} ask. Kept conservative: this is an in-cluster
@@ -238,6 +287,13 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
     private final Map<String, ActorRef> liveSenders = new HashMap<>();
     private int apiWritesInFlight;
 
+    private final Map<JsonPointer, PathWindows> windowsByPath = new HashMap<>();
+    private final Map<String, Set<Window>> windowsOfWrites = new HashMap<>();
+    private final Deque<WaitingIngest> waitingIngests = new ArrayDeque<>();
+    private boolean windowLookupInFlight;
+    private boolean scanUnsupported;
+    private final RetentionTiers retentionTiers;
+
     private final Duration shutdownTimeout;
     private boolean inCoordinatedShutdown;
 
@@ -262,8 +318,10 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
             @Nullable final ActorRef thingsShardRegion,
             @Nullable final PolicyEnforcerProvider policyEnforcerProvider,
             final boolean simplifiedReadPermission,
-            final Duration shutdownTimeout) {
+            final Duration shutdownTimeout,
+            final RetentionTiers retentionTiers) {
         this.adapter = checkNotNull(adapter, "adapter");
+        this.retentionTiers = retentionTiers;
         this.queryPlanner = new TimeseriesQueryPlanner(adapter);
         this.thingsShardRegion = thingsShardRegion;
         this.policyEnforcerProvider = policyEnforcerProvider;
@@ -278,7 +336,8 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
     /**
      * Test-only {@code Props} variant that skips authorization (read path returns adapter results
      * directly). Package-private so production wiring cannot reach it; production must use
-     * {@link #props(TimeseriesAdapter, ActorRef, PolicyEnforcerProvider, boolean, Duration)}, which requires
+     * {@link #props(TimeseriesAdapter, ActorRef, PolicyEnforcerProvider, boolean, Duration, RetentionTiers)}, which
+     * requires
      * a shard region + enforcer provider and enforces the configured read permission per resource
      * path.
      *
@@ -290,7 +349,13 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
     }
 
     static Props propsForTest(final TimeseriesAdapter adapter, final Duration shutdownTimeout) {
-        return Props.create(TimeseriesIngestActor.class, adapter, null, null, false, shutdownTimeout);
+        return propsForTest(adapter, shutdownTimeout, RetentionTiers.disabled());
+    }
+
+    static Props propsForTest(final TimeseriesAdapter adapter, final Duration shutdownTimeout,
+            final RetentionTiers retentionTiers) {
+        return Props.create(TimeseriesIngestActor.class, adapter, null, null, false, shutdownTimeout,
+                retentionTiers);
     }
 
     /**
@@ -308,19 +373,22 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
      * @param simplifiedReadPermission when {@code false} the per-path enforcement check requires
      * {@link Permission#READ_TS}; when {@code true} the check requires {@link Permission#READ}.
      * @param shutdownTimeout how long a shard hand-off waits for in-flight writes before the actor stops anyway.
+     * @param retentionTiers the tiers the retentions WoT models request are resolved with.
      * @return the props.
      */
     public static Props props(final TimeseriesAdapter adapter,
             final ActorRef thingsShardRegion,
             final PolicyEnforcerProvider policyEnforcerProvider,
             final boolean simplifiedReadPermission,
-            final Duration shutdownTimeout) {
+            final Duration shutdownTimeout,
+            final RetentionTiers retentionTiers) {
         return Props.create(TimeseriesIngestActor.class,
                 adapter,
                 checkNotNull(thingsShardRegion, "thingsShardRegion"),
                 checkNotNull(policyEnforcerProvider, "policyEnforcerProvider"),
                 simplifiedReadPermission,
-                checkNotNull(shutdownTimeout, "shutdownTimeout"));
+                checkNotNull(shutdownTimeout, "shutdownTimeout"),
+                checkNotNull(retentionTiers, "retentionTiers"));
     }
 
     @Override
@@ -333,6 +401,7 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
     public Receive createReceive() {
         return receiveBuilder()
                 .match(IngestDataPoints.class, this::handleIngest)
+                .match(WindowsLookedUp.class, this::handleWindowsLookedUp)
                 .match(RetrieveTimeseries.class, this::handleRetrieveTimeseries)
                 .match(ModifyTimeseriesData.class, this::handleModifyTimeseriesData)
                 .match(ApiWriteCompleted.class, this::handleApiWriteCompleted)
@@ -371,19 +440,235 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
         }
 
         liveSenders.put(corrId, getSender());
-        triggerWrite(corrId, command);
+        waitingIngests.add(new WaitingIngest(corrId, command));
+        startWaitingIngests();
     }
 
-    private void triggerWrite(final String correlationId, final IngestDataPoints command) {
-        // Capture the correlation-id locally so the CompletionStage callback doesn't
+    private void startWaitingIngests() {
+        while (!windowLookupInFlight && !waitingIngests.isEmpty() &&
+                !waitsForWrite(waitingIngests.peek().command())) {
+            final WaitingIngest next = waitingIngests.poll();
+            startIngest(next.correlationId(), next.command());
+        }
+    }
+
+    private boolean waitsForWrite(final IngestDataPoints command) {
+        if (command.getIngestIntervals().isEmpty() || windowsOfWrites.isEmpty()) {
+            return false;
+        }
+        return command.getDataPoints().stream()
+                .map(dataPoint -> windowOf(dataPoint, command))
+                .anyMatch(window -> window != null &&
+                        windowsOfWrites.values().stream().anyMatch(windows -> windows.contains(window)));
+    }
+
+    private void startIngest(final String correlationId, final IngestDataPoints command) {
+        if (command.getIngestIntervals().isEmpty()) {
+            triggerWrite(correlationId, command.getDataPoints(), command);
+            return;
+        }
+        final Set<Window> unknown = new LinkedHashSet<>();
+        for (final TimeseriesDataPoint dataPoint : command.getDataPoints()) {
+            final Window window = windowOf(dataPoint, command);
+            if (window != null && !pathWindows(window).isKnown(window.start())) {
+                unknown.add(window);
+            }
+        }
+        if (unknown.isEmpty() || scanUnsupported) {
+            sampleAndWrite(correlationId, command, Set.of());
+            return;
+        }
+        final List<Window> windows = List.copyOf(unknown);
+        final List<CompletableFuture<Set<Window>>> lookups = new ArrayList<>();
+        final AtomicInteger failures = new AtomicInteger();
+        for (int i = 0; i < windows.size(); i += WINDOWS_PER_LOOKUP) {
+            final List<Window> chunk = windows.subList(i, Math.min(windows.size(), i + WINDOWS_PER_LOOKUP));
+            try {
+                lookups.add(occupiedWindows(adapter, thingId, chunk, failures));
+            } catch (final UnsupportedOperationException e) {
+                scanUnsupported = true;
+                LOGGER.info("The timeseries adapter does not implement scan, so points of an ingest interval are " +
+                        "stored without looking up their window: {}", e.getMessage());
+                sampleAndWrite(correlationId, command, Set.of());
+                return;
+            }
+        }
+        windowLookupInFlight = true;
+        final ActorRef self = getSelf();
+        final ThingId id = thingId;
+        CompletableFuture.allOf(lookups.toArray(CompletableFuture[]::new)).whenComplete((ignored, error) -> {
+            final Set<Window> occupied = new HashSet<>();
+            lookups.forEach(lookup -> occupied.addAll(lookup.getNow(Set.of())));
+            if (failures.get() > 0) {
+                LOGGER.warn("Could not look up <{}> of <{}> window lookups of thing <{}>, keeping their points.",
+                        failures.get(), lookups.size(), id);
+            }
+            self.tell(new WindowsLookedUp(correlationId, command, occupied), self);
+        });
+    }
+
+    /**
+     * Looks up which of the {@code windows}, of any paths, already hold a point, with one
+     * {@link TimeseriesAdapter#occupiedRanges} call. A failed lookup counts in {@code failures} and is treated as
+     * empty.
+     *
+     * @throws UnsupportedOperationException if the adapter implements neither {@code occupiedRanges} nor {@code scan}.
+     */
+    private static CompletableFuture<Set<Window>> occupiedWindows(final TimeseriesAdapter adapter,
+            final ThingId thingId, final List<Window> windows, final AtomicInteger failures) {
+
+        final Map<SeriesRange, Window> byRange = new LinkedHashMap<>();
+        windows.forEach(window -> byRange.put(new SeriesRange(window.path(), window.start(), window.end()), window));
+        CompletableFuture<Set<SeriesRange>> lookup;
+        try {
+            lookup = adapter.occupiedRanges(thingId, List.copyOf(byRange.keySet()))
+                    .toCompletableFuture()
+                    .orTimeout(WINDOW_LOOKUP_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (final UnsupportedOperationException e) {
+            throw e;
+        } catch (final RuntimeException e) {
+            lookup = CompletableFuture.failedFuture(e);
+        }
+        return lookup.thenApply(ranges -> {
+            final Set<Window> occupied = new HashSet<>();
+            for (final SeriesRange range : ranges) {
+                final Window window = byRange.get(range);
+                if (window != null) {
+                    occupied.add(window);
+                }
+            }
+            return occupied;
+        }).exceptionally(error -> {
+            LOOKUP_FAILURES.increment();
+            failures.incrementAndGet();
+            return Set.of();
+        });
+    }
+
+    private void handleWindowsLookedUp(final WindowsLookedUp msg) {
+        windowLookupInFlight = false;
+        sampleAndWrite(msg.correlationId(), msg.command(), msg.occupied());
+        startWaitingIngests();
+    }
+
+    private void sampleAndWrite(final String correlationId, final IngestDataPoints command,
+            final Set<Window> occupied) {
+
+        final Instant now = Instant.now();
+        final List<TimeseriesDataPoint> byTime = command.getDataPoints().stream()
+                .sorted(Comparator.comparing(TimeseriesDataPoint::getTimestamp))
+                .toList();
+        occupied.forEach(window -> pathWindows(window).remember(window.start()));
+        final Set<Window> filled = new HashSet<>(occupied);
+        final Set<Window> stored = new HashSet<>();
+        final List<TimeseriesDataPoint> toWrite = new ArrayList<>();
+        for (final TimeseriesDataPoint dataPoint : byTime) {
+            final Window window = windowOf(dataPoint, command);
+            if (window == null) {
+                toWrite.add(dataPoint);
+            } else {
+                final PathWindows pathWindows = pathWindows(window);
+                pathWindows.decided(window, now);
+                if (!pathWindows.isStored(window.start()) && filled.add(window)) {
+                    toWrite.add(dataPoint);
+                    stored.add(window);
+                    pathWindows.remember(window.start());
+                }
+            }
+        }
+        SAMPLED_OUT.increment(byTime.size() - toWrite.size());
+        if (toWrite.isEmpty()) {
+            recentlyApplied.put(correlationId, Boolean.TRUE);
+            final ActorRef sender = liveSenders.remove(correlationId);
+            if (sender != null) {
+                sender.tell(IngestDataPointsResponse.of(thingId, command.getDittoHeaders()), getSelf());
+            }
+            requeueStopIfWritesDone();
+            return;
+        }
+        if (!stored.isEmpty()) {
+            windowsOfWrites.put(correlationId, stored);
+        }
+        triggerWrite(correlationId, toWrite, command);
+    }
+
+    private PathWindows pathWindows(final Window window) {
+        final PathWindows existing = windowsByPath.get(window.path());
+        if (existing != null && existing.interval.equals(window.interval())) {
+            return existing;
+        }
+        final PathWindows created = new PathWindows(window.interval());
+        windowsByPath.put(window.path(), created);
+        return created;
+    }
+
+    @Nullable
+    private static Window windowOf(final TimeseriesDataPoint dataPoint, final IngestDataPoints command) {
+        final Duration interval = command.getIngestIntervals().get(dataPoint.getPath());
+        if (interval == null) {
+            return null;
+        }
+        final Instant start = TimeseriesComputeKernel.bucketStart(dataPoint.getTimestamp(), interval, null);
+        return new Window(dataPoint.getPath(), interval, start, start.plus(interval));
+    }
+
+    private void forgetWindowsOf(final String correlationId) {
+        final Set<Window> windows = windowsOfWrites.remove(correlationId);
+        if (windows != null) {
+            windows.forEach(window -> {
+                final PathWindows pathWindows = windowsByPath.get(window.path());
+                if (pathWindows != null && pathWindows.interval.equals(window.interval())) {
+                    pathWindows.forget(window.start());
+                }
+            });
+        }
+    }
+
+    private Map<JsonPointer, Duration> resolveRetentions(final IngestDataPoints command,
+            final List<TimeseriesDataPoint> dataPoints) {
+
+        if (!retentionTiers.isEnabled() || command.getRetentions().isEmpty()) {
+            return Map.of();
+        }
+        @Nullable final Duration namespaceRetention = adapter.getRetention(thingId.getNamespace()).orElse(null);
+        final Map<JsonPointer, Duration> resolved = new HashMap<>();
+        command.getRetentions().forEach((path, requested) -> {
+            final long written = dataPoints.stream().filter(point -> point.getPath().equals(path)).count();
+            if (written > 0 && retentionTiers.isCapped(requested)) {
+                RETENTIONS_CAPPED.increment(written);
+                log.withCorrelationId(command)
+                        .debug("The retention <{}> requested for <{}> is longer than max-property-retention <{}>.",
+                                requested, path, retentionTiers.getMaxPropertyRetention());
+            }
+            retentionTiers.resolve(requested, namespaceRetention).ifPresent(retention -> resolved.put(path, retention));
+        });
+        return resolved;
+    }
+
+    private void triggerWrite(final String correlationId, final List<TimeseriesDataPoint> dataPoints,
+            final IngestDataPoints command) {
+        // Capture everything locally so the CompletionStage callback doesn't
         // close over actor state (which is forbidden by Ditto's actor-concurrency rules).
-        adapter.writeBatch(command.getDataPoints()).whenComplete((ignored, throwable) ->
-                getSelf().tell(new WriteCompleted(correlationId, command.getDittoHeaders(), throwable),
-                        getSelf()));
+        final DittoHeaders headers = command.getDittoHeaders();
+        final ActorRef self = getSelf();
+        CompletionStage<Void> write;
+        try {
+            write = adapter.writeBatch(dataPoints, resolveRetentions(command, dataPoints));
+        } catch (final RuntimeException e) {
+            write = CompletableFuture.failedFuture(e);
+        }
+        write.whenComplete((ignored, throwable) ->
+                self.tell(new WriteCompleted(correlationId, headers, throwable), self));
     }
 
     private void handleWriteCompleted(final WriteCompleted msg) {
         final ActorRef sender = liveSenders.remove(msg.correlationId());
+        if (msg.failure() == null) {
+            windowsOfWrites.remove(msg.correlationId());
+        } else {
+            forgetWindowsOf(msg.correlationId());
+        }
+        startWaitingIngests();
         if (msg.failure() != null) {
             final Throwable cause = unwrap(msg.failure());
             if (cause instanceof IllegalArgumentException) {
@@ -486,21 +771,67 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
         final CompletionStage<Object> stage =
                 (thingsShardRegion == null || policyEnforcerProvider == null)
                         // Test-only path: no enforcement wired, run the adapter directly.
-                        ? runAdapterQuery(command, command.getQuery().getPaths())
-                        : enforce(command).thenCompose(allowed -> runAdapterQuery(command, allowed));
+                        ? runAdapterQuery(command, command.getQuery().getPaths(), null)
+                        : enforce(command).thenCompose(access ->
+                                runAdapterQuery(command, access.paths(), access.enforcerWithContext()));
         return stage.exceptionally(throwable -> toFailure(command, throwable));
     }
 
     private CompletionStage<Object> runAdapterQuery(final RetrieveTimeseries command,
-            final List<JsonPointer> permittedPaths) {
+            final List<JsonPointer> permittedPaths, @Nullable final EnforcerWithContext tagReader) {
         // The planner delegates to the adapter or drives scan + kernel, identically either way.
         // Narrowed to the readable subset so no unreadable path is ever scanned.
         final TimeseriesQuery query = permittedPaths.size() == command.getQuery().getPaths().size()
                 ? command.getQuery()
                 : command.getQuery().withPaths(permittedPaths);
         return queryPlanner.execute(query)
-                .thenApply(results -> RetrieveTimeseriesResponse.of(
-                        command.getEntityId(), results, command.getDittoHeaders()));
+                .thenApply(results -> RetrieveTimeseriesResponse.of(command.getEntityId(),
+                        tagReader == null ? results : withReadableTags(results, tagReader),
+                        command.getDittoHeaders()));
+    }
+
+    /**
+     * Drops each returned tag whose field the caller may not READ: a tag records a Thing field, and its value is that
+     * field's value at ingest.
+     */
+    private static List<TimeseriesQueryResult> withReadableTags(final List<TimeseriesQueryResult> results,
+            final EnforcerWithContext enforcerWithContext) {
+
+        final Permissions read = Permissions.newInstance(Permission.READ);
+        final List<TimeseriesQueryResult> filtered = new ArrayList<>(results.size());
+        for (final TimeseriesQueryResult result : results) {
+            final TimeseriesResultMeta meta = result.getMeta();
+            final Map<String, JsonValue> readable = new LinkedHashMap<>();
+            meta.getTags().forEach((key, value) -> {
+                if (isReadableTag(key, enforcerWithContext, read)) {
+                    readable.put(key, value);
+                }
+            });
+            filtered.add(readable.size() == meta.getTags().size()
+                    ? result
+                    : TimeseriesQueryResult.of(result.getThingId(), result.getPath(), result.getQuery(),
+                            TimeseriesResultMeta.of(meta.getCount(), meta.getUnit().orElse(null), meta.getDataType(),
+                                    readable, meta.getHasMore().orElse(null), meta.getNextCursor().orElse(null)),
+                            result.getData()));
+        }
+        return filtered;
+    }
+
+    private static boolean isReadableTag(final String key, final EnforcerWithContext enforcerWithContext,
+            final Permissions read) {
+
+        final JsonPointer field;
+        try {
+            field = tagField(key);
+        } catch (final JsonRuntimeException e) {
+            return false;
+        }
+        return enforcerWithContext.enforcer.hasUnrestrictedPermissions(PoliciesResourceType.thingResource(field),
+                enforcerWithContext.authorizationContext, read);
+    }
+
+    private static JsonPointer tagField(final String tagKey) {
+        return JsonPointer.of(tagKey.startsWith("/") ? tagKey : "/" + tagKey);
     }
 
     /**
@@ -515,9 +846,10 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
      * {@link ThingNotAccessibleException} (404-not-403) is raised only when <em>no</em> requested path is
      * readable, so nothing is disclosed about a Thing the caller cannot read at all.
      */
-    private CompletionStage<List<JsonPointer>> enforce(final RetrieveTimeseries command) {
+    private CompletionStage<ReadAccess> enforce(final RetrieveTimeseries command) {
         return resolveEnforcer(command.getEntityId(), command.getDittoHeaders())
-                .thenApply(enforcerWithContext -> permittedPaths(enforcerWithContext, command));
+                .thenApply(enforcerWithContext ->
+                        new ReadAccess(permittedPaths(enforcerWithContext, command), enforcerWithContext));
     }
 
     private CompletionStage<EnforcerWithContext> resolveEnforcer(final ThingId queryThingId,
@@ -602,7 +934,7 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
         // field the tag is keyed by, as for the filter of a cross-Thing aggregation.
         final Permissions read = Permissions.newInstance(Permission.READ);
         for (final String tagKey : command.getQuery().getTagFilters().keySet()) {
-            final JsonPointer field = JsonPointer.of(tagKey.startsWith("/") ? tagKey : "/" + tagKey);
+            final JsonPointer field = tagField(tagKey);
             if (!enforcerWithContext.enforcer.hasUnrestrictedPermissions(PoliciesResourceType.thingResource(field),
                     enforcerWithContext.authorizationContext, read)) {
                 LOGGER.withCorrelationId(command.getDittoHeaders())
@@ -665,12 +997,23 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
         final ActorRef sender = getSender();
         apiWritesInFlight++;
         final CompletionStage<ApiWriteCompleted> future =
-                authorizeAndWrite(command).thenApply(result -> new ApiWriteCompleted(sender, result));
+                authorizeAndWrite(command).thenApply(result -> new ApiWriteCompleted(sender, command, result));
         Patterns.pipe(future, getContext().getDispatcher()).to(getSelf());
     }
 
     private void handleApiWriteCompleted(final ApiWriteCompleted completed) {
         apiWritesInFlight--;
+        // Also after a failure of the storage, which may have stored some points; a rejected request stored none.
+        final boolean rejected = completed.result() instanceof DittoRuntimeException dre &&
+                dre.getHttpStatus().isClientError();
+        for (final TimeseriesDataSeries series : rejected ? List.<TimeseriesDataSeries>of() :
+                completed.command().getSeries()) {
+            final PathWindows pathWindows = windowsByPath.get(series.getPath());
+            if (pathWindows != null) {
+                series.getValues().forEach(value -> pathWindows.forget(
+                        TimeseriesComputeKernel.bucketStart(value.getTimestamp(), pathWindows.interval, null)));
+            }
+        }
         completed.sender().tell(completed.result(), getSelf());
         requeueStopIfWritesDone();
     }
@@ -678,17 +1021,22 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
     private CompletionStage<Object> authorizeAndWrite(final ModifyTimeseriesData command) {
         final CompletionStage<Object> stage;
         try {
-            rejectTimestampsOutsideRange(command);
+            // The range check follows authorization: its error names the namespace retention.
             stage = (thingsShardRegion == null || policyEnforcerProvider == null)
                     // Test-only path: no enforcement wired, run the adapter directly.
-                    ? runAdapterWrite(command)
+                    ? checkRangeAndWrite(command)
                     : resolveEnforcer(command.getEntityId(), command.getDittoHeaders())
                             .thenAccept(enforcerWithContext -> checkWritable(enforcerWithContext, command))
-                            .thenCompose(ignored -> runAdapterWrite(command));
+                            .thenCompose(ignored -> checkRangeAndWrite(command));
         } catch (final DittoRuntimeException e) {
             return CompletableFuture.completedFuture(e);
         }
         return stage.exceptionally(throwable -> toWriteFailure(command, throwable));
+    }
+
+    private CompletionStage<Object> checkRangeAndWrite(final ModifyTimeseriesData command) {
+        rejectTimestampsOutsideRange(command);
+        return runAdapterWrite(command);
     }
 
     private void rejectTimestampsOutsideRange(final ModifyTimeseriesData command) {
@@ -823,6 +1171,8 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
         }
     }
 
+    private record ReadAccess(List<JsonPointer> paths, EnforcerWithContext enforcerWithContext) {}
+
     /**
      * Internal callback message piped from the {@link TimeseriesAdapter}'s
      * {@link java.util.concurrent.CompletionStage} back to the actor thread.
@@ -830,7 +1180,69 @@ public final class TimeseriesIngestActor extends AbstractActorWithTimers {
     private record WriteCompleted(String correlationId, DittoHeaders headers,
                                   @Nullable Throwable failure) {}
 
-    private record ApiWriteCompleted(ActorRef sender, Object result) {}
+    private record ApiWriteCompleted(ActorRef sender, ModifyTimeseriesData command, Object result) {}
+
+    record Window(JsonPointer path, Duration interval, Instant start, Instant end) {}
+
+    /**
+     * The windows of one path with one interval: those known to hold a point, and a boundary set while a window was
+     * current, after which no window can hold a point yet.
+     */
+    static final class PathWindows {
+
+        private final Duration interval;
+        private final TreeSet<Instant> stored = new TreeSet<>();
+        @Nullable private Instant newestDecidedCurrent;
+
+        PathWindows(final Duration interval) {
+            this.interval = interval;
+        }
+
+        boolean isKnown(final Instant windowStart) {
+            return stored.contains(windowStart) ||
+                    newestDecidedCurrent != null && windowStart.isAfter(newestDecidedCurrent);
+        }
+
+        boolean isStored(final Instant windowStart) {
+            return stored.contains(windowStart);
+        }
+
+        void decided(final Window window, final Instant now) {
+            if (window.end().isAfter(now)) {
+                // A direct write may already hold a point up to MAX_FUTURE_SKEW ahead, so only later windows are empty.
+                final Instant latestWritable =
+                        TimeseriesComputeKernel.bucketStart(now.plus(MAX_FUTURE_SKEW), interval, null);
+                final Instant boundary = latestWritable.isAfter(window.start()) ? latestWritable : window.start();
+                if (newestDecidedCurrent == null || boundary.isAfter(newestDecidedCurrent)) {
+                    newestDecidedCurrent = boundary;
+                }
+            }
+        }
+
+        void remember(final Instant windowStart) {
+            stored.add(windowStart);
+            if (stored.size() > STORED_WINDOWS_PER_PATH) {
+                final Instant dropped = stored.pollFirst();
+                if (newestDecidedCurrent != null && dropped.isAfter(newestDecidedCurrent)) {
+                    newestDecidedCurrent = dropped;
+                }
+            }
+        }
+
+        /**
+         * Makes the window unknown, so its next value looks up the storage again.
+         */
+        void forget(final Instant windowStart) {
+            stored.remove(windowStart);
+            if (newestDecidedCurrent != null && windowStart.isAfter(newestDecidedCurrent)) {
+                newestDecidedCurrent = windowStart;
+            }
+        }
+    }
+
+    private record WindowsLookedUp(String correlationId, IngestDataPoints command, Set<Window> occupied) {}
+
+    private record WaitingIngest(String correlationId, IngestDataPoints command) {}
 
     private enum Control {
         SHUTDOWN_TIMEOUT

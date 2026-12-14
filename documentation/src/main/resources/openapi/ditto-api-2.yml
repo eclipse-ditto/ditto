@@ -9320,8 +9320,9 @@ paths:
         Returns the chronological sequence of values that were observed for one feature
         property within the specified time range.
 
-        The property must be annotated with `ditto:timeseries.ingest = "ALL"` in the
-        WoT ThingModel referenced by the thing's `definition`; properties without the
+        The property must be annotated with `ditto:timeseries.ingest = "ALL"`, or an
+        interval such as `"6h"` to record at most one value per interval, in the WoT
+        ThingModel referenced by the thing's `definition`; properties without the
         annotation (or with `ingest = "NONE"`) are not ingested and the response will
         have `count = 0`.
 
@@ -9438,8 +9439,8 @@ paths:
           description: |-
             Opaque pagination cursor for raw queries. Pass back the `meta.nextCursor` value from a
             previous response (unchanged) to fetch the next page; omit it for the first page. Keep
-            `from`/`to` identical across pages. Pagination is keyset-based over the `(timestamp, revision)`
-            order, so it is stable while new points are appended. Cursors are only valid for a
+            `from`/`to` identical across pages. Pagination is keyset-based over the order of the points,
+            so it is stable while new points are appended. Cursors are only valid for a
             single-property raw read — combining `cursor` with `step`, `agg` or `fill` is rejected with
             `400`.
           required: false
@@ -9465,14 +9466,16 @@ paths:
           in: query
           description: |-
             Restrict the result to points whose resolved tags match every given `key:value` pair
-            (comma-separated, logical AND) — e.g. `building:A,floor:2`. Tags are declared on the WoT
-            property's `ditto:timeseries` annotation and resolved at ingestion time. A value is read like
-            an RQL literal: `floor:2` matches the number 2 and the string "2", `floor:"2"` only the
-            string "2". A leading `/` in the key is ignored. Applies to raw and aggregated reads.
+            (comma-separated, logical AND) — e.g. `attributes/building:A,attributes/floor:2`. Tags are
+            declared on the WoT property's `ditto:timeseries` annotation, keyed by the thing path they record,
+            and resolved at ingestion time. A value is read like an RQL literal: `attributes/floor:2` matches
+            the number 2 and the string "2", `attributes/floor:"2"` only the string "2". A leading `/` in the
+            key is ignored. Each key needs `READ` on the thing path it names; without it the request fails
+            with 404, as for an unreadable thing. Applies to raw and aggregated reads.
           required: false
           schema:
             type: string
-            example: 'building:A,floor:2'
+            example: 'attributes/building:A,attributes/floor:2'
         - name: timeFormat
           in: query
           description: |-
@@ -9546,8 +9549,8 @@ paths:
         single-property endpoint apply, and they apply uniformly to every requested path. The response is
         an array with one entry (`path`, `result`, `data`) per requested path.
 
-        Only paths whose property is annotated with `ditto:timeseries.ingest = "ALL"` produce data; the
-        others come back with `count = 0`. Authorization is enforced per path (`READ_TS` by default); a
+        Only paths whose property is annotated with `ditto:timeseries.ingest = "ALL"` or an interval
+        such as `"6h"` produce data; the others come back with `count = 0`. Authorization is enforced per path (`READ_TS` by default); a
         path the caller cannot read is reported as having no data rather than leaking its existence.
       tags:
         - Timeseries
@@ -9650,14 +9653,16 @@ paths:
           in: query
           description: |-
             Restrict the result to points whose resolved tags match every given `key:value` pair
-            (comma-separated, logical AND) — e.g. `building:A,floor:2`. Tags are declared on the WoT
-            property's `ditto:timeseries` annotation and resolved at ingestion time. A value is read like
-            an RQL literal: `floor:2` matches the number 2 and the string "2", `floor:"2"` only the
-            string "2". A leading `/` in the key is ignored. Applies to raw and aggregated reads.
+            (comma-separated, logical AND) — e.g. `attributes/building:A,attributes/floor:2`. Tags are
+            declared on the WoT property's `ditto:timeseries` annotation, keyed by the thing path they record,
+            and resolved at ingestion time. A value is read like an RQL literal: `attributes/floor:2` matches
+            the number 2 and the string "2", `attributes/floor:"2"` only the string "2". A leading `/` in the
+            key is ignored. Each key needs `READ` on the thing path it names; without it the request fails
+            with 404, as for an unreadable thing. Applies to raw and aggregated reads.
           required: false
           schema:
             type: string
-            example: 'building:A,floor:2'
+            example: 'attributes/building:A,attributes/floor:2'
         - name: timeFormat
           in: query
           description: 'Timestamp rendering in the response: `iso` (default) or `ms` (epoch milliseconds).'
@@ -11295,8 +11300,8 @@ components:
                     - type: boolean
                 description: |-
                   The resolved tags of the series, as stored with the points (representative: the first
-                  point's). Omitted when the series has no tags or for aggregated reads (which group away
-                  per-point metadata).
+                  point's), limited to tags whose thing path the caller may `READ`. Omitted when the series
+                  has no such tags or for aggregated reads (which group away per-point metadata).
           data:
             type: array
             description: |-

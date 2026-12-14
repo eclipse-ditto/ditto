@@ -14,9 +14,12 @@ package org.eclipse.ditto.timeseries.api.commands;
 
 import static org.eclipse.ditto.base.model.common.ConditionChecker.checkNotNull;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Predicate;
 
@@ -96,16 +99,32 @@ public final class IngestDataPoints extends AbstractCommand<IngestDataPoints> im
     private static final JsonFieldDefinition<JsonArray> JSON_DATA_POINTS =
             JsonFactory.newJsonArrayFieldDefinition("dataPoints", FieldType.REGULAR, JsonSchemaVersion.V_2);
 
+    private static final JsonFieldDefinition<JsonArray> JSON_INGEST_INTERVALS =
+            JsonFactory.newJsonArrayFieldDefinition("ingestIntervals", FieldType.REGULAR, JsonSchemaVersion.V_2);
+
+    private static final JsonFieldDefinition<JsonArray> JSON_RETENTIONS =
+            JsonFactory.newJsonArrayFieldDefinition("retentions", FieldType.REGULAR, JsonSchemaVersion.V_2);
+
+    private static final String JSON_PATH = "path";
+    private static final String JSON_INTERVAL_SECONDS = "intervalSeconds";
+    private static final String JSON_RETENTION_SECONDS = "retentionSeconds";
+
     private final ThingId thingId;
     private final List<TimeseriesDataPoint> dataPoints;
+    private final Map<JsonPointer, Duration> ingestIntervals;
+    private final Map<JsonPointer, Duration> retentions;
 
     private IngestDataPoints(final ThingId thingId,
             final List<TimeseriesDataPoint> dataPoints,
+            final Map<JsonPointer, Duration> ingestIntervals,
+            final Map<JsonPointer, Duration> retentions,
             final DittoHeaders dittoHeaders) {
 
         super(TYPE, dittoHeaders);
         this.thingId = thingId;
         this.dataPoints = dataPoints;
+        this.ingestIntervals = ingestIntervals;
+        this.retentions = retentions;
     }
 
     /**
@@ -126,9 +145,39 @@ public final class IngestDataPoints extends AbstractCommand<IngestDataPoints> im
             final List<TimeseriesDataPoint> dataPoints,
             final DittoHeaders dittoHeaders) {
 
+        return of(thingId, dataPoints, Collections.emptyMap(), Collections.emptyMap(), dittoHeaders);
+    }
+
+    /**
+     * Returns a new {@code IngestDataPoints} command whose data points of some paths are sampled or kept for their
+     * own retention.
+     *
+     * @param thingId the Thing all data points in {@code dataPoints} belong to.
+     * @param dataPoints the data points to persist.
+     * @param ingestIntervals the ingest interval per data point path: of the points of such a path whose time falls
+     * into one window of that length, aligned like the buckets of a read with that step, only the first stored one is
+     * kept. Paths without an entry keep every point.
+     * @param retentions the retention per data point path as the WoT model requests it; paths without an entry are
+     * kept as long as the retention of their namespace.
+     * @param dittoHeaders the headers.
+     * @return the command.
+     * @throws NullPointerException if any argument is {@code null}.
+     * @throws IllegalArgumentException if any data point's {@code thingId} differs from the {@code thingId}
+     * parameter, or an interval or retention is not a positive number of whole seconds.
+     */
+    public static IngestDataPoints of(final ThingId thingId,
+            final List<TimeseriesDataPoint> dataPoints,
+            final Map<JsonPointer, Duration> ingestIntervals,
+            final Map<JsonPointer, Duration> retentions,
+            final DittoHeaders dittoHeaders) {
+
         checkNotNull(thingId, "thingId");
         checkNotNull(dataPoints, "dataPoints");
+        checkNotNull(ingestIntervals, "ingestIntervals");
+        checkNotNull(retentions, "retentions");
         checkNotNull(dittoHeaders, "dittoHeaders");
+        checkWholePositiveSeconds("ingest interval", ingestIntervals);
+        checkWholePositiveSeconds("retention", retentions);
         for (final TimeseriesDataPoint dp : dataPoints) {
             if (!thingId.equals(dp.getThingId())) {
                 throw new IllegalArgumentException(
@@ -140,7 +189,18 @@ public final class IngestDataPoints extends AbstractCommand<IngestDataPoints> im
         }
         return new IngestDataPoints(thingId,
                 Collections.unmodifiableList(new ArrayList<>(dataPoints)),
+                Collections.unmodifiableMap(new LinkedHashMap<>(ingestIntervals)),
+                Collections.unmodifiableMap(new LinkedHashMap<>(retentions)),
                 dittoHeaders);
+    }
+
+    private static void checkWholePositiveSeconds(final String name, final Map<JsonPointer, Duration> durations) {
+        durations.forEach((path, duration) -> {
+            if (duration.isNegative() || duration.isZero() || duration.getNano() != 0) {
+                throw new IllegalArgumentException("The " + name + " <" + duration + "> of <" + path +
+                        "> is not a positive number of whole seconds.");
+            }
+        });
     }
 
     /**
@@ -161,8 +221,34 @@ public final class IngestDataPoints extends AbstractCommand<IngestDataPoints> im
             for (final JsonValue value : dataPointsArray) {
                 parsed.add(TimeseriesDataPoint.fromJson(value.asObject()));
             }
-            return of(thingId, parsed, dittoHeaders);
+            return of(thingId, parsed,
+                    durationsFromJson(jsonObject, JSON_INGEST_INTERVALS, JSON_INTERVAL_SECONDS),
+                    durationsFromJson(jsonObject, JSON_RETENTIONS, JSON_RETENTION_SECONDS),
+                    dittoHeaders);
         });
+    }
+
+    private static Map<JsonPointer, Duration> durationsFromJson(final JsonObject jsonObject,
+            final JsonFieldDefinition<JsonArray> field, final String secondsKey) {
+        final Map<JsonPointer, Duration> durations = new LinkedHashMap<>();
+        jsonObject.getValue(field).ifPresent(array -> array.forEach(value -> {
+            final JsonObject entry = value.asObject();
+            durations.put(JsonPointer.of(entry.getValueOrThrow(JsonFactory.newStringFieldDefinition(JSON_PATH))),
+                    Duration.ofSeconds(entry.getValueOrThrow(JsonFactory.newLongFieldDefinition(secondsKey))));
+        }));
+        return durations;
+    }
+
+    private static void appendDurations(final JsonObjectBuilder builder, final JsonFieldDefinition<JsonArray> field,
+            final String secondsKey, final Map<JsonPointer, Duration> durations, final Predicate<JsonField> predicate) {
+        if (!durations.isEmpty()) {
+            final JsonArrayBuilder arrayBuilder = JsonFactory.newArrayBuilder();
+            durations.forEach((path, duration) -> arrayBuilder.add(JsonFactory.newObjectBuilder()
+                    .set(JSON_PATH, path.toString())
+                    .set(secondsKey, duration.getSeconds())
+                    .build()));
+            builder.set(field, arrayBuilder.build(), predicate);
+        }
     }
 
     /**
@@ -170,6 +256,22 @@ public final class IngestDataPoints extends AbstractCommand<IngestDataPoints> im
      */
     public List<TimeseriesDataPoint> getDataPoints() {
         return dataPoints;
+    }
+
+    /**
+     * @return the ingest interval per data point path, see
+     * {@link #of(ThingId, List, Map, Map, DittoHeaders)}. The map is unmodifiable.
+     */
+    public Map<JsonPointer, Duration> getIngestIntervals() {
+        return ingestIntervals;
+    }
+
+    /**
+     * @return the requested retention per data point path, see
+     * {@link #of(ThingId, List, Map, Map, DittoHeaders)}. The map is unmodifiable.
+     */
+    public Map<JsonPointer, Duration> getRetentions() {
+        return retentions;
     }
 
     @Override
@@ -199,7 +301,7 @@ public final class IngestDataPoints extends AbstractCommand<IngestDataPoints> im
 
     @Override
     public IngestDataPoints setDittoHeaders(final DittoHeaders dittoHeaders) {
-        return new IngestDataPoints(thingId, dataPoints, dittoHeaders);
+        return new IngestDataPoints(thingId, dataPoints, ingestIntervals, retentions, dittoHeaders);
     }
 
     @Override
@@ -214,6 +316,8 @@ public final class IngestDataPoints extends AbstractCommand<IngestDataPoints> im
             arrayBuilder.add(dp.toJson());
         }
         jsonObjectBuilder.set(JSON_DATA_POINTS, arrayBuilder.build(), predicate);
+        appendDurations(jsonObjectBuilder, JSON_INGEST_INTERVALS, JSON_INTERVAL_SECONDS, ingestIntervals, predicate);
+        appendDurations(jsonObjectBuilder, JSON_RETENTIONS, JSON_RETENTION_SECONDS, retentions, predicate);
     }
 
     @Override
@@ -233,18 +337,22 @@ public final class IngestDataPoints extends AbstractCommand<IngestDataPoints> im
         return that.canEqual(this) &&
                 Objects.equals(thingId, that.thingId) &&
                 Objects.equals(dataPoints, that.dataPoints) &&
+                Objects.equals(ingestIntervals, that.ingestIntervals) &&
+                Objects.equals(retentions, that.retentions) &&
                 super.equals(that);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(super.hashCode(), thingId, dataPoints);
+        return Objects.hash(super.hashCode(), thingId, dataPoints, ingestIntervals, retentions);
     }
 
     @Override
     public String toString() {
         return getClass().getSimpleName() + " [" + super.toString() +
                 ", thingId=" + thingId +
-                ", dataPointCount=" + dataPoints.size() + "]";
+                ", dataPointCount=" + dataPoints.size() +
+                ", ingestIntervals=" + ingestIntervals +
+                ", retentions=" + retentions + "]";
     }
 }

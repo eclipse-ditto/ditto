@@ -18,6 +18,7 @@ import java.util.Optional;
 
 import org.eclipse.ditto.internal.utils.persistence.mongo.config.MongoDbConfig;
 import org.eclipse.ditto.timeseries.api.Capabilities;
+import org.eclipse.ditto.timeseries.api.RetentionTiers;
 
 /**
  * Configuration for the MongoDB Time Series adapter — the default Ditto-shipped implementation of
@@ -50,8 +51,9 @@ public interface MongoDbTimeseriesAdapterConfig {
     Granularity getGranularity();
 
     /**
-     * @return the default retention applied to MongoDB Time Series collections, mapped to
-     * {@code TimeSeriesOptions.expireAfter(seconds)}. Empty disables expiration — documents are
+     * @return the default retention applied to MongoDB Time Series collections without retention tiers, mapped to
+     * {@code TimeSeriesOptions.expireAfter(seconds)}; with tiers it is the retention of points requesting none, and
+     * the collection expiry is {@code RetentionLabels#collectionExpiry}. Empty disables expiration — documents are
      * kept until manually purged. An existing collection is reconciled to this value via
      * {@code collMod} the first time its namespace is written to after a restart, so a changed
      * value takes effect without manual migration — but not before that namespace next ingests.
@@ -81,6 +83,11 @@ public interface MongoDbTimeseriesAdapterConfig {
         final Duration override = getRetentionOverrides().get(String.valueOf(namespace));
         return override != null ? Optional.of(override) : getRetention();
     }
+
+    /**
+     * @return the tiers of per-property retention; disabled keeps every data point as long as its namespace.
+     */
+    RetentionTiers getRetentionTiers();
 
     /**
      * @return the maximum number of data points pulled into application memory per path on the raw

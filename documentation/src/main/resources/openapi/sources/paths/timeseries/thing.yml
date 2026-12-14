@@ -19,8 +19,8 @@ get:
     single-property endpoint apply, and they apply uniformly to every requested path. The response is
     an array with one entry (`path`, `result`, `data`) per requested path.
 
-    Only paths whose property is annotated with `ditto:timeseries.ingest = "ALL"` produce data; the
-    others come back with `count = 0`. Authorization is enforced per path (`READ_TS` by default); a
+    Only paths whose property is annotated with `ditto:timeseries.ingest = "ALL"` or an interval
+    such as `"6h"` produce data; the others come back with `count = 0`. Authorization is enforced per path (`READ_TS` by default); a
     path the caller cannot read is reported as having no data rather than leaking its existence.
   tags:
     - Timeseries
@@ -107,14 +107,16 @@ get:
       in: query
       description: |-
         Restrict the result to points whose resolved tags match every given `key:value` pair
-        (comma-separated, logical AND) — e.g. `building:A,floor:2`. Tags are declared on the WoT
-        property's `ditto:timeseries` annotation and resolved at ingestion time. A value is read like
-        an RQL literal: `floor:2` matches the number 2 and the string "2", `floor:"2"` only the
-        string "2". A leading `/` in the key is ignored. Applies to raw and aggregated reads.
+        (comma-separated, logical AND) — e.g. `attributes/building:A,attributes/floor:2`. Tags are
+        declared on the WoT property's `ditto:timeseries` annotation, keyed by the thing path they record,
+        and resolved at ingestion time. A value is read like an RQL literal: `attributes/floor:2` matches
+        the number 2 and the string "2", `attributes/floor:"2"` only the string "2". A leading `/` in the
+        key is ignored. Each key needs `READ` on the thing path it names; without it the request fails
+        with 404, as for an unreadable thing. Applies to raw and aggregated reads.
       required: false
       schema:
         type: string
-        example: 'building:A,floor:2'
+        example: 'attributes/building:A,attributes/floor:2'
     - name: timeFormat
       in: query
       description: 'Timestamp rendering in the response: `iso` (default) or `ms` (epoch milliseconds).'

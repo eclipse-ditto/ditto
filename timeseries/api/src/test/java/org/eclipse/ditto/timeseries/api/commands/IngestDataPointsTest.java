@@ -15,9 +15,11 @@ package org.eclipse.ditto.timeseries.api.commands;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
 import org.eclipse.ditto.json.JsonPointer;
@@ -81,6 +83,77 @@ public final class IngestDataPointsTest {
 
         assertThat(parsed).isEqualTo(original);
         assertThat(parsed.getDataPoints()).containsExactly(dp);
+    }
+
+    @Test
+    public void jsonRoundTripPreservesIngestIntervals() {
+        final TimeseriesDataPoint dp = samplePoint(THING_ID);
+        final IngestDataPoints original = IngestDataPoints.of(THING_ID, List.of(dp),
+                Map.of(dp.getPath(), Duration.ofHours(6), JsonPointer.of("/features/f/properties/a b/ü"),
+                        Duration.ofSeconds(30)),
+                Map.of(), DittoHeaders.newBuilder().correlationId("round-trip-2").build());
+
+        final IngestDataPoints parsed = IngestDataPoints.fromJson(original.toJson(), original.getDittoHeaders());
+
+        assertThat(parsed).isEqualTo(original);
+        assertThat(parsed.getIngestIntervals()).isEqualTo(original.getIngestIntervals());
+    }
+
+    @Test
+    public void jsonWithoutIngestIntervalsParsesToNone() {
+        final IngestDataPoints original = IngestDataPoints.of(THING_ID, List.of(samplePoint(THING_ID)),
+                DittoHeaders.empty());
+
+        assertThat(original.toJson().contains("ingestIntervals")).isFalse();
+        assertThat(IngestDataPoints.fromJson(original.toJson(), DittoHeaders.empty()).getIngestIntervals())
+                .isEmpty();
+    }
+
+    @Test
+    public void ingestIntervalThatIsNoPositiveWholeNumberOfSecondsIsRejected() {
+        for (final Duration invalid : List.of(Duration.ZERO, Duration.ofHours(-1), Duration.ofMillis(1500))) {
+            assertThatThrownBy(() -> IngestDataPoints.of(THING_ID, List.of(samplePoint(THING_ID)),
+                    Map.of(JsonPointer.of("/features/f/properties/p"), invalid), Map.of(), DittoHeaders.empty()))
+                    .as("interval %s", invalid)
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
+    public void setDittoHeadersKeepsIngestIntervals() {
+        final Map<JsonPointer, Duration> intervals = Map.of(JsonPointer.of("/features/f/properties/p"),
+                Duration.ofHours(6));
+        final IngestDataPoints original = IngestDataPoints.of(THING_ID, List.of(samplePoint(THING_ID)),
+                intervals, Map.of(), DittoHeaders.empty());
+
+        assertThat(original.setDittoHeaders(DittoHeaders.newBuilder().correlationId("c").build())
+                .getIngestIntervals()).isEqualTo(intervals);
+    }
+
+    @Test
+    public void jsonRoundTripPreservesRetentions() {
+        final TimeseriesDataPoint dp = samplePoint(THING_ID);
+        final IngestDataPoints original = IngestDataPoints.of(THING_ID, List.of(dp),
+                Map.of(dp.getPath(), Duration.ofHours(6)),
+                Map.of(dp.getPath(), Duration.ofDays(3650)),
+                DittoHeaders.newBuilder().correlationId("round-trip-3").build());
+
+        final IngestDataPoints parsed = IngestDataPoints.fromJson(original.toJson(), original.getDittoHeaders());
+
+        assertThat(parsed).isEqualTo(original);
+        assertThat(parsed.getRetentions()).containsExactly(Map.entry(dp.getPath(), Duration.ofDays(3650)));
+        assertThat(original.setDittoHeaders(DittoHeaders.empty()).getRetentions())
+                .isEqualTo(original.getRetentions());
+    }
+
+    @Test
+    public void retentionThatIsNoPositiveWholeNumberOfSecondsIsRejected() {
+        for (final Duration invalid : List.of(Duration.ZERO, Duration.ofDays(-1), Duration.ofMillis(1))) {
+            assertThatThrownBy(() -> IngestDataPoints.of(THING_ID, List.of(samplePoint(THING_ID)), Map.of(),
+                    Map.of(JsonPointer.of("/features/f/properties/p"), invalid), DittoHeaders.empty()))
+                    .as("retention %s", invalid)
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test

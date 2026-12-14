@@ -20,6 +20,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
@@ -148,6 +149,35 @@ public interface TimeseriesAdapter extends DittoExtensionPoint {
         return chain;
     }
 
+    /**
+     * Writes a batch of data points, some of which are kept for their own retention. An adapter that keeps data only
+     * per namespace ignores {@code retentions}, which the default does; see {@link #supportsPropertyRetention()}.
+     *
+     * @param dataPoints the data points to write. May be empty (no-op).
+     * @param retentions the retention per data point path, already resolved by {@link RetentionTiers#resolve}, so
+     * each value is one of the configured tiers or their maximum; a path without an entry is kept as long as the
+     * retention of its namespace. Empty when no tiers are configured.
+     * @return a {@code CompletionStage} that completes once all writes are durable.
+     * @throws NullPointerException if any argument is {@code null}.
+     */
+    default CompletionStage<Void> writeBatch(final List<TimeseriesDataPoint> dataPoints,
+            final Map<JsonPointer, Duration> retentions) {
+        checkNotNull(retentions, "retentions");
+        return writeBatch(dataPoints);
+    }
+
+    /**
+     * Whether this adapter keeps each data point for the retention passed to
+     * {@link #writeBatch(List, Map)}, independent of its namespace, and returns points of every retention from its
+     * reads. An adapter returning {@code true} should pass {@code AbstractPropertyRetentionAdapterIT} of this
+     * module's test jar.
+     *
+     * @return {@code false} by default.
+     */
+    default boolean supportsPropertyRetention() {
+        return false;
+    }
+
     // --- Query ---
 
     /**
@@ -186,6 +216,26 @@ public interface TimeseriesAdapter extends DittoExtensionPoint {
             final JsonPointer path, final Instant from, final Instant to, final int limit) {
         throw new UnsupportedOperationException(
                 getClass().getName() + " does not implement scan(...).");
+    }
+
+    /**
+     * Returns which of the given ranges of one Thing hold at least one data point. The ingest interval asks this for
+     * the windows of all properties of a batch at once; ranges of one path do not overlap.
+     * <p>
+     * The default answers with one {@link #scan} per run of adjacent ranges of a path. An adapter that can answer
+     * all ranges with one read should override it.
+     *
+     * @param thingId the Thing whose series to look at.
+     * @param ranges the ranges to look at.
+     * @return a {@code CompletionStage} completing with the ranges holding a point, a subset of {@code ranges}.
+     * @throws NullPointerException if {@code thingId} or {@code ranges} is {@code null}.
+     * @throws UnsupportedOperationException if this adapter implements neither this method nor {@code scan}.
+     */
+    default CompletionStage<Set<SeriesRange>> occupiedRanges(final ThingId thingId,
+            final Collection<SeriesRange> ranges) {
+        checkNotNull(thingId, "thingId");
+        checkNotNull(ranges, "ranges");
+        return SeriesRangeScans.occupiedRanges(this, thingId, ranges);
     }
 
     /**

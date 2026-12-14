@@ -353,6 +353,33 @@ public final class MongoDbTimeseriesAdapterIT {
     }
 
     @Test
+    public void paginationReturnsEveryPointSharingTimestampAndRevision() throws Exception {
+        final Instant ts = Instant.parse("2026-01-14T10:00:00Z");
+        adapter.writeBatch(Arrays.asList(
+                dataPoint(ts, 1.0, PATH, 0L),
+                dataPoint(ts, 2.0, PATH, 0L),
+                dataPoint(ts, 3.0, PATH, 0L))).toCompletableFuture().get();
+
+        for (final SortOrder order : SortOrder.values()) {
+            final List<Double> collected = new ArrayList<>();
+            String cursor = null;
+            int pages = 0;
+            do {
+                final TimeseriesQuery page = TimeseriesQuery.of(thingId, Collections.singletonList(PATH),
+                        Instant.parse("2026-01-14T09:00:00Z"), Instant.parse("2026-01-14T11:00:00Z"),
+                        null, null, null, 1, null, null, cursor, order);
+                final TimeseriesQueryResult result = adapter.query(page).toCompletableFuture().get().get(0);
+                result.getData().forEach(v -> collected.add(v.getValue().orElseThrow().asDouble()));
+                cursor = result.getMeta().getNextCursor().orElse(null);
+                pages++;
+                assertThat(pages).as("pagination must terminate").isLessThanOrEqualTo(4);
+            } while (cursor != null);
+
+            assertThat(collected).as(order.name()).containsExactlyInAnyOrder(1.0, 2.0, 3.0);
+        }
+    }
+
+    @Test
     public void tagsAreReturnedInResultMeta() throws Exception {
         adapter.writeBatch(Collections.singletonList(
                 dataPoint(Instant.parse("2026-01-14T10:00:00Z"), 22.5))).toCompletableFuture().get();
@@ -629,6 +656,8 @@ public final class MongoDbTimeseriesAdapterIT {
 
     @Test
     public void retentionAppliesOnCreateAndReconcilesExistingCollectionOnRestart() throws Exception {
+        // Its own collection: an expiry of hours on the shared one lets the TTL monitor delete other tests' points.
+        thingId = ThingId.of("it.timeseries.retention", thingId.getName());
         final String collectionName = MongoDbTimeseriesAdapter.collectionNameFor(
                 DefaultMongoDbTimeseriesAdapterConfig.of(mongoDbConfig(), "ts_", Granularity.SECONDS),
                 thingId);

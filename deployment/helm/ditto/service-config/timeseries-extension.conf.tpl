@@ -29,6 +29,15 @@ ditto {
   }
   {{- end }}
 
+  {{- with .Values.timeseries.config.retentionTiers }}
+  # Retentions a property may request (env vars can't carry a list; rendered here).
+  timeseries.retention-tiers = [
+  {{- range $index, $tier := . }}
+    "{{ $tier }}"
+  {{- end }}
+  ]
+  {{- end }}
+
   {{- with .Values.timeseries.config.adapter.mongodb.capabilities }}
   {{- if .pushableAggregations }}
   # Aggregations MongoDB pushes down natively (lists can't come from env vars; rendered here).

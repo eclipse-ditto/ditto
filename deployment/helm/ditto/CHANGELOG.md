@@ -38,6 +38,11 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
 - New `timeseries.config.shutdownTimeout` (default `12s`), passed to the timeseries service as
   `TIMESERIES_SHUTDOWN_TIMEOUT`: how long a stopping Thing actor (passivation or shard hand-off) waits for its
   in-flight writes before it stops anyway.
+- New `timeseries.config.retentionTiers` (default empty, off) and `timeseries.config.maxPropertyRetention` (default
+  empty, inheriting `3650d`; passed as `TIMESERIES_MAX_PROPERTY_RETENTION` when set): the retentions a property may request in its WoT model,
+  for every adapter. When tiers are set, the MongoDB adapter labels every point with its retention and keeps
+  collections up to `maxPropertyRetention` (or the namespace retention, if longer), expiring shorter tiers through
+  partial TTL indexes (MongoDB 7.0+; the timeseries service stops at startup on an older server).
 
 ## [4.12.0]
 

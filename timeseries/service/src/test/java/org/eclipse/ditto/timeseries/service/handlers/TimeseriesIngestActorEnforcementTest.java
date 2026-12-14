@@ -55,6 +55,7 @@ import org.eclipse.ditto.things.model.ThingsModelFactory;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotModifiableException;
 import org.eclipse.ditto.timeseries.api.HealthStatus;
+import org.eclipse.ditto.timeseries.api.RetentionTiers;
 import org.eclipse.ditto.timeseries.api.TimeseriesAdapter;
 import org.eclipse.ditto.timeseries.model.TimeseriesDataPoint;
 import org.eclipse.ditto.timeseries.model.TimeseriesDataInvalidException;
@@ -62,6 +63,7 @@ import org.eclipse.ditto.timeseries.model.TimeseriesDataSeries;
 import org.eclipse.ditto.timeseries.model.TimeseriesDataValue;
 import org.eclipse.ditto.timeseries.model.TimeseriesQuery;
 import org.eclipse.ditto.timeseries.model.TimeseriesQueryResult;
+import org.eclipse.ditto.timeseries.model.TimeseriesResultMeta;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseries;
 import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseriesResponse;
 import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesData;
@@ -292,7 +294,7 @@ public final class TimeseriesIngestActorEnforcementTest {
         final ThingId entityId = ThingId.of("org.eclipse.ditto", "sensor-" + actorNameSuffix);
         return actorSystem.actorOf(
                 Props.create(TimeseriesIngestActor.class, adapter, thingsShard, provider, simplifiedReadPermission,
-                        TimeseriesIngestActor.DEFAULT_SHUTDOWN_TIMEOUT),
+                        TimeseriesIngestActor.DEFAULT_SHUTDOWN_TIMEOUT, RetentionTiers.disabled()),
                 entityId.toString());
     }
 
@@ -370,10 +372,111 @@ public final class TimeseriesIngestActorEnforcementTest {
         }};
     }
 
+    @Test
+    public void aTagWhoseFieldIsNotReadableIsDroppedFromTheResult() {
+        final Map<String, JsonValue> tags = readTags(policyEnforcerWithGrants(
+                "thing:/", Permission.READ_TS, "thing:/attributes/floor", Permission.READ), "tags-partial");
+
+        assertThat(tags).containsOnly(Map.entry("attributes/floor", JsonValue.of(2)));
+    }
+
+    @Test
+    public void everyTagIsReturnedWithReadOnTheThing() {
+        final Map<String, JsonValue> tags = readTags(
+                policyEnforcerWithGrants(JsonPointer.empty(), Permission.READ_TS, Permission.READ), "tags-all");
+
+        assertThat(tags).containsOnly(Map.entry("attributes/building", JsonValue.of("B1")),
+                Map.entry("attributes/floor", JsonValue.of(2)));
+    }
+
+    @Test
+    public void aTagWhoseFieldIsRevokedIsDroppedFromTheResult() {
+        final Policy policy = PoliciesModelFactory.newPolicy("""
+                {
+                  "policyId": "org.eclipse.ditto:sensor-policy",
+                  "entries": {
+                    "DEFAULT": {
+                      "subjects": { "%s": { "type": "test" } },
+                      "resources": {
+                        "thing:/": { "grant": ["READ", "READ_TS"], "revoke": [] },
+                        "thing:/attributes/building": { "grant": [], "revoke": ["READ"] }
+                      }
+                    }
+                  }
+                }
+                """.formatted(SUBJECT_ID));
+
+        final Map<String, JsonValue> tags = readTags(PolicyEnforcer.of(policy), "tags-revoked");
+
+        assertThat(tags).containsOnly(Map.entry("attributes/floor", JsonValue.of(2)));
+    }
+
+    @Test
+    public void aStoredTagWithoutValidPathIsDroppedRatherThanFailingTheRead() {
+        final Map<String, JsonValue> tags = readTags(
+                policyEnforcerWithGrants(JsonPointer.empty(), Permission.READ_TS, Permission.READ), "tags-invalid",
+                Map.of("attributes//x", JsonValue.of("x"), "attributes/floor", JsonValue.of(2)));
+
+        assertThat(tags).containsOnly(Map.entry("attributes/floor", JsonValue.of(2)));
+    }
+
+    private Map<String, JsonValue> readTags(final PolicyEnforcer enforcer, final String actorNameSuffix) {
+        return readTags(enforcer, actorNameSuffix,
+                Map.of("attributes/building", JsonValue.of("B1"), "attributes/floor", JsonValue.of(2)));
+    }
+
+    private Map<String, JsonValue> readTags(final PolicyEnforcer enforcer, final String actorNameSuffix,
+            final Map<String, JsonValue> storedTags) {
+
+        final TestKit probe = new TestKit(actorSystem);
+        final TestProbe thingsShard = new TestProbe(actorSystem);
+        final TimeseriesAdapter adapter = new PathCapturingAdapter(storedTags);
+        final ActorRef actor = startEntity(thingsShard.ref(), stubProvider(enforcer), adapter, false,
+                actorNameSuffix);
+
+        actor.tell(retrieveTimeseries(authHeaders(actorNameSuffix + "-cid")), probe.getRef());
+        thingsShard.expectMsgClass(SudoRetrieveThing.class);
+        thingsShard.reply(SudoRetrieveThingResponse.of(
+                thingWithPolicy(THING_ID, POLICY_ID).toJson(), DittoHeaders.empty()));
+
+        final RetrieveTimeseriesResponse response = probe.expectMsgClass(RetrieveTimeseriesResponse.class);
+        assertThat(response.getResults()).hasSize(1);
+        return response.getResults().get(0).getMeta().getTags();
+    }
+
+    private static PolicyEnforcer policyEnforcerWithGrants(final String resource, final String permission,
+            final String otherResource, final String otherPermission) {
+
+        final Policy policy = PoliciesModelFactory.newPolicy("""
+                {
+                  "policyId": "org.eclipse.ditto:sensor-policy",
+                  "entries": {
+                    "DEFAULT": {
+                      "subjects": { "%s": { "type": "test" } },
+                      "resources": {
+                        "%s": { "grant": ["%s"], "revoke": [] },
+                        "%s": { "grant": ["%s"], "revoke": [] }
+                      }
+                    }
+                  }
+                }
+                """.formatted(SUBJECT_ID, resource, permission, otherResource, otherPermission));
+        return PolicyEnforcer.of(policy);
+    }
+
     /** Records the paths the adapter was actually asked for. */
     private static final class PathCapturingAdapter implements TimeseriesAdapter {
 
+        private final Map<String, JsonValue> tags;
         private volatile List<JsonPointer> queriedPaths = List.of();
+
+        private PathCapturingAdapter() {
+            this(Map.of());
+        }
+
+        private PathCapturingAdapter(final Map<String, JsonValue> tags) {
+            this.tags = tags;
+        }
 
         @Override
         public CompletionStage<Void> initialize() {
@@ -398,7 +501,13 @@ public final class TimeseriesIngestActorEnforcementTest {
         @Override
         public CompletionStage<List<TimeseriesQueryResult>> query(final TimeseriesQuery query) {
             queriedPaths = List.copyOf(query.getPaths());
-            return CompletableFuture.completedFuture(List.of());
+            if (tags.isEmpty()) {
+                return CompletableFuture.completedFuture(List.of());
+            }
+            return CompletableFuture.completedFuture(query.getPaths().stream()
+                    .map(path -> TimeseriesQueryResult.of(query.getThingId(), path, query,
+                            TimeseriesResultMeta.of(0, null, "number", tags, false, null), List.of()))
+                    .toList());
         }
     }
 
@@ -535,7 +644,7 @@ public final class TimeseriesIngestActorEnforcementTest {
     }
 
     @Test
-    public void futureTimestampIsRejectedBeforeAnyLookup() {
+    public void futureTimestampOfAnAuthorizedWriteIsRejected() {
         new TestKit(actorSystem) {{
             final TestProbe thingsShard = new TestProbe(actorSystem);
             final WriteCapturingAdapter adapter = new WriteCapturingAdapter(null);
@@ -544,9 +653,9 @@ public final class TimeseriesIngestActorEnforcementTest {
 
             actor.tell(modify(authHeaders("future-cid"), series(PATH, Instant.now().plus(Duration.ofMinutes(2)))),
                     getRef());
+            replyWithThing(thingsShard);
 
             expectMsgClass(TimeseriesDataInvalidException.class);
-            thingsShard.expectNoMessage(scala.concurrent.duration.FiniteDuration.apply(200, "ms"));
             assertThat(adapter.written).isEmpty();
         }};
     }
@@ -633,10 +742,28 @@ public final class TimeseriesIngestActorEnforcementTest {
 
             actor.tell(modify(authHeaders("expired-cid"),
                     series(PATH, now.minus(Duration.ofDays(10)), now.minus(Duration.ofDays(91)))), getRef());
+            replyWithThing(thingsShard);
 
             final TimeseriesDataInvalidException error = expectMsgClass(TimeseriesDataInvalidException.class);
             assertThat(error.getMessage()).contains("retention of <90d>");
-            thingsShard.expectNoMessage(scala.concurrent.duration.FiniteDuration.apply(200, "ms"));
+            assertThat(adapter.written).isEmpty();
+        }};
+    }
+
+    @Test
+    public void anUnauthorizedWriteOutsideTheRetentionLearnsNothingAboutTheRetention() {
+        new TestKit(actorSystem) {{
+            final TestProbe thingsShard = new TestProbe(actorSystem);
+            final WriteCapturingAdapter adapter = new WriteCapturingAdapter(null,
+                    CompletableFuture.completedFuture(null), Duration.ofDays(90));
+            final ActorRef actor = startEntity(thingsShard.ref(),
+                    stubProvider(policyEnforcerWithGrants(PATH, "READ")), adapter, false, "write-expired-denied");
+
+            actor.tell(modify(authHeaders("expired-denied-cid"),
+                    series(PATH, Instant.now().minus(Duration.ofDays(91)))), getRef());
+            replyWithThing(thingsShard);
+
+            expectMsgClass(ThingNotModifiableException.class);
             assertThat(adapter.written).isEmpty();
         }};
     }

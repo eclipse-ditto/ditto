@@ -106,6 +106,33 @@ public final class TimeseriesCursorTest {
                 .isThrownBy(() -> TimeseriesCursor.decode(badTimestamp));
     }
 
+    @Test
+    public void tieBreakerRoundTrips() {
+        final TimeseriesCursor original = TimeseriesCursor.of(TIMESTAMP, REVISION, "65a1f0c2e4b0a1b2c3d4e5f6");
+
+        final TimeseriesCursor reconstructed = TimeseriesCursor.decode(original.encode());
+
+        assertThat(reconstructed).isEqualTo(original);
+        assertThat(reconstructed.getTieBreaker()).contains("65a1f0c2e4b0a1b2c3d4e5f6");
+    }
+
+    @Test
+    public void cursorWithoutTieBreakerDecodesWithoutOne() {
+        final String withoutTieBreaker = base64Url("{\"t\":\"2026-01-15T10:30:00Z\",\"r\":42}");
+
+        final TimeseriesCursor decoded = TimeseriesCursor.decode(withoutTieBreaker);
+
+        assertThat(decoded.getTieBreaker()).isEmpty();
+    }
+
+    @Test
+    public void decodeRejectsNonStringTieBreaker() {
+        final String badTieBreaker = base64Url("{\"t\":\"2026-01-15T10:30:00Z\",\"r\":42,\"i\":7}");
+
+        assertThatExceptionOfType(TimeseriesQueryInvalidException.class)
+                .isThrownBy(() -> TimeseriesCursor.decode(badTieBreaker));
+    }
+
     private static String base64Url(final String raw) {
         return Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(raw.getBytes(StandardCharsets.UTF_8));

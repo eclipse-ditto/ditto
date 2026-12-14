@@ -41,12 +41,15 @@ import org.eclipse.ditto.timeseries.model.TimeseriesDataValue;
  *     "thingId": "org.eclipse.ditto:sensor-1",
  *     "path": "/features/env/properties/temperature",
  *     "tags": { "attributes/building": "A" },
- *     "unit": "cel"
+ *     "unit": "cel",
+ *     "ret": "3650d"
  *   },
  *   "value": 23.5,
  *   "revision": 42
  * }
  * </pre>
+ * <p>
+ * {@code ret} is the retention label, present only with retention tiers.
  * <p>
  * Per the per-series type-binding rule from the pre-implementation review (issue #2291 comment),
  * only scalar JSON values (number, string, boolean, null) are accepted; objects and arrays are
@@ -80,6 +83,9 @@ public final class TimeseriesBsonMapper {
     /** Field name for the unit string inside {@code meta}. */
     static final String META_UNIT = "unit";
 
+    /** Field name for the retention label inside {@code meta}, e.g. {@code "3650d"}; set only with retention tiers. */
+    static final String META_RETENTION = "ret";
+
     private TimeseriesBsonMapper() {
         throw new AssertionError();
     }
@@ -94,9 +100,26 @@ public final class TimeseriesBsonMapper {
      * (only scalar values are stored in a timeseries).
      */
     public static Document toDocument(final TimeseriesDataPoint dataPoint) {
+        return toDocument(dataPoint, null);
+    }
+
+    /**
+     * Converts a {@link TimeseriesDataPoint} to its BSON document representation, labelled with the retention it is
+     * stored with.
+     *
+     * @param dataPoint the data point to convert.
+     * @param retentionLabel the label put into {@code meta.ret}, or {@code null} for none.
+     * @return the BSON document ready for insertion into the MongoDB Time Series collection.
+     * @throws NullPointerException if {@code dataPoint} is {@code null}.
+     * @throws IllegalArgumentException if the data point's value is a JSON array or JSON object.
+     */
+    static Document toDocument(final TimeseriesDataPoint dataPoint, @Nullable final String retentionLabel) {
         checkNotNull(dataPoint, "dataPoint");
 
         final Document meta = buildMeta(dataPoint);
+        if (retentionLabel != null) {
+            meta.append(META_RETENTION, retentionLabel);
+        }
 
         final Document document = new Document();
         document.append(FIELD_TIMESTAMP, Date.from(dataPoint.getTimestamp()));

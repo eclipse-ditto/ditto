@@ -23,16 +23,24 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.ThreadSafe;
@@ -40,7 +48,9 @@ import javax.annotation.concurrent.ThreadSafe;
 import org.apache.pekko.actor.ActorSystem;
 import org.bson.Document;
 import org.bson.conversions.Bson;
+import org.bson.types.ObjectId;
 import org.eclipse.ditto.internal.utils.config.DefaultScopedConfig;
+import org.eclipse.ditto.internal.utils.config.DittoConfigError;
 import org.eclipse.ditto.internal.utils.persistence.mongo.DittoMongoClient;
 import org.eclipse.ditto.internal.utils.persistence.mongo.MongoClientWrapper;
 import org.eclipse.ditto.internal.utils.persistence.mongo.config.DefaultMongoDbConfig;
@@ -49,6 +59,8 @@ import org.eclipse.ditto.json.JsonValue;
 import org.eclipse.ditto.things.model.ThingId;
 import org.eclipse.ditto.timeseries.api.Capabilities;
 import org.eclipse.ditto.timeseries.api.HealthStatus;
+import org.eclipse.ditto.timeseries.api.RetentionTiers;
+import org.eclipse.ditto.timeseries.api.SeriesRange;
 import org.eclipse.ditto.timeseries.api.TimeseriesAdapter;
 import org.eclipse.ditto.timeseries.api.compute.TimeseriesComputeKernel;
 import org.eclipse.ditto.timeseries.model.AggregatedTimeseriesResult;
@@ -75,9 +87,12 @@ import com.mongodb.client.model.Aggregates;
 import com.mongodb.client.model.BsonField;
 import com.mongodb.client.model.CreateCollectionOptions;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.IndexOptions;
+import com.mongodb.client.model.Indexes;
 import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.TimeSeriesGranularity;
 import com.mongodb.client.model.TimeSeriesOptions;
+import com.mongodb.client.model.Updates;
 import com.mongodb.reactivestreams.client.FindPublisher;
 import com.mongodb.reactivestreams.client.MongoClient;
 import com.mongodb.reactivestreams.client.MongoCollection;
@@ -102,12 +117,23 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MongoDbTimeseriesAdapter.class);
 
+    private static final Duration RETENTION_RETRY_DELAY = Duration.ofMinutes(1);
+    private static final Duration MIGRATION_MAX_RETRY_DELAY = Duration.ofHours(1);
+
+    static final String SERIES_INDEX_NAME = "ditto_series";
+
+    /**
+     * MongoDB's error code for an index on the same keys under another name.
+     */
+    private static final int INDEX_OPTIONS_CONFLICT = 85;
+
     /**
      * MongoDB field name for the time-series timestamp axis. Stored as the {@code timeField} in the
      * collection's TimeSeriesOptions so MongoDB knows which field to bucket on. Mirrors the value
      * already in use by {@link TimeseriesBsonMapper#FIELD_TIMESTAMP}.
      */
     static final String TIME_FIELD = TimeseriesBsonMapper.FIELD_TIMESTAMP;
+    private static final String ID_FIELD = "_id";
 
     /**
      * MongoDB field name for the meta document. Stored as the {@code metaField} in the
@@ -144,6 +170,7 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
      */
     static final String CONFIG_PATH = "ditto.timeseries.adapter.mongodb";
 
+    private final Duration retentionRetryDelay;
     private final MongoDbTimeseriesAdapterConfig config;
 
     private final AtomicReference<State> state = new AtomicReference<>(State.notInitialized());
@@ -156,6 +183,45 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
      */
     private final ConcurrentHashMap<String, CompletionStage<Void>> ensuredCollections =
             new ConcurrentHashMap<>();
+
+    /**
+     * Per collection and retention label: the partial TTL index that expires the points with that label.
+     */
+    private final ConcurrentHashMap<String, CompletionStage<Void>> ensuredRetentionIndexes =
+            new ConcurrentHashMap<>();
+
+    /**
+     * Per existing collection: labelling its points without a retention and then changing its expiry to
+     * {@link RetentionLabels#collectionExpiry}, in the background.
+     */
+    private final ConcurrentHashMap<String, CompletionStage<Void>> migratedCollections = new ConcurrentHashMap<>();
+
+    /**
+     * Per collection whose migration failed: the failures in a row, which set the delay before the next attempt.
+     */
+    private final ConcurrentHashMap<String, Integer> migrationFailures = new ConcurrentHashMap<>();
+
+    /**
+     * Collections whose stored labels are indexed and whose points all carry a label, so a retried migration only
+     * changes the expiry.
+     */
+    private final Set<String> labelledCollections = ConcurrentHashMap.newKeySet();
+
+    /**
+     * TTL indexes, as collection and label, whose last attempt failed.
+     */
+    private final Set<String> failedRetentionIndexes = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Per collection: the TTL indexes of every tier and of the namespace retention, in the background.
+     */
+    private final ConcurrentHashMap<String, CompletionStage<Void>> tierIndexes = new ConcurrentHashMap<>();
+
+    /**
+     * Per collection: the index on Thing, path and time that reads of one Thing use. The {@code meta} index of a Time
+     * Series collection only serves a match on the whole {@code meta} document.
+     */
+    private final ConcurrentHashMap<String, CompletionStage<Void>> seriesIndexes = new ConcurrentHashMap<>();
 
     /**
      * Creates the adapter as the {@code timeseries-adapter} extension, configured by {@code ditto.mongodb} and
@@ -172,7 +238,12 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
      * @param config the adapter configuration.
      */
     public MongoDbTimeseriesAdapter(final MongoDbTimeseriesAdapterConfig config) {
+        this(config, RETENTION_RETRY_DELAY);
+    }
+
+    private MongoDbTimeseriesAdapter(final MongoDbTimeseriesAdapterConfig config, final Duration retentionRetryDelay) {
         this.config = checkNotNull(config, "config");
+        this.retentionRetryDelay = retentionRetryDelay;
     }
 
     @Override
@@ -180,10 +251,16 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
         return config.getRetention(namespace);
     }
 
+    @Override
+    public boolean supportsPropertyRetention() {
+        return true;
+    }
+
     static MongoDbTimeseriesAdapterConfig configOf(final Config rootConfig) {
         return DefaultMongoDbTimeseriesAdapterConfig.of(
                 DefaultMongoDbConfig.of(DefaultScopedConfig.dittoScoped(rootConfig)),
-                rootConfig.getConfig(CONFIG_PATH));
+                rootConfig.getConfig(CONFIG_PATH),
+                RetentionTiers.fromConfig(rootConfig));
     }
 
     @Override
@@ -209,6 +286,9 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
         // MongoClients construction is lazy, so without this probe an unreachable backend would
         // still report UP.
         return asVoidStage(database.runCommand(new Document("ping", 1)))
+                .thenCompose(ignored -> mongoConfig.getRetentionTiers().isEnabled()
+                        ? requirePartialTtlIndexSupport(database)
+                        : CompletableFuture.completedFuture(null))
                 .whenComplete((ignored, throwable) -> {
                     if (throwable == null) {
                         final State previous = state.getAndSet(State.initialized(mongoConfig, client, database));
@@ -225,6 +305,19 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
                         } catch (final RuntimeException ignoredClose) {
                             // Best-effort close — the ping failure is the surfaceable error.
                         }
+                    }
+                });
+    }
+
+    static CompletionStage<Void> requirePartialTtlIndexSupport(final MongoDatabase database) {
+        return collectAll(database.runCommand(new Document("buildInfo", 1)))
+                .thenApply(results -> results.isEmpty() ? new Document() : results.get(0))
+                .thenAccept(buildInfo -> {
+                    final List<?> version = buildInfo.getList("versionArray", Object.class);
+                    if (version == null || version.isEmpty() || ((Number) version.get(0)).intValue() < 7) {
+                        throw new DittoConfigError("<" + RetentionTiers.TIERS_CONFIG_PATH + "> needs " +
+                                "partial TTL indexes on time series collections, which MongoDB supports from 7.0, " +
+                                "but the server is <" + buildInfo.getString("version") + ">.");
                     }
                 });
     }
@@ -262,6 +355,11 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
                         LOGGER.warn("MongoDB timeseries backend did not answer a ping: {}", error.toString());
                         return HealthStatus.DOWN;
                     }
+                    if (!migrationFailures.isEmpty() || !failedRetentionIndexes.isEmpty()) {
+                        LOGGER.warn("Timeseries collections still not migrated to retention tiers: {}; TTL indexes " +
+                                "still missing: {}", migrationFailures.keySet(), failedRetentionIndexes);
+                        return HealthStatus.DEGRADED;
+                    }
                     return HealthStatus.UP;
                 });
     }
@@ -275,20 +373,46 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
                     "MongoDbTimeseriesAdapter is not initialised."));
         }
 
+        final String namespace = dataPoint.getThingId().getNamespace();
+        final boolean tiered = current.config.getRetentionTiers().isEnabled();
+        @Nullable final Duration retention =
+                tiered ? RetentionLabels.retentionOf(current.config, namespace, null) : null;
         final Document document;
         try {
-            document = TimeseriesBsonMapper.toDocument(dataPoint);
+            document = TimeseriesBsonMapper.toDocument(dataPoint, tiered ? RetentionLabels.label(retention) : null);
         } catch (final RuntimeException e) {
             return failedStage(e);
         }
 
         return ensureCollection(current, dataPoint.getThingId())
-                .thenCompose(collection -> asVoidStage(collection.insertOne(document)));
+                .thenCompose(collection -> {
+                    if (retention != null) {
+                        ensureRetentionIndexes(current, collection, collectionNameFor(current.config,
+                                dataPoint.getThingId()), namespace, Set.of(retention));
+                    }
+                    return asVoidStage(collection.insertOne(document));
+                });
     }
 
     @Override
     public CompletionStage<Void> writeBatch(final List<TimeseriesDataPoint> dataPoints) {
+        return writeBatch(dataPoints, Map.of());
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * With retention tiers, every point is labelled in {@code meta.ret} with the retention it is stored with: its
+     * entry in {@code retentions}, else the retention of its namespace. Each label kept shorter than the collection
+     * gets a partial TTL index, built in the background when the collection is first used and on the first point with
+     * the label, without delaying the write; until it exists, those points are kept as long as the collection. Without
+     * tiers, {@code retentions} is ignored.
+     */
+    @Override
+    public CompletionStage<Void> writeBatch(final List<TimeseriesDataPoint> dataPoints,
+            final Map<JsonPointer, Duration> retentions) {
         checkNotNull(dataPoints, "dataPoints");
+        checkNotNull(retentions, "retentions");
         if (dataPoints.isEmpty()) {
             return CompletableFuture.completedFuture(null);
         }
@@ -302,29 +426,177 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
         // Group by collection (i.e. by Thing namespace) and issue one insertMany per collection.
         // For the MVP we expect callers to batch by Thing already; the loop preserves correctness
         // for mixed-namespace batches by walking once and grouping inline.
+        final boolean tiered = current.config.getRetentionTiers().isEnabled();
         final java.util.LinkedHashMap<String, List<Document>> grouped = new java.util.LinkedHashMap<>();
         final java.util.LinkedHashMap<String, ThingId> firstThingIdByCollection = new java.util.LinkedHashMap<>();
+        final Map<String, Set<Duration>> retentionsByCollection = new HashMap<>();
         for (final TimeseriesDataPoint dp : dataPoints) {
             checkNotNull(dp, "dataPoint in batch");
             final String name = collectionNameFor(current.config, dp.getThingId());
+            @Nullable final Duration retention = tiered
+                    ? RetentionLabels.retentionOf(current.config, dp.getThingId().getNamespace(),
+                            retentions.get(dp.getPath()))
+                    : null;
             final Document document;
             try {
-                document = TimeseriesBsonMapper.toDocument(dp);
+                document = TimeseriesBsonMapper.toDocument(dp, tiered ? RetentionLabels.label(retention) : null);
             } catch (final RuntimeException e) {
                 return failedStage(e);
             }
             grouped.computeIfAbsent(name, k -> new ArrayList<>()).add(document);
             firstThingIdByCollection.putIfAbsent(name, dp.getThingId());
+            if (retention != null) {
+                retentionsByCollection.computeIfAbsent(name, k -> new HashSet<>()).add(retention);
+            }
         }
 
         CompletionStage<Void> chain = CompletableFuture.completedFuture(null);
         for (final java.util.Map.Entry<String, List<Document>> entry : grouped.entrySet()) {
             final ThingId firstThingId = firstThingIdByCollection.get(entry.getKey());
             final List<Document> docs = entry.getValue();
+            final Set<Duration> labelled = retentionsByCollection.getOrDefault(entry.getKey(), Set.of());
             chain = chain.thenCompose(ignored -> ensureCollection(current, firstThingId)
-                    .thenCompose(coll -> asVoidStage(coll.insertMany(docs))));
+                    .thenCompose(coll -> {
+                        ensureRetentionIndexes(current, coll, entry.getKey(), firstThingId.getNamespace(), labelled);
+                        return asVoidStage(coll.insertMany(docs));
+                    }));
         }
         return chain;
+    }
+
+    /**
+     * Ensures the TTL index of every retention the collection would keep longer; until one exists, its points are kept
+     * as long as the collection.
+     */
+    private CompletionStage<Void> ensureRetentionIndexes(final State current,
+            final MongoCollection<Document> collection, final String name, final String namespace,
+            final Set<Duration> retentions) {
+
+        @Nullable final Duration collectionExpiry =
+                RetentionLabels.collectionExpiry(current.config, namespace).orElse(null);
+        return allOf(retentions.stream()
+                .filter(retention -> RetentionLabels.needsIndex(collectionExpiry, retention))
+                .map(retention -> ensureRetentionIndex(collection, name, retention)));
+    }
+
+    /**
+     * Ensures the TTL index of every label already stored in the collection that {@code collectionExpiry} would keep
+     * longer, e.g. a label equal to the previous expiry, which needed no index of its own.
+     */
+    private CompletionStage<Void> ensureStoredLabelIndexes(final MongoCollection<Document> collection,
+            final String name, @Nullable final Duration collectionExpiry) {
+
+        final String retentionField = META_FIELD + "." + TimeseriesBsonMapper.META_RETENTION;
+        return collectAll(collection.aggregate(List.of(Aggregates.group("$" + retentionField))))
+                .thenCompose(groups -> allOf(groups.stream()
+                        .map(group -> group.get("_id"))
+                        .filter(String.class::isInstance)
+                        .flatMap(label -> RetentionLabels.retentionOfLabel((String) label).stream())
+                        .filter(retention -> RetentionLabels.needsIndex(collectionExpiry, retention))
+                        .map(retention -> ensureRetentionIndex(collection, name, retention))));
+    }
+
+    /** Every retention a point of the namespace can be labelled with. */
+    private static Set<Duration> tierRetentions(final MongoDbTimeseriesAdapterConfig config, final String namespace) {
+        final Set<Duration> retentions = new HashSet<>(config.getRetentionTiers().getTiers());
+        retentions.add(config.getRetentionTiers().getMaxPropertyRetention());
+        config.getRetention(namespace).ifPresent(retentions::add);
+        return retentions;
+    }
+
+    private static CompletionStage<Void> allOf(final Stream<CompletionStage<Void>> stages) {
+        return CompletableFuture.allOf(stages.map(CompletionStage::toCompletableFuture)
+                .toArray(CompletableFuture[]::new));
+    }
+
+    /**
+     * Creates the partial TTL index expiring the points labelled with {@code retention}, at most once per JVM; a
+     * failure is retried by a write after {@link #RETENTION_RETRY_DELAY}, and until then the adapter reports
+     * {@link HealthStatus#DEGRADED}.
+     */
+    private CompletionStage<Void> ensureRetentionIndex(final MongoCollection<Document> collection,
+            final String name, final Duration retention) {
+
+        final String label = RetentionLabels.label(retention);
+        final String key = name + "|" + label;
+        return cachedWithRetry(ensuredRetentionIndexes, key, () -> {
+            final IndexOptions options = new IndexOptions()
+                    .name("ditto_retention_" + label)
+                    .expireAfter(retention.toSeconds(), TimeUnit.SECONDS)
+                    .partialFilterExpression(
+                            Filters.eq(META_FIELD + "." + TimeseriesBsonMapper.META_RETENTION, label));
+            LOGGER.info("Ensuring the TTL index expiring points with retention <{}> in timeseries collection <{}>.",
+                    label, name);
+            return asVoidStage(collection.createIndex(Indexes.ascending(TIME_FIELD), options))
+                    .whenComplete((ignored, throwable) -> {
+                        if (throwable == null) {
+                            failedRetentionIndexes.remove(key);
+                        } else {
+                            failedRetentionIndexes.add(key);
+                            LOGGER.warn("Failed to create the TTL index for retention <{}> in timeseries collection " +
+                                            "<{}>, retrying in <{}>; until then its points are kept as long as the " +
+                                            "collection. Cause: {}", label, name, retentionRetryDelay,
+                                    unwrapCompletion(throwable).getMessage());
+                        }
+                    });
+        });
+    }
+
+    /**
+     * Creates the index on Thing, path and time, in the background of the write that triggers it; an index on the same
+     * keys under another name counts as created. A failure is retried after {@link #RETENTION_RETRY_DELAY}.
+     */
+    private CompletionStage<Void> ensureSeriesIndex(final MongoCollection<Document> collection,
+            final String name) {
+
+        final IndexOptions options = new IndexOptions().name(SERIES_INDEX_NAME);
+        return asVoidStage(collection.createIndex(Indexes.ascending(
+                        META_FIELD + "." + TimeseriesBsonMapper.META_THING_ID,
+                        META_FIELD + "." + TimeseriesBsonMapper.META_PATH,
+                        TIME_FIELD), options))
+                .handle((ignored, throwable) -> {
+                    if (throwable == null) {
+                        return CompletableFuture.<Void>completedFuture(null);
+                    }
+                    final Throwable cause = unwrapCompletion(throwable);
+                    if (cause instanceof com.mongodb.MongoCommandException mce &&
+                            mce.getErrorCode() == INDEX_OPTIONS_CONFLICT) {
+                        return CompletableFuture.<Void>completedFuture(null);
+                    }
+                    LOGGER.warn("Failed to create the index <{}> in timeseries collection <{}>, retrying in <{}>; " +
+                                    "until then reads of one thing look at the points of all things in their time " +
+                                    "range. Cause: {}", SERIES_INDEX_NAME, name, retentionRetryDelay,
+                            cause.getMessage());
+                    return CompletableFuture.<Void>failedFuture(cause);
+                })
+                .thenCompose(stage -> stage);
+    }
+
+    private CompletionStage<Void> cachedWithRetry(final ConcurrentHashMap<String, CompletionStage<Void>> cache,
+            final String key, final Supplier<CompletionStage<Void>> action) {
+
+        return cache.computeIfAbsent(key, k -> {
+            CompletionStage<Void> started;
+            try {
+                started = action.get();
+            } catch (final RuntimeException e) {
+                started = CompletableFuture.failedFuture(e);
+            }
+            final CompletionStage<Void> stage = started;
+            stage.whenComplete((ignored, throwable) -> {
+                if (throwable != null) {
+                    CompletableFuture.delayedExecutor(retentionRetryDelay.toMillis(), TimeUnit.MILLISECONDS)
+                            .execute(() -> cache.remove(k, stage));
+                }
+            });
+            return stage;
+        });
+    }
+
+    private static Throwable unwrapCompletion(final Throwable throwable) {
+        return throwable instanceof CompletionException && throwable.getCause() != null
+                ? throwable.getCause()
+                : throwable;
     }
 
     @Override
@@ -782,6 +1054,60 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
         });
     }
 
+    /**
+     * One aggregation for all ranges: a {@code $match} on any of them, grouped by the index of the range each point
+     * falls into, so a range full of points still yields one document.
+     */
+    @Override
+    public CompletionStage<Set<SeriesRange>> occupiedRanges(final ThingId thingId,
+            final Collection<SeriesRange> ranges) {
+
+        checkNotNull(thingId, "thingId");
+        checkNotNull(ranges, "ranges");
+        if (ranges.isEmpty()) {
+            return CompletableFuture.completedFuture(Set.of());
+        }
+        final State current = state.get();
+        if (current.health != HealthStatus.UP) {
+            return failedStage(new IllegalStateException("MongoDbTimeseriesAdapter is not initialised."));
+        }
+        final List<SeriesRange> distinct = List.copyOf(new LinkedHashSet<>(ranges));
+        final String pathField = "meta." + TimeseriesBsonMapper.META_PATH;
+        final String timeField = TimeseriesBsonMapper.FIELD_TIMESTAMP;
+        final List<Bson> matches = new ArrayList<>(distinct.size());
+        final List<Document> branches = new ArrayList<>(distinct.size());
+        for (int i = 0; i < distinct.size(); i++) {
+            final SeriesRange range = distinct.get(i);
+            final String path = range.path().toString();
+            final Date from = Date.from(range.from());
+            final Date to = Date.from(range.to());
+            matches.add(Filters.and(Filters.eq(pathField, path), Filters.gte(timeField, from),
+                    Filters.lt(timeField, to)));
+            branches.add(new Document("case", new Document("$and", List.of(
+                    new Document("$eq", List.of("$" + pathField, path)),
+                    new Document("$gte", List.of("$" + timeField, from)),
+                    new Document("$lt", List.of("$" + timeField, to)))))
+                    .append("then", i));
+        }
+        final List<Bson> pipeline = List.of(
+                Aggregates.match(Filters.and(
+                        Filters.eq("meta." + TimeseriesBsonMapper.META_THING_ID, thingId.toString()),
+                        Filters.or(matches))),
+                new Document("$group", new Document("_id",
+                        new Document("$switch", new Document("branches", branches).append("default", -1)))));
+        return collectAll(getCollection(current, thingId).aggregate(pipeline)
+                .maxTime(current.config.getQueryTimeout().toMillis(), TimeUnit.MILLISECONDS))
+                .thenApply(docs -> {
+                    final Set<SeriesRange> occupied = new HashSet<>();
+                    for (final Document doc : docs) {
+                        if (doc.get("_id") instanceof Integer index && index >= 0 && index < distinct.size()) {
+                            occupied.add(distinct.get(index));
+                        }
+                    }
+                    return Collections.unmodifiableSet(occupied);
+                });
+    }
+
     private static Bson pathFilter(final ThingId thingId, final JsonPointer path,
             final TimeseriesQuery query) {
         final Bson range = rangeFilter(thingId, path, query.getFrom(), query.getTo());
@@ -901,8 +1227,8 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
 
         // Cursor pagination is keyset-based: when a cursor is present, restrict to points that sort
         // strictly after it under the query's order. The model layer has already validated that a
-        // cursor only reaches here for a single-path raw read, and rejects a malformed one — so
-        // decode cannot fail at this point.
+        // cursor only reaches here for a single-path raw read, and rejects a malformed one; only a
+        // tie-breaker that is no ObjectId is rejected here, by keysetFilter.
         final Optional<TimeseriesCursor> cursorOpt = query.getCursor().map(TimeseriesCursor::decode);
         final Bson filter = cursorOpt
                 .map(cursor -> Filters.and(pathFilter(thingId, path, query),
@@ -917,10 +1243,8 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
         final int pageSize = limitOpt.map(l -> Math.min(l, maxPoints)).orElse(maxPoints);
         final MongoCollection<Document> collection = getCollection(current, thingId);
         final FindPublisher<Document> findPublisher = collection.find(filter)
-                // Deterministic total order (timestamp, then revision as tie-breaker) so a keyset
-                // cursor resumes exactly after the last returned point — no skipped or repeated
-                // same-timestamp points. Descending flips both keys so a `desc` read pages from
-                // newest to oldest.
+                // Deterministic total order (timestamp, revision, _id) so a keyset cursor resumes exactly
+                // after the last returned point. Descending flips every key.
                 .sort(orderSort(descending))
                 .maxTime(current.config.getQueryTimeout().toMillis(), TimeUnit.MILLISECONDS)
                 // Fetch one extra row to detect a further page (standard keyset technique); pageSize
@@ -938,32 +1262,42 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
                 });
     }
 
-    /** The {@code (timestamp, revision)} sort in the requested direction. */
+    /** The {@code (timestamp, revision, _id)} sort in the requested direction. */
     private static Bson orderSort(final boolean descending) {
         return descending
-                ? Sorts.descending(TimeseriesBsonMapper.FIELD_TIMESTAMP, TimeseriesBsonMapper.FIELD_REVISION)
-                : Sorts.ascending(TimeseriesBsonMapper.FIELD_TIMESTAMP, TimeseriesBsonMapper.FIELD_REVISION);
+                ? Sorts.descending(TimeseriesBsonMapper.FIELD_TIMESTAMP, TimeseriesBsonMapper.FIELD_REVISION, ID_FIELD)
+                : Sorts.ascending(TimeseriesBsonMapper.FIELD_TIMESTAMP, TimeseriesBsonMapper.FIELD_REVISION, ID_FIELD);
     }
 
     /**
      * A keyset predicate keeping only points that sort strictly after {@code cursor} under the
-     * {@code (timestamp, revision)} total order used by the raw read: greater-than for ascending
-     * reads, less-than for descending ones.
+     * {@code (timestamp, revision, _id)} total order used by the raw read: greater-than for ascending
+     * reads, less-than for descending ones. A cursor without an {@code _id} compares only timestamp and revision.
      */
     private static Bson keysetFilter(final TimeseriesCursor cursor, final boolean descending) {
         final Date timestamp = Date.from(cursor.getTimestamp());
-        if (descending) {
-            return Filters.or(
-                    Filters.lt(TimeseriesBsonMapper.FIELD_TIMESTAMP, timestamp),
-                    Filters.and(
-                            Filters.eq(TimeseriesBsonMapper.FIELD_TIMESTAMP, timestamp),
-                            Filters.lt(TimeseriesBsonMapper.FIELD_REVISION, cursor.getRevision())));
+        final BiFunction<String, Object, Bson> after = descending ? Filters::lt : Filters::gt;
+        final Bson sameTimestamp = Filters.eq(TimeseriesBsonMapper.FIELD_TIMESTAMP, timestamp);
+        final Bson laterRevision = after.apply(TimeseriesBsonMapper.FIELD_REVISION, cursor.getRevision());
+        final Optional<ObjectId> id = cursor.getTieBreaker().map(MongoDbTimeseriesAdapter::toObjectId);
+        final Bson sameTimestampAfter = id
+                .map(objectId -> Filters.or(laterRevision, Filters.and(
+                        Filters.eq(TimeseriesBsonMapper.FIELD_REVISION, cursor.getRevision()),
+                        after.apply(ID_FIELD, objectId))))
+                .orElse(laterRevision);
+        return Filters.or(after.apply(TimeseriesBsonMapper.FIELD_TIMESTAMP, timestamp),
+                Filters.and(sameTimestamp, sameTimestampAfter));
+    }
+
+    private static ObjectId toObjectId(final String tieBreaker) {
+        if (!ObjectId.isValid(tieBreaker)) {
+            throw TimeseriesQueryInvalidException.newBuilder(
+                            "The <cursor> value is not a valid pagination cursor.")
+                    .description("Pass back the opaque 'nextCursor' value from a previous response " +
+                            "unchanged, or omit it to start from the beginning of the range.")
+                    .build();
         }
-        return Filters.or(
-                Filters.gt(TimeseriesBsonMapper.FIELD_TIMESTAMP, timestamp),
-                Filters.and(
-                        Filters.eq(TimeseriesBsonMapper.FIELD_TIMESTAMP, timestamp),
-                        Filters.gt(TimeseriesBsonMapper.FIELD_REVISION, cursor.getRevision())));
+        return new ObjectId(tieBreaker);
     }
 
     /** Builds the cursor pointing just past the last point of a (non-empty) page. */
@@ -971,7 +1305,9 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
         final Document last = page.get(page.size() - 1);
         final Instant timestamp = ((Date) last.get(TimeseriesBsonMapper.FIELD_TIMESTAMP)).toInstant();
         final long revision = ((Number) last.get(TimeseriesBsonMapper.FIELD_REVISION)).longValue();
-        return TimeseriesCursor.of(timestamp, revision);
+        final Object id = last.get(ID_FIELD);
+        return TimeseriesCursor.of(timestamp, revision,
+                id instanceof ObjectId objectId ? objectId.toHexString() : null);
     }
 
     /**
@@ -1730,7 +2066,16 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
                                 ensuredCollections.remove(n);
                             }
                         }));
-        return ensure.thenApply(ignored -> coll);
+        return ensure.thenApply(ignored -> {
+            cachedWithRetry(seriesIndexes, name, () -> ensureSeriesIndex(coll, name));
+            if (current.config.getRetentionTiers().isEnabled()) {
+                cachedWithRetry(tierIndexes, name, () -> ensureRetentionIndexes(current, coll, name, namespace,
+                        tierRetentions(current.config, namespace)));
+                migrateWithBackoff(name, () -> migrateToTiers(current, name, namespace,
+                        RetentionLabels.collectionExpiry(current.config, namespace).orElse(null)));
+            }
+            return coll;
+        });
     }
 
     /**
@@ -1739,14 +2084,20 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
      * {@code expireAfter}; an existing one is reconciled via {@code collMod} so a changed retention
      * config takes effect without a manual migration. Both branches are idempotent and run at most
      * once per collection per JVM (gated by the {@code ensuredCollections} cache).
+     * <p>
+     * With retention tiers the collection keeps its data as long as {@code max-property-retention}, or the namespace
+     * retention if longer, see
+     * {@link RetentionLabels#collectionExpiry}. An existing collection is migrated to that in the background, see
+     * {@link #migrateToTiers}.
      */
-    private static CompletionStage<Void> ensureCollectionConfigured(final State current,
+    private CompletionStage<Void> ensureCollectionConfigured(final State current,
             final String name, final String namespace) {
 
-        final Optional<Duration> retention = current.config.getRetention(namespace);
+        final Optional<Duration> retention = RetentionLabels.collectionExpiry(current.config, namespace);
         return collectAllNames(current.database).thenCompose(existing -> {
+            final boolean tiered = current.config.getRetentionTiers().isEnabled();
             if (existing.contains(name)) {
-                return reconcileRetention(current, name, retention);
+                return tiered ? CompletableFuture.completedFuture(null) : reconcileRetention(current, name, retention);
             }
             final TimeSeriesOptions tsOptions = new TimeSeriesOptions(TIME_FIELD)
                     .metaField(META_FIELD)
@@ -1761,13 +2112,18 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
                     .handle((ignored, throwable) -> throwable)
                     .thenCompose(throwable -> {
                         if (throwable == null) {
+                            if (tiered) {
+                                migratedCollections.put(name, CompletableFuture.completedFuture(null));
+                            }
                             return CompletableFuture.completedFuture(null);
                         }
                         final Throwable cause = throwable instanceof java.util.concurrent.CompletionException
                                 && throwable.getCause() != null ? throwable.getCause() : throwable;
                         if (cause instanceof com.mongodb.MongoCommandException mce
                                 && (mce.getErrorCode() == 48 || mce.getErrorCode() == 17399)) {
-                            return reconcileRetention(current, name, retention);
+                            return tiered
+                                    ? CompletableFuture.completedFuture(null)
+                                    : reconcileRetention(current, name, retention);
                         }
                         return CompletableFuture.failedFuture(cause);
                     });
@@ -1788,11 +2144,8 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
     private static CompletionStage<Void> reconcileRetention(final State current, final String name,
             final Optional<Duration> retention) {
 
-        final Object expireAfterSeconds = retention.map(d -> (Object) d.toSeconds()).orElse("off");
-        final Document collMod = new Document("collMod", name).append("expireAfterSeconds", expireAfterSeconds);
-        LOGGER.info("Reconciling timeseries collection <{}> retention to expireAfterSeconds=<{}>.",
-                name, expireAfterSeconds);
-        return asVoidStage(current.database.runCommand(collMod))
+        final Object expireAfterSeconds = expireAfterSecondsOf(retention.orElse(null));
+        return setExpiry(current, name, retention.orElse(null))
                 .exceptionally(throwable -> {
                     final Throwable cause =
                             throwable instanceof java.util.concurrent.CompletionException
@@ -1803,6 +2156,97 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
                             name, expireAfterSeconds, cause.getMessage());
                     return null;
                 });
+    }
+
+    private static Object expireAfterSecondsOf(@Nullable final Duration retention) {
+        return retention == null ? "off" : retention.toSeconds();
+    }
+
+    private static CompletionStage<Void> setExpiry(final State current, final String name,
+            @Nullable final Duration retention) {
+
+        final Object expireAfterSeconds = expireAfterSecondsOf(retention);
+        LOGGER.info("Reconciling timeseries collection <{}> retention to expireAfterSeconds=<{}>.",
+                name, expireAfterSeconds);
+        return asVoidStage(current.database.runCommand(
+                new Document("collMod", name).append("expireAfterSeconds", expireAfterSeconds)));
+    }
+
+    private static CompletionStage<Optional<Long>> currentExpirySeconds(final State current, final String name) {
+        return collectAll(current.database.listCollections().filter(Filters.eq("name", name)))
+                .thenApply(infos -> infos.stream()
+                        .findFirst()
+                        .map(info -> info.get("options", Document.class))
+                        .map(options -> options.get("expireAfterSeconds"))
+                        .filter(Number.class::isInstance)
+                        .map(seconds -> ((Number) seconds).longValue()));
+    }
+
+    /**
+     * Labels the points of an existing collection that have no retention with the namespace retention, ensures the TTL
+     * index of that label and of every stored label the new expiry would keep longer, and only then changes the
+     * collection's expiry, so those points keep expiring as before. A collection whose expiry already is the target
+     * was migrated before and is left alone. A failure leaves the expiry unchanged, see {@link #migrateWithBackoff}.
+     */
+    private CompletionStage<Void> migrateToTiers(final State current, final String name, final String namespace,
+            @Nullable final Duration collectionExpiry) {
+
+        @Nullable final Duration namespaceRetention = current.config.getRetention(namespace).orElse(null);
+        final String label = RetentionLabels.label(namespaceRetention);
+        final MongoCollection<Document> collection = current.database.getCollection(name, Document.class);
+        final String retentionField = META_FIELD + "." + TimeseriesBsonMapper.META_RETENTION;
+        final CompletionStage<Void> index = namespaceRetention != null &&
+                RetentionLabels.needsIndex(collectionExpiry, namespaceRetention)
+                ? ensureRetentionIndex(collection, name, namespaceRetention)
+                : CompletableFuture.completedFuture(null);
+        final Optional<Long> target = Optional.ofNullable(collectionExpiry).map(Duration::toSeconds);
+        return currentExpirySeconds(current, name)
+                .thenCompose(currentExpiry -> currentExpiry.equals(target)
+                        ? index
+                        : index.thenCompose(ignored -> labelledCollections.contains(name)
+                                        ? CompletableFuture.<Void>completedFuture(null)
+                                        : ensureStoredLabelIndexes(collection, name, collectionExpiry)
+                                                .thenCompose(indexed -> asVoidStage(collection.updateMany(
+                                                        Filters.exists(retentionField, false),
+                                                        Updates.set(retentionField, label))))
+                                                .thenRun(() -> labelledCollections.add(name)))
+                                .thenCompose(ignored -> setExpiry(current, name, collectionExpiry)));
+    }
+
+    /**
+     * Runs the migration of a collection once. After a failure the next write retries it, once a delay has passed that
+     * starts at the retention retry delay and doubles with each failure in a row, up to an hour; until it succeeds the
+     * adapter reports {@link HealthStatus#DEGRADED}.
+     */
+    private void migrateWithBackoff(final String name, final Supplier<CompletionStage<Void>> migration) {
+        migratedCollections.computeIfAbsent(name, k -> {
+            CompletionStage<Void> started;
+            try {
+                started = migration.get();
+            } catch (final RuntimeException e) {
+                started = CompletableFuture.failedFuture(e);
+            }
+            final CompletionStage<Void> stage = started;
+            stage.whenComplete((ignored, throwable) -> {
+                if (throwable == null) {
+                    migrationFailures.remove(k);
+                    return;
+                }
+                final int failures = migrationFailures.merge(k, 1, Integer::sum);
+                final Duration delay = migrationRetryDelay(retentionRetryDelay, failures);
+                LOGGER.warn("Failed to migrate timeseries collection <{}> to retention tiers ({} time(s) in a row); " +
+                                "keeping its expiry and retrying with the next write after <{}>. Cause: {}", k,
+                        failures, delay, unwrapCompletion(throwable).getMessage());
+                CompletableFuture.delayedExecutor(delay.toMillis(), TimeUnit.MILLISECONDS)
+                        .execute(() -> migratedCollections.remove(k, stage));
+            });
+            return stage;
+        });
+    }
+
+    static Duration migrationRetryDelay(final Duration firstDelay, final int failures) {
+        final Duration delay = firstDelay.multipliedBy(1L << Math.min(Math.max(failures - 1, 0), 20));
+        return delay.compareTo(MIGRATION_MAX_RETRY_DELAY) > 0 ? MIGRATION_MAX_RETRY_DELAY : delay;
     }
 
     private static CompletionStage<List<String>> collectAllNames(final MongoDatabase database) {
@@ -1825,7 +2269,13 @@ public final class MongoDbTimeseriesAdapter implements TimeseriesAdapter {
             final MongoDatabase database,
             final MongoDbTimeseriesAdapterConfig config) {
 
-        final MongoDbTimeseriesAdapter adapter = new MongoDbTimeseriesAdapter(config);
+        return forTesting(client, database, config, RETENTION_RETRY_DELAY);
+    }
+
+    static MongoDbTimeseriesAdapter forTesting(final MongoClient client, final MongoDatabase database,
+            final MongoDbTimeseriesAdapterConfig config, final Duration retentionRetryDelay) {
+
+        final MongoDbTimeseriesAdapter adapter = new MongoDbTimeseriesAdapter(config, retentionRetryDelay);
         adapter.state.set(State.initialized(config, client, database));
         return adapter;
     }

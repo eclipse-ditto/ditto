@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -342,6 +343,145 @@ public final class ImmutableWotTimeseriesAnnotationTest {
                     .as("time %s", time)
                     .isThrownBy(() -> WotTimeseriesAnnotation.fromJson(json));
         }
+    }
+
+    @Test
+    public void ingestIntervalIsEmptyForNamedModes() {
+        assertThat(WotTimeseriesAnnotation.of(Ingest.ALL, sampleTags()).getIngestInterval()).isEmpty();
+        assertThat(WotTimeseriesAnnotation.fromJson(JsonFactory.newObjectBuilder().set("ingest", "NONE").build())
+                .getIngestInterval()).isEmpty();
+    }
+
+    @Test
+    public void fromJsonReadsIngestIntervalInEveryUnit() {
+        assertThat(intervalOf("30s")).isEqualTo(Duration.ofSeconds(30));
+        assertThat(intervalOf("15m")).isEqualTo(Duration.ofMinutes(15));
+        assertThat(intervalOf("6h")).isEqualTo(Duration.ofHours(6));
+        assertThat(intervalOf("1d")).isEqualTo(Duration.ofDays(1));
+    }
+
+    @Test
+    public void ingestIntervalEnablesIngestion() {
+        final WotTimeseriesAnnotation underTest =
+                WotTimeseriesAnnotation.fromJson(JsonFactory.newObjectBuilder().set("ingest", "6h").build());
+
+        assertThat((Object) underTest.getIngest()).isEqualTo(Ingest.ALL);
+        assertThat(underTest.isIngestEnabled()).isTrue();
+    }
+
+    @Test
+    public void fromJsonRejectsInvalidIngestIntervals() {
+        for (final String invalid : new String[]{"0h", "-6h", "6", "h", "6H", "6 h", " 6h", "1.5h", "06h", "6w",
+                "PT6H", "6hh", "1234567890s", ""}) {
+            final JsonObject json = JsonFactory.newObjectBuilder().set("ingest", invalid).build();
+
+            assertThatExceptionOfType(DittoJsonException.class)
+                    .as("ingest <%s>", invalid)
+                    .isThrownBy(() -> WotTimeseriesAnnotation.fromJson(json));
+        }
+    }
+
+    @Test
+    public void toJsonWritesIngestIntervalInTheLargestWholeUnit() {
+        assertThat(ingestJsonOf(Duration.ofHours(6))).isEqualTo("6h");
+        assertThat(ingestJsonOf(Duration.ofHours(24))).isEqualTo("1d");
+        assertThat(ingestJsonOf(Duration.ofMinutes(90))).isEqualTo("90m");
+        assertThat(ingestJsonOf(Duration.ofSeconds(61))).isEqualTo("61s");
+    }
+
+    @Test
+    public void roundTripPreservesIngestInterval() {
+        final WotTimeseriesAnnotation original =
+                WotTimeseriesAnnotation.of(Ingest.ALL, Duration.ofHours(6), null, sampleTags(), "../measuredAt");
+
+        assertThat(WotTimeseriesAnnotation.fromJson(original.toJson())).isEqualTo(original);
+    }
+
+    @Test
+    public void factoryRejectsIngestIntervalThatIsNoPositiveWholeNumberOfSeconds() {
+        for (final Duration invalid : new Duration[]{Duration.ZERO, Duration.ofHours(-6), Duration.ofMillis(1500)}) {
+            assertThatExceptionOfType(IllegalArgumentException.class)
+                    .as("interval %s", invalid)
+                    .isThrownBy(() -> WotTimeseriesAnnotation.of(Ingest.ALL, invalid, null, sampleTags(), null));
+        }
+    }
+
+    @Test
+    public void factoryWithoutIngestIntervalStoresEveryValue() {
+        final WotTimeseriesAnnotation underTest =
+                WotTimeseriesAnnotation.of(Ingest.ALL, null, null, sampleTags(), null);
+
+        assertThat(underTest.getIngestInterval()).isEmpty();
+        assertThat(underTest.toJson().getValue("ingest")).contains(JsonValue.of("ALL"));
+    }
+
+    @Test
+    public void retentionIsEmptyByDefault() {
+        assertThat(WotTimeseriesAnnotation.of(Ingest.ALL, sampleTags()).getRetention()).isEmpty();
+        assertThat(WotTimeseriesAnnotation.fromJson(JsonFactory.newObjectBuilder().set("ingest", "ALL").build())
+                .getRetention()).isEmpty();
+    }
+
+    @Test
+    public void fromJsonReadsRetention() {
+        final WotTimeseriesAnnotation underTest = WotTimeseriesAnnotation.fromJson(JsonFactory.newObjectBuilder()
+                .set("ingest", "6h")
+                .set("retention", "3650d")
+                .build());
+
+        assertThat(underTest.getRetention()).contains(Duration.ofDays(3650));
+        assertThat(underTest.getIngestInterval()).contains(Duration.ofHours(6));
+    }
+
+    @Test
+    public void fromJsonRejectsInvalidRetention() {
+        for (final JsonValue invalid : new JsonValue[]{JsonValue.of("0d"), JsonValue.of("10y"), JsonValue.of("P10Y"),
+                JsonValue.of(""), JsonValue.of(3650), JsonValue.nullLiteral(), JsonValue.of(true)}) {
+            final JsonObject json = JsonFactory.newObjectBuilder().set("ingest", "ALL").set("retention", invalid)
+                    .build();
+
+            assertThatExceptionOfType(DittoJsonException.class)
+                    .as("retention %s", invalid)
+                    .isThrownBy(() -> WotTimeseriesAnnotation.fromJson(json));
+        }
+    }
+
+    @Test
+    public void roundTripPreservesRetention() {
+        final WotTimeseriesAnnotation original =
+                WotTimeseriesAnnotation.of(Ingest.ALL, null, Duration.ofDays(365), sampleTags(), "../measuredAt");
+
+        assertThat(original.toJson().getValue("retention")).contains(JsonValue.of("365d"));
+        assertThat(WotTimeseriesAnnotation.fromJson(original.toJson())).isEqualTo(original);
+    }
+
+    @Test
+    public void retentionWithNoneIsKeptButIngestIntervalWithNoneIsRejected() {
+        assertThat(WotTimeseriesAnnotation.of(Ingest.NONE, null, Duration.ofDays(1), sampleTags(), null)
+                .getRetention()).contains(Duration.ofDays(1));
+        assertThatExceptionOfType(IllegalArgumentException.class).isThrownBy(() ->
+                WotTimeseriesAnnotation.of(Ingest.NONE, Duration.ofHours(6), null, sampleTags(), null));
+    }
+
+    @Test
+    public void factoryRejectsRetentionThatIsNoPositiveWholeNumberOfSeconds() {
+        for (final Duration invalid : new Duration[]{Duration.ZERO, Duration.ofDays(-1), Duration.ofMillis(10)}) {
+            assertThatExceptionOfType(IllegalArgumentException.class)
+                    .as("retention %s", invalid)
+                    .isThrownBy(() -> WotTimeseriesAnnotation.of(Ingest.ALL, null, invalid, sampleTags(), null));
+        }
+    }
+
+    private static Duration intervalOf(final String ingest) {
+        return WotTimeseriesAnnotation.fromJson(JsonFactory.newObjectBuilder().set("ingest", ingest).build())
+                .getIngestInterval()
+                .orElseThrow(AssertionError::new);
+    }
+
+    private static String ingestJsonOf(final Duration interval) {
+        return WotTimeseriesAnnotation.of(Ingest.ALL, interval, null, Collections.<String, String>emptyMap(), null)
+                .toJson()
+                .getValueOrThrow(WotTimeseriesAnnotation.JsonFields.INGEST);
     }
 
     private static final JsonPointer TEMPERATURE = JsonPointer.of("/features/env/properties/status/temperature");
