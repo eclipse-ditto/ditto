@@ -13,7 +13,7 @@ name: build-maven
 on:
   push:
     branches:
-      - master
+      - main
       - release-*
 
   # Run build for any PR except some directories

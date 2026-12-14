@@ -84,7 +84,7 @@ The accompanying Helm chart was released as version `4.4.0`. It exposes two new 
   (PR [#2484](https://github.com/eclipse-ditto/ditto/pull/2484)).
 
 The full, itemized list of chart changes is in the chart's own
-[`CHANGELOG.md`](https://github.com/eclipse-ditto/ditto/blob/master/deployment/helm/ditto/CHANGELOG.md).
+[`CHANGELOG.md`](https://github.com/eclipse-ditto/ditto/blob/main/deployment/helm/ditto/CHANGELOG.md).
 
 ## Migration notes
 

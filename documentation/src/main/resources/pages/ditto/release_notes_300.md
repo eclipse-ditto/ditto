@@ -53,7 +53,7 @@ We want to especially highlight the following bugfixes also included:
 #### [New Ditto "thing" search index](https://github.com/eclipse-ditto/ditto/issues/1374)
 
 Change reasoning documented in 
-[DADR-0008](https://github.com/eclipse-ditto/ditto/blob/master/documentation/src/main/resources/architecture/DADR-0008-wildcard-search-index.md).
+[DADR-0008](https://github.com/eclipse-ditto/ditto/blob/main/documentation/src/main/resources/architecture/DADR-0008-wildcard-search-index.md).
 
 The Ditto 2.x implementation of the search index uses the [attribute pattern](https://www.mongodb.com/blog/post/building-with-patterns-the-attribute-pattern) 
 for indexing data in MongoDB. 
@@ -77,7 +77,7 @@ query and update performance is improved and more stable than with the current a
 #### [Removal of former "ditto-concierge" service](https://github.com/eclipse-ditto/ditto/issues/1339)
 
 Change reasoning documented in
-[DADR-0007](https://github.com/eclipse-ditto/ditto/blob/master/documentation/src/main/resources/architecture/DADR-0007-concierge-removal.md).
+[DADR-0007](https://github.com/eclipse-ditto/ditto/blob/main/documentation/src/main/resources/architecture/DADR-0007-concierge-removal.md).
 
 In order to reduce the complexity of message flows and the required networking "hops" in a Ditto cluster for a command
 to be authorized and applied, it was decided to eliminate the former "ditto-concierge" service.
@@ -204,7 +204,7 @@ With the [W3C Web of Things "Thing Description 1.1" standard](https://www.w3.org
 its final phases before official recommendation by the W3C, we think it is time to enable the [WoT Integration](basic-wot-integration.html)
 in Ditto by default and suggest it as the "default" type system for Ditto.
 
-Together with some minor adjustments to the [Ditto WoT model](https://github.com/eclipse-ditto/ditto/tree/master/wot/model) to
+Together with some minor adjustments to the [Ditto WoT model](https://github.com/eclipse-ditto/ditto/tree/main/wot/model) to
 the final changes to the 1.1 version of WoT TD, the following improvements also made it into Ditto 3.0:
 
 * [Added WoT context extension ontologies in different formats](https://github.com/eclipse-ditto/ditto/pull/1442)
@@ -218,7 +218,7 @@ models, e.g. by defining a `"ditto:category": "configuration"` inside a WoT Thin
 #### [Make "default namespace" for creating new entities configurable](https://github.com/eclipse-ditto/ditto/pull/1372)
 
 When e.g. creating new entities (things/policies) via `HTTP POST`, previously an empty namespace was used to create them in.  
-This namespace can now be [configured](https://github.com/eclipse-ditto/ditto/blob/master/edge/service/src/main/resources/ditto-edge-service.conf#L12-L13)
+This namespace can now be [configured](https://github.com/eclipse-ditto/ditto/blob/main/edge/service/src/main/resources/ditto-edge-service.conf#L12-L13)
 via the environment variable `DITTO_DEFAULT_NAMESPACE` set to the "edge" services (ditto-gateway and ditto-connectivity).
 
 #### [Provide custom namespace when creating things via HTTP POST](https://github.com/eclipse-ditto/ditto/issues/550)
@@ -271,7 +271,7 @@ Writing own, Java based, `MessageMappers` and adding them to the classpath
 This has been fixed and the documentation for doing exactly that has been updated.
 
 In addition, an example of how to provide a custom Protobuf payload mapper has been provided via 
-[custom-ditto-java-payload-mapper](https://github.com/eclipse-ditto/ditto-examples/tree/master/custom-ditto-java-payload-mapper).
+[custom-ditto-java-payload-mapper](https://github.com/eclipse-ditto/ditto-examples/tree/main/custom-ditto-java-payload-mapper).
 
 
 ## Migration notes
@@ -380,7 +380,7 @@ When [Restricting entity creation](installation-operating.html#restricting-entit
 the configuration for Ditto 3.0 has to be adjusted.
 
 As the configuration was part of the former "ditto-concierge" service (which was removed from Ditto 3.0), the configuration
-is now located in [ditto-entity-creation.conf](https://github.com/eclipse-ditto/ditto/blob/master/internal/utils/config/src/main/resources/ditto-entity-creation.conf).
+is now located in [ditto-entity-creation.conf](https://github.com/eclipse-ditto/ditto/blob/main/internal/utils/config/src/main/resources/ditto-entity-creation.conf).
 
 So the configuration keys changed 
 * from: `ditto.concierge.enforcement.entity-creation`

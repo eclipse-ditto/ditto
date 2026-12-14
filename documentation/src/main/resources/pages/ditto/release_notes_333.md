@@ -43,7 +43,7 @@ thing did not yet work.
 
 ### Helm Chart
 
-The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/master/deployment/helm), which was enhanced and changed 
+The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/main/deployment/helm), which was enhanced and changed 
 a lot for version 3.3.0, contained some configuration bugs which are also addressed with this bugfix release.
 
 #### [Allow connectivity inter cluster communication](https://github.com/eclipse-ditto/ditto/pull/1676)

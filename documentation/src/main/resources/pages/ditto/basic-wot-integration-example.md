@@ -26,7 +26,7 @@ This example uses a "Floor Lamp" model that demonstrates WoT composition with mu
 The example uses a floor lamp model hosted in the Ditto examples repository:
 [floor-lamp-1.0.0.tm.jsonld](https://eclipse-ditto.github.io/ditto-examples/wot/models/floor-lamp-1.0.0.tm.jsonld)
 
-Source: [GitHub](https://github.com/eclipse-ditto/ditto-examples/blob/master/wot/models/floor-lamp-1.0.0.tm.jsonld)
+Source: [GitHub](https://github.com/eclipse-ditto/ditto-examples/blob/main/wot/models/floor-lamp-1.0.0.tm.jsonld)
 
 This model composes several sub-models:
 

@@ -1,7 +1,7 @@
 ---
 name: update-agent-context
 description: Check AGENTS.md and the .claude rules, context, deep-dives and concepts against a code change and update what the change made stale. Use before opening a PR that changes behavior, config, module layout or conventions, or when asked to review the agent context.
-argument-hint: "[base-ref, default origin/master]"
+argument-hint: "[base-ref, default origin/main]"
 allowed-tools: Read, Grep, Glob, Edit, Bash(git diff:*), Bash(git log:*), Bash(rg:*), Bash(fd:*)
 disable-model-invocation: true
 ---
@@ -13,7 +13,7 @@ something that is no longer true.
 
 ## 1. Collect the change
 
-Base ref: `$ARGUMENTS` if given, otherwise `origin/master`.
+Base ref: `$ARGUMENTS` if given, otherwise `origin/main`.
 
 ```bash
 git diff --name-only <base>...HEAD; git diff --name-only HEAD   # committed + uncommitted

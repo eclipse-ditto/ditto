@@ -15,9 +15,9 @@ The JavaScript SDK provides separate packages for different environments:
 
 | Package | Environment | Description |
 |---------|-------------|-------------|
-| [`@eclipse-ditto/ditto-javascript-client-dom`](https://github.com/eclipse-ditto/ditto-clients/blob/master/javascript/lib/dom/README.md) | Browser (DOM) | Uses browser-native HTTP and WebSocket |
-| [`@eclipse-ditto/ditto-javascript-client-node`](https://github.com/eclipse-ditto/ditto-clients/blob/master/javascript/lib/node/README.md) | Node.js | Uses Node.js HTTP and WebSocket |
-| [`@eclipse-ditto/ditto-javascript-client-api`](https://github.com/eclipse-ditto/ditto-clients/blob/master/javascript/lib/api/README.md) | Any | API-only -- build your own client implementation |
+| [`@eclipse-ditto/ditto-javascript-client-dom`](https://github.com/eclipse-ditto/ditto-clients/blob/main/javascript/lib/dom/README.md) | Browser (DOM) | Uses browser-native HTTP and WebSocket |
+| [`@eclipse-ditto/ditto-javascript-client-node`](https://github.com/eclipse-ditto/ditto-clients/blob/main/javascript/lib/node/README.md) | Node.js | Uses Node.js HTTP and WebSocket |
+| [`@eclipse-ditto/ditto-javascript-client-api`](https://github.com/eclipse-ditto/ditto-clients/blob/main/javascript/lib/api/README.md) | Any | API-only -- build your own client implementation |
 
 All released versions are published on [npmjs.com](https://www.npmjs.com/~eclipse_ditto).
 
@@ -63,8 +63,8 @@ The build process uses [lerna](https://github.com/lerna/lerna) for multi-package
 
 ## Further reading
 
-* [@eclipse-ditto/ditto-javascript-client-dom README](https://github.com/eclipse-ditto/ditto-clients/blob/master/javascript/lib/dom/README.md) -- browser usage details
-* [@eclipse-ditto/ditto-javascript-client-node README](https://github.com/eclipse-ditto/ditto-clients/blob/master/javascript/lib/node/README.md) -- Node.js usage details
-* [@eclipse-ditto/ditto-javascript-client-api README](https://github.com/eclipse-ditto/ditto-clients/blob/master/javascript/lib/api/README.md) -- API package details
+* [@eclipse-ditto/ditto-javascript-client-dom README](https://github.com/eclipse-ditto/ditto-clients/blob/main/javascript/lib/dom/README.md) -- browser usage details
+* [@eclipse-ditto/ditto-javascript-client-node README](https://github.com/eclipse-ditto/ditto-clients/blob/main/javascript/lib/node/README.md) -- Node.js usage details
+* [@eclipse-ditto/ditto-javascript-client-api README](https://github.com/eclipse-ditto/ditto-clients/blob/main/javascript/lib/api/README.md) -- API package details
 * [HTTP API overview](httpapi-overview.html) -- the REST API the SDK wraps
 * [WebSocket binding](httpapi-protocol-bindings-websocket.html) -- the WebSocket transport

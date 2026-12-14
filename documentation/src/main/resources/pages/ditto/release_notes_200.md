@@ -205,7 +205,7 @@ In addition, all APIs which returned a `CompletableFuture` were adjusted to retu
 
 #### Ditto JavaScript client
 
-Starting with Ditto 2.0.0, the releases of the [Ditto JavaScript client](https://github.com/eclipse-ditto/ditto-clients/tree/master/javascript)
+Starting with Ditto 2.0.0, the releases of the [Ditto JavaScript client](https://github.com/eclipse-ditto/ditto-clients/tree/main/javascript)
 are in sync with Ditto releases.  
 In oder to have a simplified usage of the JS client, the "api" module must no longer be explicitly imported, 
 simply directly import one of the following 2 npm modules:

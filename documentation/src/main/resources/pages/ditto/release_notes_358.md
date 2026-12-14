@@ -42,7 +42,7 @@ The option to configure a `hint` however was enhanced, depending on which fields
 
 ### Helm Chart
 
-The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/master/deployment/helm) contained some configuration 
+The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/main/deployment/helm) contained some configuration 
 bugs and enhancements which are also addressed with this bugfix release.
 
 #### Provided configuration for MongoReadJournal aggregation index hinting

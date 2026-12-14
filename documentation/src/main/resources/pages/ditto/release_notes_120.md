@@ -9,7 +9,7 @@ permalink: release_notes_120.html
 
 The second minor (feature adding) release of Eclipse Ditto 1 is here: **1.2.0**.
 
-It is API and [binary compatible](https://github.com/eclipse-ditto/ditto/blob/master/documentation/src/main/resources/architecture/DADR-0005-semantic-versioning.md)
+It is API and [binary compatible](https://github.com/eclipse-ditto/ditto/blob/main/documentation/src/main/resources/architecture/DADR-0005-semantic-versioning.md)
 to Eclipse Ditto 1.0.0 and 1.1.0.
 
 ## Changelog

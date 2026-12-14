@@ -73,9 +73,9 @@ jobs:
       -
         name: Build allinone jars from sources
         # The *-allinone.jar artifacts are no longer published to a Maven repository (they
-        # exceed the repo.eclipse.org upload size limit). Build them here from the master
+        # exceed the repo.eclipse.org upload size limit). Build them here from the main
         # sources so the Docker image build can consume them from the local context.
-        # The version stays at the master 'revision' default: 0-SNAPSHOT.
+        # The version stays at the main 'revision' default: 0-SNAPSHOT.
         run: |
           mvn clean install -T4 --batch-mode --errors -DskipTests -DskipITs -Dmaven.javadoc.skip=true \
             -pl policies/service,things/service,gateway/service,connectivity/service,thingsearch/service -am

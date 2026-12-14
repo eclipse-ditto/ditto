@@ -25,10 +25,10 @@ big, the sizes of the twins are now by default limited to:
 * max [Message payload](basic-messages.html) size: 250k
 
 They can be adjusted to other needs via the configuration located in 
-[ditto-limits.conf](https://github.com/eclipse-ditto/ditto/blob/master/services/base/src/main/resources/ditto-limits.conf).
+[ditto-limits.conf](https://github.com/eclipse-ditto/ditto/blob/main/services/base/src/main/resources/ditto-limits.conf).
 
 The default maximum frame size in the ditto cluster was changed to 256k and can be adjusted in the 
-[ditto-akka-config.conf](https://github.com/eclipse-ditto/ditto/blob/master/services/base/src/main/resources/ditto-akka-config.conf#L93).
+[ditto-akka-config.conf](https://github.com/eclipse-ditto/ditto/blob/main/services/base/src/main/resources/ditto-akka-config.conf#L93).
 
 
 ## New features

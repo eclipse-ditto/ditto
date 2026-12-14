@@ -33,7 +33,7 @@ This was solved and the complete WoT operations are now executed asynchronously.
 
 ### Helm Chart
 
-The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/master/deployment/helm), which was enhanced and changed 
+The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/main/deployment/helm), which was enhanced and changed 
 a lot for version 3.3.0, contained some configuration bugs which are also addressed with this bugfix release.
 
 

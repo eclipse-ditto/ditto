@@ -37,7 +37,7 @@ But validation did not allow spaces in placeholder in target issued acknowledgem
 
 ### Helm Chart
 
-The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/master/deployment/helm) continues to receive 
+The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/main/deployment/helm) continues to receive 
 valuable contributions in order to stabilize operation of Ditto and provide more configuration options.
 
 #### [Spread ditto services equally among cluster nodes](https://github.com/eclipse-ditto/ditto/pull/1734)

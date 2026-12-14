@@ -99,7 +99,7 @@ Slides: [2018_10_22-eclipse-iot-wg-f2f-ludwigsburg](slides/2018_10_22-eclipse-io
 
 Slides: [2018_05_23-meetup-iot-hessen](slides/2018_05_23-meetup-iot-hessen/index.html)
 
-The live demo code is available in [ditto-examples](https://github.com/eclipse-ditto/ditto-examples/tree/master/octopus-via-hono).
+The live demo code is available in [ditto-examples](https://github.com/eclipse-ditto/ditto-examples/tree/main/octopus-via-hono).
 
 ### Virtual IoT Meetup (February 7, 2018)
 

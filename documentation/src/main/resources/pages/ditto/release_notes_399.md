@@ -455,7 +455,7 @@ JDK `25.0.5+8`, as no Docker base image with a fixed JDK was available at the ti
 Base64 encoding and decoding slower and has no functional effect.
 
 The full, itemized list of chart changes lives in the chart's own
-[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/master/deployment/helm/ditto/CHANGELOG.md).
+[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/main/deployment/helm/ditto/CHANGELOG.md).
 
 
 ## Migration notes

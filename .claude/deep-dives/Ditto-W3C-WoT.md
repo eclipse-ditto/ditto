@@ -140,7 +140,7 @@ Eclipse Ditto lacks a built-in type system for declaring property datatypes, con
 
 ### Example Thing Model
 
-**Example models**: https://github.com/eclipse-ditto/ditto-examples/tree/master/wot/models
+**Example models**: https://github.com/eclipse-ditto/ditto-examples/tree/main/wot/models
 
 **Sample TM** (Switchable):
 ```json
@@ -322,7 +322,7 @@ Eclipse Ditto lacks a built-in type system for declaring property datatypes, con
 - `WotThingSkeletonGenerator.java`
 - `DefaultWotThingSkeletonGenerator.java`
 
-**Repository**: https://github.com/eclipse-ditto/ditto/blob/master/wot/integration/src/main/java/org/eclipse/ditto/wot/integration/generator/
+**Repository**: https://github.com/eclipse-ditto/ditto/blob/main/wot/integration/src/main/java/org/eclipse/ditto/wot/integration/generator/
 
 ### Process
 
@@ -365,7 +365,7 @@ Eclipse Ditto lacks a built-in type system for declaring property datatypes, con
 - `WotThingDescriptionGenerator.java`
 - `DefaultWotThingDescriptionGenerator.java`
 
-**Repository**: https://github.com/eclipse-ditto/ditto/blob/master/wot/integration/src/main/java/org/eclipse/ditto/wot/integration/generator/
+**Repository**: https://github.com/eclipse-ditto/ditto/blob/main/wot/integration/src/main/java/org/eclipse/ditto/wot/integration/generator/
 
 ### Process
 
@@ -396,7 +396,7 @@ Eclipse Ditto lacks a built-in type system for declaring property datatypes, con
 
 ### Code Location
 
-**Repository**: https://github.com/eclipse-ditto/ditto/tree/master/wot/model
+**Repository**: https://github.com/eclipse-ditto/ditto/tree/main/wot/model
 
 **Key classes**:
 - `ThingModel.java`
@@ -515,6 +515,6 @@ Eclipse Ditto lacks a built-in type system for declaring property datatypes, con
 - WoT Thing Description: https://www.w3.org/TR/wot-thing-description11/
 - Ditto WoT integration: https://www.eclipse.dev/ditto/basic-wot-integration.html
 - Ditto WoT example: https://www.eclipse.dev/ditto/basic-wot-integration-example.html
-- Ditto examples with WoT models: https://github.com/eclipse-ditto/ditto-examples/tree/master/wot/models
+- Ditto examples with WoT models: https://github.com/eclipse-ditto/ditto-examples/tree/main/wot/models
 - JSON-LD: https://www.w3.org/TR/json-ld11/
 - WoT composition issue: https://github.com/w3c/wot-thing-description/issues/1177

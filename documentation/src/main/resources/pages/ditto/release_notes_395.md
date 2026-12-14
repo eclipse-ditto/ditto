@@ -87,7 +87,7 @@ PR [#2496](https://github.com/eclipse-ditto/ditto/pull/2496), and no longer gene
 status passwords when `oauth2` (JWT) devops authentication is used — avoiding a `Secret` that churned on every
 render and restarted the gateway on each ArgoCD sync (PR [#2500](https://github.com/eclipse-ditto/ditto/pull/2500)).
 The full, itemized list of chart changes lives in the chart's own
-[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/master/deployment/helm/ditto/CHANGELOG.md).
+[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/main/deployment/helm/ditto/CHANGELOG.md).
 
 
 ## Migration notes
