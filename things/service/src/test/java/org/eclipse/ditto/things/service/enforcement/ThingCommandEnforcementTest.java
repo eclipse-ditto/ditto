@@ -88,6 +88,7 @@ import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingConflictE
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotCreatableException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotModifiableException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingUnavailableException;
 import org.eclipse.ditto.things.model.signals.commands.modify.CreateThing;
 import org.eclipse.ditto.things.model.signals.commands.modify.CreateThingResponse;
 import org.eclipse.ditto.things.model.signals.commands.modify.ModifyAttribute;
@@ -709,6 +710,70 @@ public final class ThingCommandEnforcementTest extends AbstractThingEnforcementT
             // THEN: the policy of the existing Thing is NOT deleted and the requester gets the conflict
             policiesShardRegionProbe.expectNoMessage();
             TestSetup.fishForMsgClass(this, ThingConflictException.class);
+        }};
+    }
+
+    /**
+     * The enforcer reports a policy it created for a CreateThing asynchronously, so the report can arrive late, e.g.
+     * after the supervisor's enforcement of that CreateThing timed out, while the next CreateThing is processed. If
+     * that next CreateThing fails, the policy created for the earlier CreateThing must not be rolled back.
+     */
+    @Test
+    public void failedCreateDoesNotRollBackPolicyReportedLateForAnotherCreate() {
+        final PolicyId referencedPolicyId = PolicyId.of("referenced:policy");
+        final Policy referencedPolicy = policyGrantingRequesterThingAndPolicyAccess(referencedPolicyId);
+        stubPolicyEnforcer(referencedPolicyId, referencedPolicy);
+
+        new TestKit(system) {{
+            // GIVEN: a CreateThing referencing an existing policy is processed
+            supervisor.tell(CreateThing.of(newThing().setPolicyId(referencedPolicyId).build(), null, headers()),
+                    getRef());
+            expectAndAnswerRetrievePolicy(referencedPolicyId,
+                    RetrievePolicyResponse.of(referencedPolicyId, referencedPolicy, headers()));
+            thingPersistenceActorProbe.expectMsgClass(CreateThing.class);
+
+            // AND: the enforcer reports late that it created this policy for an earlier CreateThing
+            supervisor.tell(new ThingPolicyCreated(THING_ID, referencedPolicyId,
+                    headers().toBuilder().correlationId("earlier-create-thing").build()), getRef());
+
+            // WHEN: the CreateThing fails at the persistence actor
+            thingPersistenceActorProbe.reply(ThingUnavailableException.newBuilder(THING_ID)
+                    .dittoHeaders(headers())
+                    .build());
+
+            // THEN: the referenced policy is NOT deleted and the requester gets the error
+            TestSetup.fishForMsgClass(this, ThingUnavailableException.class);
+            policiesShardRegionProbe.expectNoMessage();
+        }};
+    }
+
+    /**
+     * A CreateThing for which the enforcer created a policy fails at the persistence actor. The policy reported for
+     * this very CreateThing is rolled back.
+     */
+    @Test
+    public void failedCreateRollsBackPolicyReportedForIt() {
+        final PolicyId referencedPolicyId = PolicyId.of("referenced:policy");
+        final Policy referencedPolicy = policyGrantingRequesterThingAndPolicyAccess(referencedPolicyId);
+        stubPolicyEnforcer(referencedPolicyId, referencedPolicy);
+
+        new TestKit(system) {{
+            // GIVEN: a CreateThing is processed for which the enforcer reports a created policy
+            supervisor.tell(CreateThing.of(newThing().setPolicyId(referencedPolicyId).build(), null, headers()),
+                    getRef());
+            expectAndAnswerRetrievePolicy(referencedPolicyId,
+                    RetrievePolicyResponse.of(referencedPolicyId, referencedPolicy, headers()));
+            thingPersistenceActorProbe.expectMsgClass(CreateThing.class);
+            supervisor.tell(new ThingPolicyCreated(THING_ID, referencedPolicyId, headers()), getRef());
+
+            // WHEN: the CreateThing fails at the persistence actor
+            thingPersistenceActorProbe.reply(ThingUnavailableException.newBuilder(THING_ID)
+                    .dittoHeaders(headers())
+                    .build());
+
+            // THEN: the policy is deleted
+            final DeletePolicy deletePolicy = policiesShardRegionProbe.expectMsgClass(DeletePolicy.class);
+            assertThat((CharSequence) deletePolicy.getEntityId()).isEqualTo(referencedPolicyId);
         }};
     }
 
