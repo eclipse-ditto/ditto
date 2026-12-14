@@ -17,6 +17,7 @@ import * as ace from 'ace-builds/src-noconflict/ace';
 import { Modal, Toast } from 'bootstrap';
 import DOMPurify from 'dompurify';
 import { addDropDownEntry } from './utils/dropDown.js';
+import { createToastElement, ToastType } from './utils/toast.js';
 
 
 const dom = {
@@ -227,45 +228,24 @@ export function sanitizeHTML(unsafeString: string) {
 
 /**
  * Show an info toast
- * @param {string} message Message for toast
- * @param {string} header Header for toast
+ * @param {string} message Message for toast, shown as text
+ * @param {string} header Header for toast, shown as text
  */
 export function showInfoToast(message: string, header: string = 'Info') {
-  const domToast = document.createElement('div');
-  domToast.classList.add('toast');
-  domToast.innerHTML = `<div class="toast-header toast-header-info">
-  <i class="bi me-2 bi-info-circle-fill"></i>
-  <strong class="me-auto">${sanitizeHTML(header)}</strong>
-  <small>${status}</small>
-  <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
-  </div>
-  <div class="toast-body">${sanitizeHTML(message)}</div>`;
-
-  dom.toastContainer.appendChild(domToast);
-  domToast.addEventListener("hidden.bs.toast", () => {
-    domToast.remove();
-  });
-  const bsToast = new Toast(domToast);
-  bsToast.show();
+  showToast(createToastElement(ToastType.INFO, message, header));
 }
 
 /**
  * Show an error toast
- * @param {string} message Message for toast
- * @param {string} header Header for toast
- * @param {string} status Status text for toas
+ * @param {string} message Message for toast, shown as text
+ * @param {string} header Header for toast, shown as text
+ * @param {string} status Status text for toast, shown as text
  */
 export function showError(message: string, header: string = 'Error', status: string = '') {
-  const domToast = document.createElement('div');
-  domToast.classList.add('toast');
-  domToast.innerHTML = `<div class="toast-header toast-header-warn alert-danger">
-  <i class="bi me-2 bi-exclamation-triangle-fill"></i>
-  <strong class="me-auto">${sanitizeHTML(header)}</strong>
-  <small>${status}</small>
-  <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
-  </div>
-  <div class="toast-body">${sanitizeHTML(message)}</div>`;
+  showToast(createToastElement(ToastType.ERROR, message, header, status));
+}
 
+function showToast(domToast: HTMLDivElement) {
   dom.toastContainer.appendChild(domToast);
   domToast.addEventListener("hidden.bs.toast", () => {
     domToast.remove();

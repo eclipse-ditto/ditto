@@ -58,12 +58,15 @@ function onlyEntryOf(target: HTMLUListElement): FakeElement {
   return li.children[0];
 }
 
+let previousDocument: any;
+
 beforeAll(() => {
+  previousDocument = (globalThis as any).document;
   (globalThis as any).document = {createElement: (tagName: string) => new FakeElement(tagName)};
 });
 
 afterAll(() => {
-  delete (globalThis as any).document;
+  (globalThis as any).document = previousDocument;
 });
 
 describe('addDropDownEntry', () => {
