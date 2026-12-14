@@ -16,6 +16,7 @@ import autoComplete from '@tarekraafat/autocomplete.js';
 import * as ace from 'ace-builds/src-noconflict/ace';
 import { Modal, Toast } from 'bootstrap';
 import DOMPurify from 'dompurify';
+import { addDropDownEntry } from './utils/dropDown.js';
 
 // Disable Ace worker loading globally — the JSON worker would try to fetch
 // from a CDN, which fails in restricted environments. Workers are only used
@@ -174,20 +175,8 @@ export function addDropDownEntries(target: HTMLUListElement, labels: Array<strin
   })
 }
 
-/**
- * Add a drop down items or header to Bootstrap dropdown
- * @param {HTMLElement} target target element
- * @param {string} label label of items for the drop down
- * @param {string} value (optional) additional data tag for the drop down item
- * @param {boolean} isHeader (optional) true to add a header line
- */
-export function addDropDownEntry(target: HTMLUListElement, label: string, isHeader: boolean = false, value?: string) {
-  const li = document.createElement('li');
-  li.innerHTML = isHeader ?
-    `<h6 class="dropdown-header" data-value='${value}'>${sanitizeHTML(label)}</h6>` :
-    `<a class="dropdown-item" data-value='${value}'>${sanitizeHTML(label)}</a>`;
-  target.appendChild(li);
-}
+// builds dropdown entries via DOM APIs, see there:
+export { addDropDownEntry };
 
 /**
  * Add a tab pane in the UI. tab header and tab contens are added
