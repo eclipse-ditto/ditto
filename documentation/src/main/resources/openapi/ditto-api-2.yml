@@ -10897,7 +10897,7 @@ components:
         resources and an intermediate policy defines entries with "references" that add local subjects.
 
         Each entry is the policy ID of a policy that the directly imported policy itself imports from.
-        Only the listed policy IDs are resolved — this is an explicit whitelist, not a recursive flag.
+        Only the listed policy IDs are resolved — this is an explicit allowlist, not a recursive flag.
       items:
         type: string
         description: Policy ID of a policy that the imported policy itself imports from.

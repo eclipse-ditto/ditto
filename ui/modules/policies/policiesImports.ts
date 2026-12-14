@@ -107,7 +107,7 @@ function importValueFromCheckboxes(): Policies.PolicyImport {
   if (checkedBoxes.length > 0) {
     importValue.entries = Array.from(checkedBoxes).map((checkbox) => checkbox.id);
   }
-  // transitiveImports is an explicit whitelist of additional imports to resolve. Absent and `[]`
+  // transitiveImports is an explicit allowlist of additional imports to resolve. Absent and `[]`
   // are semantically equivalent (no transitives resolved either way), so we omit the field when
   // empty rather than writing `[]`.
   const transitive = readTransitiveImportsFromTable();

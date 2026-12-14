@@ -77,7 +77,7 @@
                                     </div>
                                     <div class="input-group input-group-sm mb-1">
                                         <label class="input-group-text" data-bs-toggle="tooltip"
-                                            title="Constrains what an entry that references THIS entry may additionally contribute on top of the inherited subjects, resources and namespaces. 'Default' (field absent) = no restriction, referencing entries may add any of the three kinds. 'Deny all' ([]) = referencing entries inherit but may not add anything of their own. 'Allow only:' = whitelist; only the checked kinds may be added by a referencing entry, others are silently stripped at enforcement time.">
+                                            title="Constrains what an entry that references THIS entry may additionally contribute on top of the inherited subjects, resources and namespaces. 'Default' (field absent) = no restriction, referencing entries may add any of the three kinds. 'Deny all' ([]) = referencing entries inherit but may not add anything of their own. 'Allow only:' = allowlist; only the checked kinds may be added by a referencing entry, others are silently stripped at enforcement time.">
                                             Allowed additions
                                         </label>
                                         <select class="form-select form-select-sm" id="selectAllowedAdditionsMode" style="min-width: 10.5em; flex: 1 1 10.5em;" disabled>
@@ -220,7 +220,7 @@
                                         </table>
                                     </div>
                                     <label class="form-label small mt-2 mb-1" data-bs-toggle="tooltip"
-                                        title="Whitelist of policy IDs from the imported policy's own imports to resolve transitively. By default no transitive imports are resolved.">
+                                        title="Allowlist of policy IDs from the imported policy's own imports to resolve transitively. By default no transitive imports are resolved.">
                                         Transitive imports
                                     </label>
                                     <div class="table-wrap" id="wrapTransitiveImports" style="max-height: 25vh;">
