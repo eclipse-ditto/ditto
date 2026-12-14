@@ -19,14 +19,14 @@ The Policies service is responsible for the complete lifecycle of [Policy](basic
 
 The service is built around the `Policy` entity:
 
-* [Policy model](https://github.com/eclipse-ditto/ditto/tree/master/policies/model/src/main/java/org/eclipse/ditto/policies/model)
+* [Policy model](https://github.com/eclipse-ditto/ditto/tree/main/policies/model/src/main/java/org/eclipse/ditto/policies/model)
 
 ### Signals
 
 Other services communicate with the Policies service through two signal types:
 
-* [PolicyCommands](https://github.com/eclipse-ditto/ditto/tree/master/policies/model/src/main/java/org/eclipse/ditto/policies/model/signals/commands/PolicyCommand.java): Commands that the service processes (create, modify, retrieve, delete)
-* [PolicyEvents](https://github.com/eclipse-ditto/ditto/tree/master/policies/model/src/main/java/org/eclipse/ditto/policies/model/signals/events/PolicyEvent.java): Events emitted when policy entities change
+* [PolicyCommands](https://github.com/eclipse-ditto/ditto/tree/main/policies/model/src/main/java/org/eclipse/ditto/policies/model/signals/commands/PolicyCommand.java): Commands that the service processes (create, modify, retrieve, delete)
+* [PolicyEvents](https://github.com/eclipse-ditto/ditto/tree/main/policies/model/src/main/java/org/eclipse/ditto/policies/model/signals/events/PolicyEvent.java): Events emitted when policy entities change
 
 ### Persistence
 

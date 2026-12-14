@@ -83,4 +83,4 @@ rejected with `400` (`connectivity:connection.configuration.invalid`), like othe
 
 The Helm chart was updated to version `4.11.0`, bumping the Ditto `appVersion` to `3.9.11`.
 The full, itemized list of chart changes lives in the chart's own
-[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/master/deployment/helm/ditto/CHANGELOG.md).
+[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/main/deployment/helm/ditto/CHANGELOG.md).

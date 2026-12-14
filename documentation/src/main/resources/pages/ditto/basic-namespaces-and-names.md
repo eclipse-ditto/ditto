@@ -28,7 +28,7 @@ The namespace identifies the organizational scope for an entity. It must:
 
 **Regex (Java):**
 ``(?<ns>|(?:(?:[a-zA-Z]\w*+)(?:[.-][a-zA-Z]\w*+)*+))``
-(see [RegexPatterns#NAMESPACE_REGEX](https://github.com/eclipse-ditto/ditto/blob/master/base/model/src/main/java/org/eclipse/ditto/base/model/entity/id/RegexPatterns.java))
+(see [RegexPatterns#NAMESPACE_REGEX](https://github.com/eclipse-ditto/ditto/blob/main/base/model/src/main/java/org/eclipse/ditto/base/model/entity/id/RegexPatterns.java))
 
 ## Name
 
@@ -47,7 +47,7 @@ The name identifies the entity within its namespace. It must:
 
 **Regex (Java):**
 ``(?<name>[^\x00-\x1F\x7F-\xFF/]++)``
-(see [RegexPatterns#ENTITY_NAME_REGEX](https://github.com/eclipse-ditto/ditto/blob/master/base/model/src/main/java/org/eclipse/ditto/base/model/entity/id/RegexPatterns.java))
+(see [RegexPatterns#ENTITY_NAME_REGEX](https://github.com/eclipse-ditto/ditto/blob/main/base/model/src/main/java/org/eclipse/ditto/base/model/entity/id/RegexPatterns.java))
 
 ## Namespaced ID
 
@@ -64,7 +64,7 @@ exceed 256 characters.
 
 **Regex (Java):**
 ``(?<ns>|(?:(?:[a-zA-Z]\w*+)(?:[.-][a-zA-Z]\w*+)*+)):(?<name>[^\x00-\x1F\x7F-\xFF/]++)``
-(see [RegexPatterns#ID_REGEX](https://github.com/eclipse-ditto/ditto/blob/master/base/model/src/main/java/org/eclipse/ditto/base/model/entity/id/RegexPatterns.java))
+(see [RegexPatterns#ID_REGEX](https://github.com/eclipse-ditto/ditto/blob/main/base/model/src/main/java/org/eclipse/ditto/base/model/entity/id/RegexPatterns.java))
 
 ## Encoding and decoding
 

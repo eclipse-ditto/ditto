@@ -43,7 +43,7 @@ Instead now (same as for the If-Match headers) a `412 (Precondition failed)` is 
 
 ### Helm Chart
 
-The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/master/deployment/helm), which was enhanced and changed 
+The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/main/deployment/helm), which was enhanced and changed 
 a lot for version 3.3.0, contained some configuration bugs which are also addressed with this bugfix release.
 
 #### [Fix that in Helm config jwtOnly=false will enable pre-authentication in Ditto](https://github.com/eclipse-ditto/ditto/pull/1697)

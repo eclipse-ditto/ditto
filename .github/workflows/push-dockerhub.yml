@@ -20,7 +20,7 @@ on:
       - '!helm-chart**'
   # Allow manually (re-)running the image build for an already-pushed release, e.g. to
   # recover a release whose artifact publishing failed. Dispatch this workflow from the
-  # branch that contains the up-to-date build logic (e.g. master) and set 'dittoVersion' to
+  # branch that contains the up-to-date build logic (e.g. main) and set 'dittoVersion' to
   # the release tag: the matching tag is checked out and its sources are built, while the
   # current workflow definition is used.
   workflow_dispatch:

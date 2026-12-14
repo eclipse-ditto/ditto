@@ -13,7 +13,7 @@ name: zizmor workflow lint
 on:
   push:
     branches:
-      - master
+      - main
     paths:
       - '.github/workflows/**'
       - '.github/dependabot.yml'

@@ -210,7 +210,7 @@ JVM option added to the default `global.jvmOptions` with chart 4.9.0 as mitigati
 the Ditto images, but kept for now; it only makes Base64 encoding and decoding slower.
 
 The full, itemized list of chart changes lives in the chart's own
-[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/master/deployment/helm/ditto/CHANGELOG.md).
+[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/main/deployment/helm/ditto/CHANGELOG.md).
 
 
 ## Migration notes

@@ -57,7 +57,7 @@ This has been fixed in [#1810](https://github.com/eclipse-ditto/ditto/pull/1810)
 
 ### Helm Chart
 
-The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/master/deployment/helm) contained some configuration 
+The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/main/deployment/helm) contained some configuration 
 bugs and enhancements which are also addressed with this bugfix release.
 
 #### Removed X-Original-URI from NGINX ingress

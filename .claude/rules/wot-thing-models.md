@@ -37,4 +37,4 @@ A submodel is a link, with `instanceName` becoming the feature id:
 Ditto's own vocabulary (`ditto:category`, `ditto:deprecationNotice`, …) is defined in
 `documentation/src/main/resources/wot/ditto-extension.jsonld`; use the `ditto` prefix from its
 `@context`. Valid example models: `documentation/src/main/resources/wot/example-models/` and
-[ditto-examples](https://github.com/eclipse-ditto/ditto-examples/tree/master/wot/models).
+[ditto-examples](https://github.com/eclipse-ditto/ditto-examples/tree/main/wot/models).

@@ -179,7 +179,7 @@ Piggyback commands let you send a command to any actor in the Ditto cluster. A p
 
 ### Managing policies
 
-Send any [PolicyCommand](https://github.com/eclipse-ditto/ditto/blob/master/policies/model/src/main/java/org/eclipse/ditto/policies/model/signals/commands/PolicyCommand.java) as a piggyback. Use the **internal JSON representation** (from the `fromJson` methods), not the [Ditto Protocol](protocol-specification-policies.html) format.
+Send any [PolicyCommand](https://github.com/eclipse-ditto/ditto/blob/main/policies/model/src/main/java/org/eclipse/ditto/policies/model/signals/commands/PolicyCommand.java) as a piggyback. Use the **internal JSON representation** (from the `fromJson` methods), not the [Ditto Protocol](protocol-specification-policies.html) format.
 
 **Create a policy:**
 
@@ -220,7 +220,7 @@ Send any [PolicyCommand](https://github.com/eclipse-ditto/ditto/blob/master/poli
 
 ### Managing things
 
-Send any [ThingCommand](https://github.com/eclipse-ditto/ditto/blob/master/things/model/src/main/java/org/eclipse/ditto/things/model/signals/commands/ThingCommand.java) as a piggyback. Use the **internal JSON representation**.
+Send any [ThingCommand](https://github.com/eclipse-ditto/ditto/blob/main/things/model/src/main/java/org/eclipse/ditto/things/model/signals/commands/ThingCommand.java) as a piggyback. Use the **internal JSON representation**.
 
 **Create a thing:**
 

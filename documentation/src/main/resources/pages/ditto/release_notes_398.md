@@ -154,7 +154,7 @@ as things-search drops all indexes on startup which are neither built-in nor con
 via the chart — or created manually — were **dropped** instead of being created and kept.
 
 The full, itemized list of chart changes lives in the chart's own
-[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/master/deployment/helm/ditto/CHANGELOG.md).
+[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/main/deployment/helm/ditto/CHANGELOG.md).
 
 
 ## Migration notes

@@ -33,7 +33,7 @@ directly use Ditto 3.5.1.
 
 ### Helm Chart
 
-The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/master/deployment/helm) contained some configuration 
+The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/main/deployment/helm) contained some configuration 
 bugs and enhancements which are also addressed with this bugfix release.
 
 #### Fix hook-scripts configmap missing in Helm pre-upgrade Hooks

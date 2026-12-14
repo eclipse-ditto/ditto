@@ -17,7 +17,7 @@ This blog post is presenting a benchmark of Eclipse Ditto. It consists of a few 
 
 - EKS cluster using [m5.4xlarge](https://aws.amazon.com/ec2/instance-types/m5/) nodes.
 
-- Deployed Ditto using [ditto's official helm chart](https://github.com/eclipse-ditto/ditto/tree/master/deployment/helm), version 3.0.0, ditto version 3.3.5.
+- Deployed Ditto using [ditto's official helm chart](https://github.com/eclipse-ditto/ditto/tree/main/deployment/helm), version 3.0.0, ditto version 3.3.5.
 
 - Deployed [bitnami](https://bitnami.com/stack/kafka/helm) kafka helm chart, version 23.0.7, kafka version 3.4.0.
 

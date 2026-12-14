@@ -300,7 +300,7 @@ client.twin().registerForThingChanges("REG1", change -> {
 
 ## Further reading
 
-* [DittoClientUsageExamples](https://github.com/eclipse-ditto/ditto-clients/blob/master/java/src/test/java/org/eclipse/ditto/client/DittoClientUsageExamples.java) -- complete example code
+* [DittoClientUsageExamples](https://github.com/eclipse-ditto/ditto-clients/blob/main/java/src/test/java/org/eclipse/ditto/client/DittoClientUsageExamples.java) -- complete example code
 * [Ditto sandbox](https://ditto.eclipseprojects.io) -- test environment for the examples
 * [WebSocket binding](httpapi-protocol-bindings-websocket.html) -- underlying transport
 * [Ditto Protocol](protocol-overview.html) -- message format reference

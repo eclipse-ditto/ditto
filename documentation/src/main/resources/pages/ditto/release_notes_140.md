@@ -7,7 +7,7 @@ summary: "Version 1.4.0 of Eclipse Ditto, released on 28.10.2020"
 permalink: release_notes_140.html
 ---
 
-Ditto **1.4.0** is API and [binary compatible](https://github.com/eclipse-ditto/ditto/blob/master/documentation/src/main/resources/architecture/DADR-0005-semantic-versioning.md)
+Ditto **1.4.0** is API and [binary compatible](https://github.com/eclipse-ditto/ditto/blob/main/documentation/src/main/resources/architecture/DADR-0005-semantic-versioning.md)
 to prior Eclipse Ditto 1.x versions.
 
 ## Changelog

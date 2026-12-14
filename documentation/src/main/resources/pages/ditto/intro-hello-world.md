@@ -15,7 +15,7 @@ properties with `PUT` -- all using standard HTTP." type="primary" %}
 * A running Ditto instance (see [Installation & Running](installation-running.html))
 * [cURL](https://github.com/curl/curl) or another HTTP client
 * The default credentials `ditto:ditto` set up by the Docker deployment's nginx
-  (see [Docker deployment README](https://github.com/eclipse-ditto/ditto/blob/master/deployment/docker/README.md))
+  (see [Docker deployment README](https://github.com/eclipse-ditto/ditto/blob/main/deployment/docker/README.md))
 
 ## What a complete Thing looks like
 

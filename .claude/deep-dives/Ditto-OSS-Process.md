@@ -28,12 +28,12 @@ Understanding:
 
 **Add Documentation**:
 1. **Public Ditto documentation** (markdown)
-   - Location: https://github.com/eclipse-ditto/ditto/tree/master/documentation
+   - Location: https://github.com/eclipse-ditto/ditto/tree/main/documentation
    - Document all new features/changes
    - Undocumented features won't be found or used by community
 
 2. **OpenAPI docs**
-   - Location: https://github.com/eclipse-ditto/ditto/tree/master/documentation/src/main/resources/openapi
+   - Location: https://github.com/eclipse-ditto/ditto/tree/main/documentation/src/main/resources/openapi
    - Rendered by swagger-ui at https://www.eclipse.dev/ditto/http-api-doc.html
    - Keep API documentation synchronized with implementation
 
@@ -45,7 +45,7 @@ Understanding:
 
 **For major architectural changes**: Document as ADRs
 
-**Location**: https://github.com/eclipse-ditto/ditto/tree/master/documentation/src/main/resources/architecture
+**Location**: https://github.com/eclipse-ditto/ditto/tree/main/documentation/src/main/resources/architecture
 
 **Responsibility**: All committers
 
@@ -118,7 +118,7 @@ Understanding:
 
 **Workflow**:
 1. Edit website content in repository
-2. Commit to master branch
+2. Commit to main branch
 3. CI automatically publishes
 
 **Location**: Website part of main Ditto repository
@@ -210,7 +210,7 @@ Understanding:
 ### Public API Definition
 
 **DADR**: What is treated as "public API"
-- Location: https://github.com/eclipse-ditto/ditto/blob/master/documentation/src/main/resources/architecture/DADR-0005-semantic-versioning.md
+- Location: https://github.com/eclipse-ditto/ditto/blob/main/documentation/src/main/resources/architecture/DADR-0005-semantic-versioning.md
 - Clearly defines what must remain backward compatible
 
 ### Enforcement
@@ -254,7 +254,7 @@ Understanding:
 ### For the Release
 
 **1. Ensure License Checks green**:
-- All 3 license check builds passing on master
+- All 3 license check builds passing on main
 
 **2. GitHub Milestone**:
 - Assign all included PRs and Issues
@@ -281,8 +281,8 @@ Understanding:
 
 **1. Update binary compatibility check version**:
 - File: pom.xml
-- Example: https://github.com/eclipse-ditto/ditto/blob/master/pom.xml#L235
-- Java client: https://github.com/eclipse-ditto/ditto-clients/blob/master/java/pom.xml#L242
+- Example: https://github.com/eclipse-ditto/ditto/blob/main/pom.xml#L235
+- Java client: https://github.com/eclipse-ditto/ditto-clients/blob/main/java/pom.xml#L242
 - Ensures no public Java APIs broken for next minor release
 
 **2. Create new GitHub Milestone**:

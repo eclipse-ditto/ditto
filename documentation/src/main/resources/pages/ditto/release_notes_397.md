@@ -326,7 +326,7 @@ listed for chart `4.3.0` but had never been cherry-picked to that release branch
 `nginx` and `swagger-ui` images.
 
 The full, itemized list of chart changes lives in the chart's own
-[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/master/deployment/helm/ditto/CHANGELOG.md).
+[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/main/deployment/helm/ditto/CHANGELOG.md).
 
 
 ## Migration notes

@@ -7,7 +7,7 @@ summary: "Version 2.4.0 of Eclipse Ditto, released on 14.04.2022"
 permalink: release_notes_240.html
 ---
 
-Ditto **2.4.0** is API and [binary compatible](https://github.com/eclipse-ditto/ditto/blob/master/documentation/src/main/resources/architecture/DADR-0005-semantic-versioning.md)
+Ditto **2.4.0** is API and [binary compatible](https://github.com/eclipse-ditto/ditto/blob/main/documentation/src/main/resources/architecture/DADR-0005-semantic-versioning.md)
 to prior Eclipse Ditto 2.x versions.
 
 ## Changelog
@@ -172,7 +172,7 @@ The revision will now be included.
 
 ### Ditto JavaScript SDK
 
-See separate [Changelog](https://github.com/eclipse-ditto/ditto-clients/blob/master/javascript/CHANGELOG.md) of JS client.
+See separate [Changelog](https://github.com/eclipse-ditto/ditto-clients/blob/main/javascript/CHANGELOG.md) of JS client.
 
 
 ## Roadmap

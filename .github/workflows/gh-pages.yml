@@ -13,7 +13,7 @@ name: GitHub Pages
 on:
   push:
     branches:
-      - master
+      - main
     paths:
       - 'ui/**'
       - '.github/workflows/gh-pages.yml'

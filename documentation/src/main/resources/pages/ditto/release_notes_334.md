@@ -31,7 +31,7 @@ This is now fixed and creating new entities can be configured again.
 
 ### Helm Chart
 
-The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/master/deployment/helm), which was enhanced and changed 
+The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/main/deployment/helm), which was enhanced and changed 
 a lot for version 3.3.0, contained some configuration bugs which are also addressed with this bugfix release.
 
 #### [Add support for entity creation via Helm configuration](https://github.com/eclipse-ditto/ditto/pull/1684)
