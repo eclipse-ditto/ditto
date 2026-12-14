@@ -30,6 +30,7 @@ import org.apache.pekko.actor.ActorRef;
 import org.apache.pekko.actor.ActorSystem;
 import org.apache.pekko.actor.Props;
 import org.apache.pekko.japi.Pair;
+import org.apache.pekko.japi.pf.ReceiveBuilder;
 import org.apache.pekko.pattern.AskTimeoutException;
 import org.apache.pekko.pattern.Patterns;
 import org.eclipse.ditto.base.model.auth.AuthorizationSubject;
@@ -124,17 +125,25 @@ public final class ThingEnforcerActor
     private final WotThingModelValidator thingModelValidator;
     private final Executor wotValidationExecutor;
 
-    /**
-     * The parent (supervisor) actor, captured at construction as it is used from enforcement callbacks which do not
-     * run on the actor's thread.
+    /*
+     * The parent (supervisor) actor, this actor's own reference and the actor system, captured at construction as they
+     * are used from enforcement callbacks which do not run on the actor's thread.
      */
     private final ActorRef parent;
+    private final ActorRef self;
+    private final ActorSystem actorSystem;
 
     /**
      * Cache of the persisted policy ID of the Thing. It is read and updated from enforcement callbacks running on the
-     * enforcement executor (not on the actor's thread), so it is held in an {@code AtomicReference}. Each invalidation
-     * starts a new generation; a policy ID retrieved via {@code SudoRetrieveThing} is only stored if the cache was not
-     * invalidated while it was retrieved.
+     * enforcement executor (not on the actor's thread), so it is held in an {@code AtomicReference}. This is a
+     * deliberate exception to "no actor state in callbacks": the policy ID is needed synchronously within the
+     * enforcement chain, and every access is a single atomic operation on the reference.
+     * <p>
+     * Each invalidation starts a new generation; a policy ID retrieved via {@code SudoRetrieveThing} is only stored if
+     * the cache was not invalidated while it was retrieved. The cache is invalidated when the enforcement of a
+     * {@code CreateThing} or of an authorization-changing command starts, and again after the supervisor processed it
+     * (see {@link InvalidatePolicyIdCache}), so that a retrieval answered in between with the old policy ID is never
+     * kept.
      */
     private final AtomicReference<PolicyIdCacheEntry> policyIdCache =
             new AtomicReference<>(PolicyIdCacheEntry.EMPTY);
@@ -153,9 +162,11 @@ public final class ThingEnforcerActor
 
         this.policiesShardRegion = policiesShardRegion;
         parent = getContext().getParent();
+        self = getSelf();
         this.askWithRetryConfig = askWithRetryConfig;
         this.thingsConfig = thingsConfig;
         final ActorSystem system = context().system();
+        actorSystem = system;
         policyIdReferencePlaceholderResolver = PolicyIdReferencePlaceholderResolver.of(
                 thingsShardRegion, askWithRetryConfig, system);
 
@@ -477,7 +488,7 @@ public final class ThingEnforcerActor
         return AskWithRetry.askWithRetry(policiesShardRegion,
                 RetrievePolicy.of(policyId, adjustedHeaders),
                 askWithRetryConfig,
-                context().system(),
+                actorSystem,
                 response -> {
                     if (response instanceof RetrievePolicyResponse rpr) {
                         return rpr.getPolicy();
@@ -581,7 +592,7 @@ public final class ThingEnforcerActor
         if (policyResponse instanceof CreatePolicyResponse createPolicyResponse) {
             createPolicyResponse.getPolicyCreated()
                     .ifPresent(policy -> parent.tell(new ThingPolicyCreated(createThing.getEntityId(),
-                            createPolicyResponse.getEntityId(), createPolicy.getDittoHeaders()), getSelf()));
+                            createPolicyResponse.getEntityId(), createPolicy.getDittoHeaders()), self));
             return createPolicyResponse.getPolicyCreated().orElseThrow();
         } else if (isAskTimeoutException(policyResponse, null)) {
             throw PolicyUnavailableException.newBuilder(createPolicy.getEntityId())
@@ -636,16 +647,26 @@ public final class ThingEnforcerActor
     }
 
     @Override
+    public Receive createReceive() {
+        return ReceiveBuilder.create()
+                .match(InvalidatePolicyIdCache.class, invalidate -> invalidatePolicyIdCache())
+                .build()
+                .orElse(super.createReceive());
+    }
+
+    @Override
     protected CompletionStage<PolicyId> providePolicyIdForEnforcement(final Signal<?> signal) {
         // the policy ID could change when applying a signal which changes authorization, so it must not stay cached:
         final boolean changesAuthorization = signal instanceof ThingModifyCommand<?> thingModifyCommand &&
                 thingModifyCommand.changesAuthorization();
         final PolicyIdCacheEntry cacheEntry = policyIdCache.get();
+        if (changesAuthorization) {
+            // also when nothing is cached: a retrieval which is still running must not store its (soon outdated)
+            // policy ID:
+            invalidatePolicyIdCache();
+        }
         final PolicyId cachedPolicyId = cacheEntry.policyId();
         if (cachedPolicyId != null) {
-            if (changesAuthorization) {
-                invalidatePolicyIdCache();
-            }
             return CompletableFuture.completedFuture(cachedPolicyId);
         } else {
             final var startedSpan = DittoTracing.newPreparedSpan(
@@ -681,6 +702,18 @@ public final class ThingEnforcerActor
 
     private void invalidatePolicyIdCache() {
         policyIdCache.updateAndGet(entry -> new PolicyIdCacheEntry(entry.generation() + 1, null));
+    }
+
+    /**
+     * Message the supervisor sends to this actor after it processed a {@code CreateThing} or an
+     * authorization-changing command, so that a policy ID retrieved while the command was processed is not kept.
+     */
+    public enum InvalidatePolicyIdCache {
+
+        /**
+         * The single instance of the message.
+         */
+        INSTANCE
     }
 
     /**
@@ -755,7 +788,7 @@ public final class ThingEnforcerActor
             final MessageDirection messageDirection,
             final Supplier<JsonValue> messageCommandPayloadSupplier
     ) {
-        final var validator = DittoWotIntegration.get(context().system()).getWotThingModelValidator();
+        final var validator = DittoWotIntegration.get(actorSystem).getWotThingModelValidator();
         return resolveThingDefinition()
                 .thenComposeAsync(optThingDefinition -> {
                     if (messageDirection == MessageDirection.TO) {
@@ -790,7 +823,7 @@ public final class ThingEnforcerActor
             final MessageDirection messageDirection,
             final Supplier<JsonValue> messageCommandPayloadSupplier
     ) {
-        final WotThingModelValidator validator = DittoWotIntegration.get(context().system()).getWotThingModelValidator();
+        final WotThingModelValidator validator = DittoWotIntegration.get(actorSystem).getWotThingModelValidator();
         return resolveThingAndFeatureDefinition(featureId)
                 .thenComposeAsync(optDefinitionPair -> {
                     if (messageDirection == MessageDirection.TO) {

@@ -72,6 +72,7 @@ import org.eclipse.ditto.things.model.ThingId;
 import org.eclipse.ditto.things.model.signals.commands.ThingCommandResponse;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingUnavailableException;
 import org.eclipse.ditto.things.model.signals.commands.modify.CreateThing;
+import org.eclipse.ditto.things.model.signals.commands.modify.ThingModifyCommand;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveThing;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveThingResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.ThingQueryCommand;
@@ -470,6 +471,18 @@ public final class ThingSupervisorActor extends AbstractPersistenceSupervisor<Th
         // a policy created for a previous (already completed) CreateThing must never be rolled back:
         policyCreatedEvent = null;
         super.becomeTwinSignalProcessingAwaiting();
+    }
+
+    @Override
+    protected void onSignalProcessed(final Signal<?> transformedSignal) {
+        // While a CreateThing or an authorization-changing command was processed, the enforcer may have retrieved and
+        // cached the policy ID the Thing had before; drop it, so that the next signal reads the persisted policy ID:
+        if (null != enforcerChild && !Signal.isChannelLive(transformedSignal) &&
+                (transformedSignal instanceof CreateThing ||
+                        transformedSignal instanceof ThingModifyCommand<?> thingModifyCommand &&
+                                thingModifyCommand.changesAuthorization())) {
+            enforcerChild.tell(ThingEnforcerActor.InvalidatePolicyIdCache.INSTANCE, getSelf());
+        }
     }
 
     @Override
