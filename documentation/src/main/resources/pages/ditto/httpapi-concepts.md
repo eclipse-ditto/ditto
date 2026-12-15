@@ -192,6 +192,13 @@ You can also read individual values instead of the full `Thing`:
 true
 ```
 
+The response only contains what you may read according to the [Policy](basic-policy.html): if you may read only some
+fields of a JSON object, the response contains only those fields. A value which is not a JSON object (a string,
+number, boolean, array or `null`) cannot be returned partially: it is returned only if you may read it completely,
+i.e. if `READ` is granted on its path or above it. A `READ` permission granted only on paths *below* such a value (e.g.
+on `thing:/features/lamp/properties/on/x`, or on an array element such as `thing:/attributes/tags/0`) does not allow
+reading it, and the request is answered with status `404`, as for a value you may not read at all.
+
 ### Field selectors
 
 Use the `fields` query parameter to retrieve specific fields while preserving the JSON structure.

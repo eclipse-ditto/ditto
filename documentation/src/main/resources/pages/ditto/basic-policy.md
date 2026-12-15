@@ -207,6 +207,10 @@ A Policy can contain access control definitions for several resources:
       part only.
     * In case you omit a subject at top-level but grant permission at a sub-entity, the subject can access the lower
       part only (and the Thing ID).
+    * Permissions on sub-entities apply to the fields of JSON objects. A value which is not a JSON object (a string,
+      number, boolean, array or `null`) can only be read completely: read permission granted only on a path *below*
+      such a value - e.g. on `thing:/attributes/location/city` while `location` is a string in a Thing, or on an array
+      element such as `thing:/attributes/tags/0` - does not allow reading the value.
 
 
 ### Policy
@@ -845,7 +849,8 @@ the root resources.
   %}
 
 In case of fine-grained access on Things, keep an eye on your actual Thing structure to make sure that all paths will be
-granted or revoked the permissions your use case is supposed to support.
+granted or revoked the permissions your use case is supposed to support. In particular, permissions on paths below a
+value which is not a JSON object (e.g. on array elements) do not grant access to that value.
 
 
 ## Example
