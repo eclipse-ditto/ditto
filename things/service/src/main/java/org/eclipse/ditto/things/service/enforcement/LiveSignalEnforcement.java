@@ -52,6 +52,7 @@ import org.eclipse.ditto.things.model.ThingId;
 import org.eclipse.ditto.things.model.signals.commands.ThingCommand;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.EventSendNotAllowedException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotAccessibleException;
+import org.eclipse.ditto.things.model.signals.commands.query.ThingQueryCommandResponse;
 import org.eclipse.ditto.things.model.signals.events.ThingEvent;
 import org.eclipse.ditto.things.service.utils.LiveSignalAccessPaths;
 
@@ -157,12 +158,17 @@ final class LiveSignalEnforcement
 
         if (commandResponse instanceof WithEntity<?> withEntity) {
             try {
-                if (withEntity.getEntity().isObject()) {
+                if (withEntity.getEntity().isObject() && !withEntity.getEntity().isNull()) {
                     final JsonObject filteredView =
                             ThingCommandEnforcement.getJsonViewForCommandResponse(withEntity.getEntity().asObject(),
                                     commandResponse, policyEnforcer.getEnforcer());
                     result = (CommandResponse<?>) withEntity.setEntity(filteredView);
                 } else {
+                    if (commandResponse instanceof ThingQueryCommandResponse<?> thingQueryCommandResponse) {
+                        // a value which is not a JSON object cannot be filtered:
+                        ThingCommandEnforcement.ensureNonObjectValueIsReadable(withEntity.getEntity(),
+                                thingQueryCommandResponse, policyEnforcer.getEnforcer());
+                    }
                     result = commandResponse;
                 }
             } catch (final RuntimeException e) {
