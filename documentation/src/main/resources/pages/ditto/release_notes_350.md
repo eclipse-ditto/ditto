@@ -146,7 +146,7 @@ In detail, the following improvements and fixes were added:
 #### Configured docker-compose to by default retain only the last 50m of log messages per Ditto service
 
 With [#1831](https://github.com/eclipse-ditto/ditto/pull/1831), when now running Ditto e.g. locally via `docker-compose` 
-[deployment](https://github.com/eclipse-ditto/ditto/blob/master/deployment/docker/docker-compose.yml),
+[deployment](https://github.com/eclipse-ditto/ditto/blob/main/deployment/docker/docker-compose.yml),
 the logs the services produced are now limited by default to 50mB - before there was no limitation in place and that 
 could have caused "full disks".
 

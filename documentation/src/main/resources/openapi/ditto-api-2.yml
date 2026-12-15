@@ -10897,7 +10897,7 @@ components:
         resources and an intermediate policy defines entries with "references" that add local subjects.
 
         Each entry is the policy ID of a policy that the directly imported policy itself imports from.
-        Only the listed policy IDs are resolved — this is an explicit whitelist, not a recursive flag.
+        Only the listed policy IDs are resolved — this is an explicit allowlist, not a recursive flag.
       items:
         type: string
         description: Policy ID of a policy that the imported policy itself imports from.
@@ -12237,6 +12237,15 @@ components:
           $ref: '#/components/schemas/ThingValidationConfig'
         feature:
           $ref: '#/components/schemas/FeatureValidationConfig'
+        alternative-thing-definitions:
+          type: array
+          description: |-
+            URLs of alternative WoT Thing Models. A write which fails validation against the Thing's own definition
+            is accepted if it passes validation against one of them. Requires `thing-definition-patterns` in the
+            `validation-context`. The alternatives of all matching dynamic config sections are combined.
+          items:
+            type: string
+            format: uri
       required:
         - enabled
         - thing

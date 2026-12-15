@@ -53,7 +53,7 @@ There is no behavior change: external / untrusted ingress continues to validate 
 The Helm chart was updated to version `4.6.0`, bumping the Ditto `appVersion` to `3.9.6`. There are no
 chart-facing configuration changes in this release; the chart version only tracks the new application version.
 The full, itemized list of chart changes lives in the chart's own
-[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/master/deployment/helm/ditto/CHANGELOG.md).
+[CHANGELOG](https://github.com/eclipse-ditto/ditto/blob/main/deployment/helm/ditto/CHANGELOG.md).
 
 
 ## Migration notes

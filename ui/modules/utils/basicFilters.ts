@@ -18,6 +18,20 @@ export interface FilterListener {
 export enum FilterType {
   PROP_LIKE,
   PROP_EQ,
+  /**
+   * Matches if the property is the value (a literal path, e.g. "/attributes/location") or a path below it.
+   * Unlike PROP_LIKE, the value is no regular expression.
+   */
+  PROP_PATH,
+}
+
+/**
+ * Escapes all characters of the input that have a special meaning in a regular expression literal.
+ * @param {string} input the literal text
+ * @return {string} the text to be used in a regular expression literal
+ */
+export function escapeRegExp(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 }
 
 export class Term {
@@ -51,6 +65,8 @@ export class Term {
         } else {
           return this.values.map((x) => `/${x.replace(/\//g, '\\/')}/.test(@.${this.key})`).join('||');
         }
+      case FilterType.PROP_PATH:
+        return this.values.map((x) => `/^${escapeRegExp(x)}(\\/|$)/.test(@.${this.key})`).join('||');
     }
   }
 
@@ -79,6 +95,8 @@ export class Term {
         return this.key === '@' ?
           (this.values[0]) :
           (`${this.keyDisplay ?? this.key}~${this.values.toString().replace(/\\/g, '')}`);
+      case FilterType.PROP_PATH:
+        return `${this.keyDisplay ?? this.key}~${this.values.toString()}`;
     }
   }
 }

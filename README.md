@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/eclipse/ditto/master/logo/ditto_fordarkbg.svg?sanitize=true#gh-dark-mode-only" alt="Ditto Logo dark" height="250">
-  <img src="https://raw.githubusercontent.com/eclipse/ditto/master/logo/ditto.svg?sanitize=true#gh-light-mode-only" alt="Ditto Logo light" height="250">
+  <img src="https://raw.githubusercontent.com/eclipse-ditto/ditto/main/logo/ditto_fordarkbg.svg?sanitize=true#gh-dark-mode-only" alt="Ditto Logo dark" height="250">
+  <img src="https://raw.githubusercontent.com/eclipse-ditto/ditto/main/logo/ditto.svg?sanitize=true#gh-light-mode-only" alt="Ditto Logo light" height="250">
 </div>
 
 
@@ -48,7 +48,7 @@ In order to start up Ditto via *Docker Compose*, you'll need:
   * at least 2 CPU cores which can be used by Docker
   * at least 4 GB of RAM which can be used by Docker
 
-You also have other possibilities to run Ditto, please have a look [here](https://github.com/eclipse-ditto/ditto/tree/master/deployment) to explore them.
+You also have other possibilities to run Ditto, please have a look [here](https://github.com/eclipse-ditto/ditto/tree/main/deployment) to explore them.
 
 ### Start Ditto
 

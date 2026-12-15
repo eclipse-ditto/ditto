@@ -8,7 +8,7 @@ permalink: release_notes_110.html
 
 The first minor (feature adding) release of Eclipse Ditto 1 is finally here: **1.1.0**.
 
-It is API and [binary compatible](https://github.com/eclipse-ditto/ditto/blob/master/documentation/src/main/resources/architecture/DADR-0005-semantic-versioning.md)
+It is API and [binary compatible](https://github.com/eclipse-ditto/ditto/blob/main/documentation/src/main/resources/architecture/DADR-0005-semantic-versioning.md)
 to Eclipse Ditto 1.0.0.
 
 ## Changelog
@@ -25,7 +25,7 @@ The default Java runtime for Ditto's Docker containers was switched from Java 8 
 benefits in storing Strings in memory (this was already added in Java 9).
 
 Language features of newer Java versions can now be used in the "services" part of Ditto, the Java APIs and models relevant 
-for [semantic versioning](https://github.com/eclipse-ditto/ditto/blob/master/documentation/src/main/resources/architecture/DADR-0005-semantic-versioning.md) 
+for [semantic versioning](https://github.com/eclipse-ditto/ditto/blob/main/documentation/src/main/resources/architecture/DADR-0005-semantic-versioning.md) 
 are still compatible to Java 8.
 
 #### [CBOR as Ditto internal serialization provider](https://github.com/eclipse-ditto/ditto/pull/598)

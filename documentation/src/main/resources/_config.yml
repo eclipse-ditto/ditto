@@ -13,7 +13,7 @@ short_title: Eclipse Ditto™ • a digital twin framework
 company_name: Eclipse Ditto™
 # this appears in the footer
 
-github_editme_path: eclipse/ditto/edit/master/documentation/src/main/resources/
+github_editme_path: eclipse-ditto/ditto/edit/main/documentation/src/main/resources/
 # if you're using Github, provide the basepath to the branch you've created for reviews, following the sample here. if not, leave this value blank.
 
 google_analytics: GTM-5WLCZXC

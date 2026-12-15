@@ -61,7 +61,7 @@ just the happy path.
 
 Features and larger changes start with a GitHub issue; small, directly fixable bugfixes can go
 straight to a PR whose description explains the bug and its impact. Open draft PRs early.
-Branch off `master` as `feature|bugfix|refactor/<desc>`. Eclipse ECA applies — commit with
+Branch off `main` as `feature|bugfix|refactor/<desc>`. Eclipse ECA applies — commit with
 `-s`.
 
 ## Where to look

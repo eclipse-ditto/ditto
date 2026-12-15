@@ -37,7 +37,7 @@ This has been fixed, now also Policy commands may be sent via the Cloud Events e
 
 ### Helm Chart
 
-The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/master/deployment/helm), which was enhanced and changed 
+The [Ditto Helm Chart](https://github.com/eclipse-ditto/ditto/tree/main/deployment/helm), which was enhanced and changed 
 a lot for version 3.3.0, contained some configuration bugs which are also addressed with this bugfix release.
 
 #### [Support for basic nginx-ingress authentication](https://github.com/eclipse-ditto/ditto/pull/1702)

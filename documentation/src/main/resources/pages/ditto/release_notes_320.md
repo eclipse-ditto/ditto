@@ -103,7 +103,7 @@ Contributions in this release:
 
 ##### [added merge functionality to javascript client sdk](https://github.com/eclipse-ditto/ditto-clients/pull/217)
 
-The [Ditto JS client](https://github.com/eclipse-ditto/ditto-clients/tree/master/javascript) did not yet support the
+The [Ditto JS client](https://github.com/eclipse-ditto/ditto-clients/tree/main/javascript) did not yet support the
 [merge/path](protocol-specification-things-merge.html) of Ditto.  
 This was now provided and is available in the 3.2.0 version of the JS client.
 

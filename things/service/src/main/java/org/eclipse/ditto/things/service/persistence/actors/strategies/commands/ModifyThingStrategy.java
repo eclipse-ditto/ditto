@@ -32,6 +32,7 @@ import org.eclipse.ditto.internal.utils.persistentactors.results.ResultFactory;
 import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.things.model.Thing;
 import org.eclipse.ditto.things.model.ThingBuilder;
+import org.eclipse.ditto.things.model.ThingDefinition;
 import org.eclipse.ditto.things.model.ThingId;
 import org.eclipse.ditto.things.model.signals.commands.ThingCommandSizeValidator;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotAccessibleException;
@@ -83,11 +84,16 @@ final class ModifyThingStrategy extends AbstractThingModifyCommandStrategy<Modif
     ) {
         final Thing newThing = command.getThing();
         final DittoHeaders dittoHeaders = command.getDittoHeaders();
+        final ThingDefinition previousDefinition =
+                Optional.ofNullable(previousThing).flatMap(Thing::getDefinition).orElse(null);
         return validateFeatureDefinitionDeletions(previousThing, newThing.getFeatures().orElse(null), dittoHeaders)
                 .thenCompose(aVoid -> validateDefinitionTransition(previousThing,
                         newThing.getDefinition().orElse(null), dittoHeaders,
-                        definition -> wotThingModelValidator.validateThing(definition, newThing,
-                                command.getResourcePath(), dittoHeaders)
+                        definition -> definition.equals(previousDefinition) ?
+                                wotThingModelValidator.validateThing(definition, newThing,
+                                        command.getResourcePath(), dittoHeaders) :
+                                wotThingModelValidator.validateThingDefinitionModification(definition, newThing,
+                                        dittoHeaders)
                 ))
                 .thenApply(aVoid -> command);
     }

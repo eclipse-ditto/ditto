@@ -19,14 +19,14 @@ The Things service manages the full lifecycle of [Thing](basic-thing.html) and [
 
 The service is built around two entities, `Thing` and `Feature`:
 
-* [Thing model](https://github.com/eclipse-ditto/ditto/tree/master/things/model/src/main/java/org/eclipse/ditto/things/model)
+* [Thing model](https://github.com/eclipse-ditto/ditto/tree/main/things/model/src/main/java/org/eclipse/ditto/things/model)
 
 ### Signals
 
 Other services communicate with the Things service through two signal types:
 
-* [ThingCommands](https://github.com/eclipse-ditto/ditto/tree/master/things/model/src/main/java/org/eclipse/ditto/things/model/signals/commands/ThingCommand.java): Commands that the service processes (create, modify, retrieve, delete)
-* [ThingEvents](https://github.com/eclipse-ditto/ditto/tree/master/things/model/src/main/java/org/eclipse/ditto/things/model/signals/events/ThingEvent.java): Events emitted when Thing or Feature entities change
+* [ThingCommands](https://github.com/eclipse-ditto/ditto/tree/main/things/model/src/main/java/org/eclipse/ditto/things/model/signals/commands/ThingCommand.java): Commands that the service processes (create, modify, retrieve, delete)
+* [ThingEvents](https://github.com/eclipse-ditto/ditto/tree/main/things/model/src/main/java/org/eclipse/ditto/things/model/signals/events/ThingEvent.java): Events emitted when Thing or Feature entities change
 
 ### Persistence
 

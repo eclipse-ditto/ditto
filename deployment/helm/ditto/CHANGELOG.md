@@ -21,12 +21,13 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
   error for every rejected request, regardless of whether the entity exists. Set it to `false` to restore the
   previous, resource-specific errors (e.g. `403 things:thing.notmodifiable`) which allow to determine whether an
   entity exists ([#2596](https://github.com/eclipse-ditto/ditto/pull/2596))
-
-## [4.12.0]
-
-### Added
+- `things.config.wot.tmValidation.dynamicConfig[].configOverrides` now renders list values as HOCON lists, which
+  enables `alternative-thing-definitions`: writes failing WoT validation against the Thing's definition are
+  accepted if they pass one of the listed alternative Thing definitions
+  ([#2598](https://github.com/eclipse-ditto/ditto/pull/2598))
 - New `things.config.wot.tmValidation.thing.forbid.thing-definition-change-outside-migration` (default `false`).
-  When enabled, the definition of an existing thing can only be set or changed via `migrateDefinition`.
+  When enabled, the definition of an existing thing can only be set or changed via `migrateDefinition`
+  ([#2697](https://github.com/eclipse-ditto/ditto/pull/2697))
 
 ## [4.11.0]
 

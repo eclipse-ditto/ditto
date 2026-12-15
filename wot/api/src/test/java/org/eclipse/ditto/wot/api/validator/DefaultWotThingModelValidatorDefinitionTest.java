@@ -267,10 +267,7 @@ public final class DefaultWotThingModelValidatorDefinitionTest {
                         "dynamic-configuration = []\n" +
                         tmValidationConfig + "\n" +
                         "}"));
-        final DefaultWotThingModelValidator validator = DefaultWotThingModelValidator.getInstance(
-                RESOLVER, ForkJoinPool.commonPool(), config);
-        validator.updateConfig(config);
-        return validator;
+        return new DefaultWotThingModelValidator(RESOLVER, ForkJoinPool.commonPool(), config);
     }
 
     private static void assertAccepted(final CompletionStage<Void> stage) {

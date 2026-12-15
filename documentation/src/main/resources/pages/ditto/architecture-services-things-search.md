@@ -24,13 +24,13 @@ The Things-Search service does not define its own entity model. It uses the mode
 
 It does include a parser that transforms [RQL](basic-rql.html) search queries into a Java domain model:
 
-* [RQL parser AST](https://github.com/eclipse-ditto/ditto/tree/master/rql/model/src/main/java/org/eclipse/ditto/rql/model/predicates/ast)
+* [RQL parser AST](https://github.com/eclipse-ditto/ditto/tree/main/rql/model/src/main/java/org/eclipse/ditto/rql/model/predicates/ast)
 
 ### Signals
 
 Other services communicate with the Things-Search service via:
 
-* [Commands](https://github.com/eclipse-ditto/ditto/tree/master/thingsearch/model/src/main/java/org/eclipse/ditto/thingsearch/model/signals/commands): Search commands and their responses
+* [Commands](https://github.com/eclipse-ditto/ditto/tree/main/thingsearch/model/src/main/java/org/eclipse/ditto/thingsearch/model/signals/commands): Search commands and their responses
 
 ### Persistence
 

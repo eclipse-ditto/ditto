@@ -68,7 +68,7 @@ For simple configuration changes, use [system properties](operating-configuratio
 
 These files can contain any configuration from the [service config files](operating-configuration.html).
 
-For example, the [gateway.conf](https://github.com/eclipse-ditto/ditto/blob/master/gateway/service/src/main/resources/gateway.conf)
+For example, the [gateway.conf](https://github.com/eclipse-ditto/ditto/blob/main/gateway/service/src/main/resources/gateway.conf)
 contains the following health-check configuration:
 
 ```hocon

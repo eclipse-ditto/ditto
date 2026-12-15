@@ -26,7 +26,7 @@ For other formats, configure a [payload mapping](connectivity-mapping.html).
 ### Global Kafka client configuration
 
 You can configure the Kafka client behavior in
-[connectivity.conf](https://github.com/eclipse-ditto/ditto/blob/master/connectivity/service/src/main/resources/connectivity.conf)
+[connectivity.conf](https://github.com/eclipse-ditto/ditto/blob/main/connectivity/service/src/main/resources/connectivity.conf)
 under `ditto.connectivity.connection.kafka`:
 
 * `consumer` -- consumer settings for [sources](#source-configuration)

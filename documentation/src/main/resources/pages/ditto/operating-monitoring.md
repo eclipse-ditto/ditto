@@ -108,7 +108,7 @@ Ditto reports:
 * **Connection metrics** ([connectivity service](architecture-services-connectivity.html)): processed messages, mapping times
 * **Streaming metrics** ([gateway service](architecture-services-gateway.html)): WebSocket/SSE messages (`streaming_messages`), queued messages per actor class (`actor_mailbox_size`), sessions closed for lagging (`streaming_session_lag_terminations`)
 
-Explore the [example Grafana dashboards](https://github.com/eclipse-ditto/ditto/tree/master/deployment/operations/grafana-dashboards) and contribute new ones back to the community.
+Explore the [example Grafana dashboards](https://github.com/eclipse-ditto/ditto/tree/main/deployment/operations/grafana-dashboards) and contribute new ones back to the community.
 
 ### Custom metrics
 
@@ -230,4 +230,4 @@ Ditto supports [W3C Trace Context](https://www.w3.org/TR/trace-context/) headers
 
 * [Operating - Configuration](operating-configuration.html)
 * [Operating - DevOps Commands](operating-devops.html)
-* [Example Grafana dashboards](https://github.com/eclipse-ditto/ditto/tree/master/deployment/operations/grafana-dashboards)
+* [Example Grafana dashboards](https://github.com/eclipse-ditto/ditto/tree/main/deployment/operations/grafana-dashboards)

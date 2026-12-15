@@ -48,7 +48,7 @@ export interface PolicyEntry {
   resources: Record<string, Resource>;
   importable?: ImportableMode;
   namespaces?: string[];
-  // absent ≠ []. absent = no restriction; [] = deny all additions; non-empty = whitelist of addition kinds.
+  // absent ≠ []. absent = no restriction; [] = deny all additions; non-empty = allowlist of addition kinds.
   allowedAdditions?: AdditionKind[];
   references?: EntryReference[];
 }

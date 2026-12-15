@@ -19,11 +19,11 @@ Each Ditto microservice ships with a default [HOCON](https://github.com/lightben
 
 Each microservice has its own configuration file with sensible defaults:
 
-* Policies: [policies.conf](https://github.com/eclipse-ditto/ditto/blob/master/policies/service/src/main/resources/policies.conf)
-* Things: [things.conf](https://github.com/eclipse-ditto/ditto/blob/master/things/service/src/main/resources/things.conf)
-* Things-Search: [things-search.conf](https://github.com/eclipse-ditto/ditto/blob/master/thingsearch/service/src/main/resources/search.conf)
-* Connectivity: [connectivity.conf](https://github.com/eclipse-ditto/ditto/blob/master/connectivity/service/src/main/resources/connectivity.conf)
-* Gateway: [gateway.conf](https://github.com/eclipse-ditto/ditto/blob/master/gateway/service/src/main/resources/gateway.conf)
+* Policies: [policies.conf](https://github.com/eclipse-ditto/ditto/blob/main/policies/service/src/main/resources/policies.conf)
+* Things: [things.conf](https://github.com/eclipse-ditto/ditto/blob/main/things/service/src/main/resources/things.conf)
+* Things-Search: [things-search.conf](https://github.com/eclipse-ditto/ditto/blob/main/thingsearch/service/src/main/resources/search.conf)
+* Connectivity: [connectivity.conf](https://github.com/eclipse-ditto/ditto/blob/main/connectivity/service/src/main/resources/connectivity.conf)
+* Gateway: [gateway.conf](https://github.com/eclipse-ditto/ditto/blob/main/gateway/service/src/main/resources/gateway.conf)
 
 ### Environment variables
 
@@ -112,7 +112,7 @@ keyGen.init(256);
 javax.crypto.SecretKey aes256SymmetricKey = keyGen.generateKey();
 ```
 
-or use the convenience method [EncryptorAesGcm.generateAESKeyAsString()](https://github.com/eclipse-ditto/ditto/blob/master/connectivity/service/src/main/java/org/eclipse/ditto/connectivity/service/util/EncryptorAesGcm.java#L100).
+or use the convenience method [EncryptorAesGcm.generateAESKeyAsString()](https://github.com/eclipse-ditto/ditto/blob/main/connectivity/service/src/main/java/org/eclipse/ditto/connectivity/service/util/EncryptorAesGcm.java#L100).
 
 The key must be 256-bit, [Base64-encoded with URL-safe alphabet](https://www.rfc-editor.org/rfc/rfc4648#section-5) using UTF-8.
 
@@ -129,7 +129,7 @@ The default fields that get encrypted are:
 
 Only string values are supported. URI values receive special treatment -- only the password portion of the user info is encrypted.
 
-Find the full encryption configuration in [connectivity.conf](https://github.com/eclipse-ditto/ditto/blob/master/connectivity/service/src/main/resources/connectivity.conf) at the `ditto.connectivity.connection.encryption` section.
+Find the full encryption configuration in [connectivity.conf](https://github.com/eclipse-ditto/ditto/blob/main/connectivity/service/src/main/resources/connectivity.conf) at the `ditto.connectivity.connection.encryption` section.
 
 {% include note.html content="If you disable encryption later, keep the symmetric key in the configuration. Without it, previously encrypted values cannot be decrypted, and you would need to manually re-enter the encrypted connection fields." %}
 
@@ -515,7 +515,7 @@ the JWT claims or HTTP headers present in the request. This provides a cheap enf
 before policy-based access control is evaluated.
 
 Namespace access control is configured via `ditto.gateway.authentication.namespace-access` in
-[gateway.conf](https://github.com/eclipse/ditto/blob/master/gateway/service/src/main/resources/gateway.conf).
+[gateway.conf](https://github.com/eclipse-ditto/ditto/blob/main/gateway/service/src/main/resources/gateway.conf).
 
 #### How it works
 

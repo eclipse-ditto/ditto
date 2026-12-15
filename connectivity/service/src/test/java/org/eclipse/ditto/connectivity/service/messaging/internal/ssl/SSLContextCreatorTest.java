@@ -70,8 +70,7 @@ public final class SSLContextCreatorTest extends AbstractSSLContextTest {
 
     @Test
     public void negotiateTls12WithServerSupportingOnlyTls12() throws Exception {
-        try (final SSLServerSocket serverSocket = startServer(false)) {
-            serverSocket.setEnabledProtocols(new String[]{"TLSv1.2"});
+        try (final SSLServerSocket serverSocket = startServer(false, "TLSv1.2")) {
             assertThat(handshakeAndGetProtocol(serverSocket)).isEqualTo("TLSv1.2");
         }
     }

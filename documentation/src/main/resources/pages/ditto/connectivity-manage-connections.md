@@ -200,7 +200,7 @@ Each log entry contains:
 | `instanceId` | ID of the connectivity instance (helpful when `clientCount > 1`) |
 | `message` | The actual log message |
 
-See [connectivity.conf](https://github.com/eclipse-ditto/ditto/blob/master/connectivity/service/src/main/resources/connectivity.conf)
+See [connectivity.conf](https://github.com/eclipse-ditto/ditto/blob/main/connectivity/service/src/main/resources/connectivity.conf)
 at path `ditto.connectivity.monitoring.logger.publisher` for all options.
 
 ## Payload mapping configuration

@@ -32,9 +32,9 @@ on:
   workflow_dispatch:
     inputs:
       ditto_branch:
-        description: 'Branch to use for ditto repo (default: master)'
+        description: 'Branch to use for ditto repo (default: main)'
         required: false
-        default: 'master'
+        default: 'main'
       ditto_repo:
         description: 'Repository to use for ditto repo (default: eclipse-ditto/ditto)'
         required: false
@@ -134,7 +134,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: 'eclipse-ditto/ditto-clients'
-          ref: 'master'
+          ref: 'main'
           token: ${{ secrets.GITHUB_TOKEN }}
           path: ditto-clients
           persist-credentials: false

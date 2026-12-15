@@ -827,7 +827,7 @@ The digital twin is updated by applying the script and extracting the relevant v
 ## Custom Java mapper
 
 For advanced use cases, implement a custom Java-based mapper by extending
-[`AbstractMessageMapper`](https://github.com/eclipse-ditto/ditto/blob/master/connectivity/service/src/main/java/org/eclipse/ditto/connectivity/service/mapping/AbstractMessageMapper.java).
+[`AbstractMessageMapper`](https://github.com/eclipse-ditto/ditto/blob/main/connectivity/service/src/main/java/org/eclipse/ditto/connectivity/service/mapping/AbstractMessageMapper.java).
 
 Extend `AbstractMessageMapper` to provide a custom mapper:
 
@@ -901,7 +901,7 @@ To deploy:
     directly reference the alias in a source or a target without first defining it inside `mappingDefinitions`." %}
 
 For a complete example, see the
-[custom-ditto-java-payload-mapper](https://github.com/eclipse-ditto/ditto-examples/tree/master/custom-ditto-java-payload-mapper)
+[custom-ditto-java-payload-mapper](https://github.com/eclipse-ditto/ditto-examples/tree/main/custom-ditto-java-payload-mapper)
 project.
 
 ## Further reading

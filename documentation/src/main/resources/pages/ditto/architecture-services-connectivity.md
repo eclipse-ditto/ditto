@@ -21,14 +21,14 @@ If you cannot transform your payload to a [Ditto Protocol Message] on the client
 
 The service is built around the `Connection` entity:
 
-* [Connection model](https://github.com/eclipse-ditto/ditto/tree/master/connectivity/model/src/main/java/org/eclipse/ditto/connectivity/model)
+* [Connection model](https://github.com/eclipse-ditto/ditto/tree/main/connectivity/model/src/main/java/org/eclipse/ditto/connectivity/model)
 
 ### Signals
 
 Other services communicate with the Connectivity service through two signal types:
 
-* [ConnectivityCommands](https://github.com/eclipse-ditto/ditto/tree/master/connectivity/model/src/main/java/org/eclipse/ditto/connectivity/model/signals/commands/ConnectivityCommand.java): Commands for managing connections (create, modify, open, close, delete)
-* [ConnectivityEvents](https://github.com/eclipse-ditto/ditto/tree/master/connectivity/model/src/main/java/org/eclipse/ditto/connectivity/model/signals/events/ConnectivityEvent.java): Events emitted when connection entities change
+* [ConnectivityCommands](https://github.com/eclipse-ditto/ditto/tree/main/connectivity/model/src/main/java/org/eclipse/ditto/connectivity/model/signals/commands/ConnectivityCommand.java): Commands for managing connections (create, modify, open, close, delete)
+* [ConnectivityEvents](https://github.com/eclipse-ditto/ditto/tree/main/connectivity/model/src/main/java/org/eclipse/ditto/connectivity/model/signals/events/ConnectivityEvent.java): Events emitted when connection entities change
 
 ### Persistence
 
