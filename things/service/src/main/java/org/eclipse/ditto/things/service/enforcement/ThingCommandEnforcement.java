@@ -239,7 +239,8 @@ final class ThingCommandEnforcement
                         authorizeByPolicyOrThrow(policyEnforcer, command, partialAccessEventsEnabled);
                 if (commandWithReadSubjects instanceof ThingQueryCommand<?> thingQueryCommand) {
                     authorizedCommand = prepareThingCommandBeforeSendingToPersistence(
-                            ensureTwinChannel(thingQueryCommand)
+                            ensureTwinChannel(removeEntityTagConditionsIfPartiallyReadable(thingQueryCommand,
+                                    policyEnforcer.getEnforcer()))
                     );
                 } else if (commandWithReadSubjects.getDittoHeaders()
                         .getLiveChannelCondition()
@@ -302,7 +303,9 @@ final class ThingCommandEnforcement
         } else if (commandResponse instanceof ThingQueryCommandResponse<?> thingQueryCommandResponse) {
             try {
                 final ThingQueryCommandResponse<?> filteredResponse =
-                        buildJsonViewForThingQueryCommandResponse(thingQueryCommandResponse,
+                        removeEntityTagIfPartiallyReadable(
+                                buildJsonViewForThingQueryCommandResponse(thingQueryCommandResponse,
+                                        policyEnforcer.getEnforcer()),
                                 policyEnforcer.getEnforcer());
                 return CompletableFuture.completedFuture(filteredResponse);
             } catch (final RuntimeException e) {
@@ -445,6 +448,67 @@ final class ThingCommandEnforcement
             builder = ThingNotAccessibleException.newBuilder(thingId);
         }
         return builder.dittoHeaders(response.getDittoHeaders()).build();
+    }
+
+    /**
+     * Removes the conditional headers {@code If-Match} and {@code If-None-Match} from a query command for a
+     * sub-resource of a thing which the requester may only read partially.
+     * <p>
+     * The things persistence evaluates these headers against the entity tag of the unfiltered sub-resource, which is
+     * computed from the values of all its fields. Its outcome ({@code 304}, {@code 412}) would otherwise reveal
+     * whether a guessed entity tag, and therefore guessed values of fields the requester may not read, are correct.
+     * The entity tag of a whole thing is based on its revision, which partial readers may read anyway.
+     * </p>
+     *
+     * @param command the authorized query command.
+     * @param enforcer the enforcer.
+     * @return the command without entity tag conditions if the requester may read its resource only partially.
+     */
+    static ThingQueryCommand<?> removeEntityTagConditionsIfPartiallyReadable(final ThingQueryCommand<?> command,
+            final Enforcer enforcer) {
+
+        final DittoHeaders dittoHeaders = command.getDittoHeaders();
+        if ((dittoHeaders.getIfMatch().isPresent() || dittoHeaders.getIfNoneMatch().isPresent()) &&
+                isPartiallyReadableSubResource(command.getResourcePath(), dittoHeaders, enforcer)) {
+
+            return command.setDittoHeaders(dittoHeaders.toBuilder()
+                    .removeHeader(DittoHeaderDefinition.IF_MATCH.getKey())
+                    .removeHeader(DittoHeaderDefinition.IF_NONE_MATCH.getKey())
+                    .build());
+        }
+        return command;
+    }
+
+    /**
+     * Removes the entity tag from the response to a query command for a sub-resource of a thing which the requester
+     * may only read partially: the entity tag is computed from the values of all fields of the unfiltered
+     * sub-resource and would reveal values of fields the requester may not read.
+     *
+     * @param response the filtered response.
+     * @param enforcer the enforcer.
+     * @return the response without entity tag if the requester may read its resource only partially.
+     */
+    static <T extends ThingQueryCommandResponse<?>> T removeEntityTagIfPartiallyReadable(final T response,
+            final Enforcer enforcer) {
+
+        final DittoHeaders dittoHeaders = response.getDittoHeaders();
+        if (dittoHeaders.getETag().isPresent() &&
+                isPartiallyReadableSubResource(response.getResourcePath(), dittoHeaders, enforcer)) {
+
+            @SuppressWarnings("unchecked") final T responseWithoutEntityTag = (T) response.setDittoHeaders(
+                    dittoHeaders.toBuilder().removeHeader(DittoHeaderDefinition.ETAG.getKey()).build());
+            return responseWithoutEntityTag;
+        }
+        return response;
+    }
+
+    private static boolean isPartiallyReadableSubResource(final JsonPointer resourcePath,
+            final DittoHeaders dittoHeaders,
+            final Enforcer enforcer) {
+
+        return !resourcePath.isEmpty() && !enforcer.hasUnrestrictedPermissions(
+                PoliciesResourceType.thingResource(resourcePath), dittoHeaders.getAuthorizationContext(),
+                Permission.READ);
     }
 
     /**
