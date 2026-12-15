@@ -63,6 +63,21 @@ Specify:
 
 Environments are stored in your browser's local storage. You can also edit them in the "Environments" tab.
 
+#### Dark mode
+
+Each environment configures the theme of the UI with the "Theme" setting in the "Environments" tab (or the `theme`
+field of the environment JSON):
+
+| Theme            | Description                                                                        |
+|------------------|------------------------------------------------------------------------------------|
+| `auto` (default) | Follows the light/dark setting of the operating system, also when it changes later |
+| `light`          | Always uses the light theme                                                        |
+| `dark`           | Always uses the dark theme                                                         |
+
+The theme of the selected environment is applied, so you can e.g. use a dark theme to distinguish a production
+environment from others. A `theme` provided by environments loaded via `environmentsURL` is only a default:
+the theme chosen in your browser takes precedence.
+
 #### Control environments via URL parameters
 
 | URL query parameter | Description |
@@ -120,6 +135,7 @@ type Environment = {
     disablePolicies?: boolean,
     disableConnections?: boolean,
     disableOperations?: boolean,
+    theme?: 'auto' | 'light' | 'dark',
     authSettings?: AuthSettings,
     searchNamespaces?: string,
     selectedSearchNamespaces?: string[],

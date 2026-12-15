@@ -14,6 +14,7 @@
 import { UserManagerSettings } from 'oidc-client-ts';
 import * as SearchNamespaces from '../things/searchNamespaces.js';
 import * as Utils from '../utils.js';
+import * as Theme from '../utils/theme.js';
 /* eslint-disable arrow-parens */
 /* eslint-disable prefer-const */
 /* eslint-disable require-jsdoc */
@@ -21,13 +22,17 @@ import * as Authorization from './authorization.js';
 import { fillDevopsUsernamePassword, fillMainUsernamePassword } from './authorization.js';
 import environmentsHTML from './environments.html';
 import { fetchEnvironments, loadUiConfig } from './environmentsUrl.js';
+import {
+  ENVIRONMENTS_STORAGE_KEY,
+  preservedQueryParamsOfOidcState,
+  URL_PRIMARY_ENVIRONMENT_NAME,
+} from './environmentsSelection.js';
 import defaultTemplates from './environmentTemplates.json';
 
-const OIDC_CALLBACK_STATE = 'state';
-export const URL_PRIMARY_ENVIRONMENT_NAME = 'primaryEnvironmentName';
+export { URL_PRIMARY_ENVIRONMENT_NAME };
 export const URL_OIDC_PROVIDER = 'oidcProvider';
 const URL_ENVIRONMENTS = 'environmentsURL';
-const STORAGE_KEY = 'ditto-ui-env';
+const STORAGE_KEY = ENVIRONMENTS_STORAGE_KEY;
 
 const FIELDS_NOT_CHANGING_CONTEXT = ['pinnedThings', 'filterList', 'messageTemplates', 'recentPolicyIds'];
 
@@ -125,6 +130,8 @@ type Environment = {
   disableConnections?: boolean,
   /** Whether to hide the "Operations" tab */
   disableOperations?: boolean,
+  /** The light/dark theme of the UI: "auto" (default) follows the operating system's setting */
+  theme?: Theme.ThemeSetting,
   /** The authorization settings for the UI */
   authSettings?: AuthSettings,
   /** A comma separated list of namespaces available for selection in the Things search */
@@ -199,6 +206,7 @@ let dom = {
   inputTabPolicies: null,
   inputTabConnections: null,
   inputTabOperations: null,
+  selectTheme: null,
 };
 
 let observers = [];
@@ -228,6 +236,11 @@ export function addChangeListener(observer) {
 }
 
 async function notifyAll(initialPageLoad: boolean, modifiedField = null) {
+  try {
+    Theme.applyThemeSetting(current()?.theme);
+  } catch (err) {
+    console.error('Failed to apply the theme', err);
+  }
   // Notify Authorization first to set right auth header
   await Authorization.onEnvironmentChanged(initialPageLoad);
   // Notify others
@@ -295,9 +308,10 @@ async function onCreateEnvironmentClick(event) {
       api_uri: dom.inputApiUri.value ?? '',
       searchNamespaces: dom.inputSearchNamespaces.value ?? '',
       ditto_version: dom.selectDittoVersion.value ? dom.selectDittoVersion.value : '3',
+      theme: Theme.normalizeThemeSetting(dom.selectTheme.value),
     });
   } else {
-    environments[event.target.idValue] = new Environment(JSON.parse(settingsEditor.getValue()));
+    environments[event.target.idValue] = new Environment(parseEnvironmentJson());
   }
 
   selectedEnvName = event.target.idValue;
@@ -317,8 +331,11 @@ function onEnvironmentsTableClick(event) {
 }
 
 async function onUpdateEnvironmentClick(event) {
+  let fromJson: Environment;
   if (event.target === dom.crudEnvironmentFields) {
     validateSearchNamespacesInput();
+  } else {
+    fromJson = parseEnvironmentJson();
   }
   if (selectedEnvName !== event.target.idValue) {
     changeEnvironmentName();
@@ -330,8 +347,9 @@ async function onUpdateEnvironmentClick(event) {
     environments[selectedEnvName].disablePolicies = !dom.inputTabPolicies.checked;
     environments[selectedEnvName].disableConnections = !dom.inputTabConnections.checked;
     environments[selectedEnvName].disableOperations = !dom.inputTabOperations.checked;
+    environments[selectedEnvName].theme = Theme.normalizeThemeSetting(dom.selectTheme.value);
   } else {
-    environments[selectedEnvName] = JSON.parse(settingsEditor.getValue());
+    environments[selectedEnvName] = fromJson;
   }
   event.target.toggleEdit();
   await environmentsJsonChanged(false);
@@ -341,6 +359,13 @@ async function onUpdateEnvironmentClick(event) {
     delete environments[selectedEnvName];
     selectedEnvName = event.target.idValue;
   }
+}
+
+function parseEnvironmentJson(): Environment {
+  const environment = JSON.parse(settingsEditor.getValue());
+  Utils.assert(Theme.isValidThemeSetting(environment.theme),
+      `Invalid theme '${environment.theme}', must be one of: ${Object.values(Theme.ThemeSetting).join(', ')}`);
+  return environment;
 }
 
 function validateSearchNamespacesInput() {
@@ -369,18 +394,12 @@ export async function environmentsJsonChanged(initialPageLoad: boolean, modified
     if (!activeEnvironment) {
       activeEnvironment = urlSearchParams.get(URL_PRIMARY_ENVIRONMENT_NAME);
     }
-    let oidcState = urlSearchParams.get(OIDC_CALLBACK_STATE);
-    if (!activeEnvironment && oidcState !== null) {
-      let stateAndUrlState = oidcState.split(";");
-      if (stateAndUrlState.length > 1) {
-        const urlState = atob(stateAndUrlState[1]); // base64 decode to also support e.g. "&"
-        const preservedQueryParams = new URLSearchParams(urlState)
-        const primaryEnvironmentName = preservedQueryParams.get(URL_PRIMARY_ENVIRONMENT_NAME);
-        const oidcProvider = preservedQueryParams.get(URL_OIDC_PROVIDER);
-        activeEnvironment = primaryEnvironmentName;
-        if (oidcProvider) {
-          environments[activeEnvironment].authSettings.main.oidc.provider = oidcProvider
-        }
+    const preservedQueryParams = activeEnvironment ? null : preservedQueryParamsOfOidcState(urlSearchParams);
+    if (preservedQueryParams) {
+      activeEnvironment = preservedQueryParams.get(URL_PRIMARY_ENVIRONMENT_NAME);
+      const oidcProvider = preservedQueryParams.get(URL_OIDC_PROVIDER);
+      if (oidcProvider && environments[activeEnvironment]) {
+        environments[activeEnvironment].authSettings.main.oidc.provider = oidcProvider
       }
     }
     if (!activeEnvironment || !environments[activeEnvironment]) {
@@ -418,6 +437,7 @@ function updateEnvEditors() {
     dom.inputTabPolicies.checked = !selectedEnvironment.disablePolicies;
     dom.inputTabConnections.checked = !selectedEnvironment.disableConnections;
     dom.inputTabOperations.checked = !selectedEnvironment.disableOperations;
+    dom.selectTheme.value = Theme.normalizeThemeSetting(selectedEnvironment.theme);
   } else {
     dom.crudEnvironmentFields.idValue = null;
     dom.crudEnvironmentJson.idValue = null;
@@ -428,6 +448,7 @@ function updateEnvEditors() {
     dom.inputTabPolicies.checked = true;
     dom.inputTabConnections.checked = true;
     dom.inputTabOperations.checked = true;
+    dom.selectTheme.value = Theme.DEFAULT_THEME_SETTING;
   }
 }
 
@@ -496,6 +517,7 @@ async function loadEnvironmentTemplates() {
             SearchNamespaces.mergeNamespaces(remote[env].searchNamespaces, local[env].searchNamespaces);
         merged[env].selectedSearchNamespaces =
             local[env].selectedSearchNamespaces ?? remote[env].selectedSearchNamespaces;
+        merged[env].theme = local[env].theme ?? remote[env].theme;
       }
     });
     return {
@@ -512,6 +534,7 @@ function onEditToggle(event) {
   dom.inputTabPolicies.disabled = !event.detail.isEditing;
   dom.inputTabConnections.disabled = !event.detail.isEditing;
   dom.inputTabOperations.disabled = !event.detail.isEditing;
+  dom.selectTheme.disabled = !event.detail.isEditing;
   settingsEditor.setReadOnly(!event.detail.isEditing);
   settingsEditor.renderer.setShowGutter(event.detail.isEditing);
   if (!event.detail.isEditing) {

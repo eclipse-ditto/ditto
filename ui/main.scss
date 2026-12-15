@@ -47,7 +47,7 @@ td {
 thead {
   position: sticky;
   top: 0;
-  background-color: white;
+  background-color: var(--bs-body-bg);
   box-shadow: 0 2px 2px -1px rgba(0, 0, 0, 0.4);
 }
 
@@ -250,13 +250,13 @@ hr {
 .editForground {
   z-index: 1045;
   position: relative;
-  background-color: white;
+  background-color: var(--bs-body-bg);
 }
 
 .editForgroundBig {
   z-index: 1045;
   position: fixed;
-  background-color: white;
+  background-color: var(--bs-body-bg);
   top: 0;
   bottom: 0;
   right: 0;
@@ -360,4 +360,43 @@ button.busy .spinner-border {
   flex: 0 0 80px !important;
   width: 80px !important;
   justify-content: center;
+}
+
+/* Dark mode (data-bs-theme="dark" on <html>, see modules/utils/theme.ts) - overrides colors defined for light mode */
+[data-bs-theme="dark"] {
+  .table-wrap,
+  .ace_container {
+    border-color: var(--bs-border-color);
+  }
+
+  .gutter {
+    background-color: #495057;
+
+    &:hover {
+      background-color: #3a8c9a;
+    }
+  }
+
+  .toast-header-warn {
+    color: var(--bs-danger-text-emphasis);
+    background-color: var(--bs-danger-bg-subtle);
+    border-color: var(--bs-danger-border-subtle);
+  }
+
+  .toast-header-info {
+    color: #e2d1f0;
+    background-color: #3b2a4a;
+    border-color: var(--bs-border-color);
+  }
+
+  .acediff,
+  #diffContainer .acediff {
+    --acediff-diff-bg: rgba(58, 140, 154, 0.25);
+    --acediff-diff-border: rgba(58, 140, 154, 0.6);
+    --acediff-diff-char-bg: rgba(58, 140, 154, 0.45);
+    --acediff-gutter-bg: var(--bs-tertiary-bg);
+    --acediff-gutter-border: var(--bs-border-color);
+    --acediff-arrow-color: var(--bs-body-color);
+    --acediff-arrow-shadow: transparent;
+  }
 }

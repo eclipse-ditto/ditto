@@ -3,7 +3,7 @@ import * as esbuild from 'esbuild';
 import {sassPlugin} from 'esbuild-sass-plugin';
 
 const config = {
-  entryPoints: ['main.ts', 'silent-callback.ts'],
+  entryPoints: ['main.ts', 'silent-callback.ts', 'theme-init.ts'],
   bundle: true,
   outdir: 'dist',
   loader: {
