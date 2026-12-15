@@ -28,6 +28,7 @@ import org.eclipse.ditto.base.model.headers.DittoHeaders;
 import org.eclipse.ditto.base.model.signals.commands.CommandResponse;
 import org.eclipse.ditto.internal.utils.config.DefaultScopedConfig;
 import org.eclipse.ditto.json.JsonArray;
+import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.json.JsonValue;
@@ -39,17 +40,25 @@ import org.eclipse.ditto.things.model.Thing;
 import org.eclipse.ditto.things.model.ThingsModelFactory;
 import org.eclipse.ditto.things.model.signals.commands.ThingCommandResponse;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.AttributeNotAccessibleException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.AttributesNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.FeatureDefinitionNotAccessibleException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.FeatureDesiredPropertiesNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.FeatureDesiredPropertyNotAccessibleException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.FeatureNotAccessibleException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.FeaturePropertiesNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.FeaturePropertyNotAccessibleException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.FeaturesNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.PolicyIdNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingDefinitionNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveAttributeResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveAttributesResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveFeatureDefinitionResponse;
+import org.eclipse.ditto.things.model.signals.commands.query.RetrieveFeatureDesiredPropertiesResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveFeatureDesiredPropertyResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveFeaturePropertiesResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveFeaturePropertyResponse;
+import org.eclipse.ditto.things.model.signals.commands.query.RetrieveFeatureResponse;
+import org.eclipse.ditto.things.model.signals.commands.query.RetrieveFeaturesResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrievePolicyIdResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveThingDefinitionResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveThingResponse;
@@ -71,6 +80,15 @@ public final class ThingCommandEnforcementPartialReadResponseTest {
     private static final String SUBJECT = "google:subject";
     private static final JsonPointer CONFIG = JsonPointer.of("config");
     private static final JsonValue SECRET = JsonValue.of("top-secret");
+    private static final JsonPointer USERS = JsonPointer.of("users");
+    private static final JsonArray USERS_VALUE = JsonArray.newBuilder()
+            .add(JsonObject.newBuilder().set("name", "alice").set("password", "p1").build())
+            .add(JsonObject.newBuilder().set("name", "bob").set("password", "p2").build())
+            .build();
+    private static final JsonArray USERS_NAMES_ONLY = JsonArray.newBuilder()
+            .add(JsonObject.newBuilder().set("name", "alice").build())
+            .add(JsonObject.newBuilder().set("name", "bob").build())
+            .build();
 
     private ActorSystem system;
 
@@ -159,6 +177,96 @@ public final class ThingCommandEnforcementPartialReadResponseTest {
     }
 
     @Test
+    public void arrayOfObjectsWithReadRevokedOnAFieldOfItsElementsIsFilteredAsInTheViewOfTheThing() {
+        final PolicyEnforcer policyEnforcer = policy("""
+                "thing:/": {"grant": ["READ"], "revoke": []},
+                "thing:/attributes/users/password": {"grant": [], "revoke": ["READ"]}""");
+        final Thing thing = ThingsModelFactory.newThingBuilder().setId(THING_ID).setAttribute(USERS, USERS_VALUE)
+                .build();
+
+        final JsonValue attributeView = filter(policyEnforcer,
+                RetrieveAttributeResponse.of(THING_ID, USERS, USERS_VALUE, headers())).getEntity();
+        final JsonObject thingView = filter(policyEnforcer, RetrieveThingResponse.of(THING_ID, thing, null, null,
+                headers())).getEntity().asObject();
+
+        assertThat(attributeView).isEqualTo(USERS_NAMES_ONLY);
+        assertThat(thingView.getValue(JsonPointer.of("attributes").append(USERS))).contains(attributeView);
+    }
+
+    @Test
+    public void arrayOfObjectsWithReadGrantedOnlyOnAFieldOfItsElementsIsFiltered() {
+        final PolicyEnforcer policyEnforcer = policy("""
+                "thing:/attributes/users/name": {"grant": ["READ"], "revoke": []}""");
+
+        assertThat(filter(policyEnforcer, RetrieveAttributeResponse.of(THING_ID, USERS, USERS_VALUE, headers()))
+                .getEntity()).isEqualTo(USERS_NAMES_ONLY);
+    }
+
+    @Test
+    public void featurePropertyArrayOfObjectsWithReadRevokedOnAFieldOfItsElementsIsFiltered() {
+        final PolicyEnforcer policyEnforcer = policy("""
+                "thing:/features/f": {"grant": ["READ"], "revoke": []},
+                "thing:/features/f/properties/users/password": {"grant": [], "revoke": ["READ"]},
+                "thing:/features/f/desiredProperties/users/password": {"grant": [], "revoke": ["READ"]}""");
+
+        assertThat(filter(policyEnforcer, RetrieveFeaturePropertyResponse.of(THING_ID, "f", USERS, USERS_VALUE,
+                headers())).getEntity()).isEqualTo(USERS_NAMES_ONLY);
+        assertThat(filter(policyEnforcer, RetrieveFeatureDesiredPropertyResponse.of(THING_ID, "f", USERS,
+                USERS_VALUE, headers())).getEntity()).isEqualTo(USERS_NAMES_ONLY);
+    }
+
+    @Test
+    public void arrayOfObjectsWithoutAnyReadableFieldIsRejected() {
+        final PolicyEnforcer policyEnforcer = policy("""
+                "thing:/attributes/users/other": {"grant": ["READ"], "revoke": []}""");
+
+        assertThat(filterError(policyEnforcer, RetrieveAttributeResponse.of(THING_ID, USERS, USERS_VALUE,
+                headers()))).isInstanceOf(AttributeNotAccessibleException.class);
+    }
+
+    @Test
+    public void nullObjectsWithReadGrantedOnlyBelowThemAreRejectedWithTheirSpecificError() {
+        final PolicyEnforcer policyEnforcer = policy("""
+                "thing:/attributes/x": {"grant": ["READ"], "revoke": []},
+                "thing:/features/f/properties/x": {"grant": ["READ"], "revoke": []},
+                "thing:/features/f/desiredProperties/x": {"grant": ["READ"], "revoke": []}""");
+        final JsonObject nullObject = JsonFactory.nullObject();
+
+        assertThat(filterError(policyEnforcer, RetrieveAttributesResponse.of(THING_ID, nullObject, headers())))
+                .isInstanceOf(AttributesNotAccessibleException.class);
+        assertThat(filterError(policyEnforcer, RetrieveFeaturesResponse.of(THING_ID, nullObject, headers())))
+                .isInstanceOf(FeaturesNotAccessibleException.class);
+        assertThat(filterError(policyEnforcer, RetrieveFeatureResponse.of(THING_ID, "f", nullObject, headers())))
+                .isInstanceOf(FeatureNotAccessibleException.class);
+        assertThat(filterError(policyEnforcer, RetrieveFeaturePropertiesResponse.of(THING_ID, "f", nullObject,
+                headers()))).isInstanceOf(FeaturePropertiesNotAccessibleException.class);
+        assertThat(filterError(policyEnforcer, RetrieveFeatureDesiredPropertiesResponse.of(THING_ID, "f",
+                nullObject, headers()))).isInstanceOf(FeatureDesiredPropertiesNotAccessibleException.class);
+    }
+
+    @Test
+    public void objectAtPathWithoutOwnPolicyEntryIsFilteredAsInTheViewOfTheThing() {
+        final PolicyEnforcer policyEnforcer = policy("""
+                "thing:/": {"grant": ["READ"], "revoke": []},
+                "thing:/features/f/properties/secret": {"grant": [], "revoke": ["READ"]}""");
+        final JsonObject config = JsonObject.newBuilder().set("secret", 1).set("mode", "a").build();
+        final Thing thing = ThingsModelFactory.newThingBuilder()
+                .setId(THING_ID)
+                .setFeatureProperty("f", CONFIG, config)
+                .setFeatureProperty("f", JsonPointer.of("secret"), JsonValue.of(2))
+                .build();
+
+        final JsonValue propertyView = filter(policyEnforcer, RetrieveFeaturePropertyResponse.of(THING_ID, "f",
+                CONFIG, config, headers())).getEntity();
+        final JsonObject thingView = filter(policyEnforcer, RetrieveThingResponse.of(THING_ID, thing, null, null,
+                headers())).getEntity().asObject();
+
+        assertThat(propertyView).isEqualTo(config);
+        assertThat(thingView.getValue("features/f/properties/config")).contains(config);
+        assertThat(thingView.getValue("features/f/properties/secret")).isEmpty();
+    }
+
+    @Test
     public void valueWithReadGrantedOnItIsReturned() {
         final PolicyEnforcer policyEnforcer = policy("""
                 "thing:/attributes/config": {"grant": ["READ"], "revoke": []}""");
@@ -223,6 +331,20 @@ public final class ThingCommandEnforcementPartialReadResponseTest {
                 .filterResponse(liveResponse, policyEnforcer).toCompletableFuture().join();
 
         assertThat(((RetrieveAttributeResponse) filtered).getAttributeValue()).isEqualTo(SECRET);
+    }
+
+    @Test
+    public void liveResponseWithArrayOfObjectsIsFiltered() {
+        final PolicyEnforcer policyEnforcer = policy("""
+                "thing:/": {"grant": ["READ"], "revoke": []},
+                "thing:/attributes/users/password": {"grant": [], "revoke": ["READ"]}""");
+        final RetrieveAttributeResponse liveResponse = RetrieveAttributeResponse.of(THING_ID, USERS, USERS_VALUE,
+                headers().toBuilder().channel("live").build());
+
+        final CommandResponse<?> filtered = new LiveSignalEnforcement(false)
+                .filterResponse(liveResponse, policyEnforcer).toCompletableFuture().join();
+
+        assertThat(((RetrieveAttributeResponse) filtered).getAttributeValue()).isEqualTo(USERS_NAMES_ONLY);
     }
 
     @Test

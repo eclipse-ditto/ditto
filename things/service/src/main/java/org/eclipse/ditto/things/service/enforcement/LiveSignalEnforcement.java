@@ -35,6 +35,7 @@ import org.eclipse.ditto.base.model.signals.events.Event;
 import org.eclipse.ditto.internal.utils.pubsub.StreamingType;
 import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonObject;
+import org.eclipse.ditto.json.JsonValue;
 import org.eclipse.ditto.messages.model.MessageFormatInvalidException;
 import org.eclipse.ditto.messages.model.MessageSendNotAllowedException;
 import org.eclipse.ditto.messages.model.signals.commands.MessageCommand;
@@ -157,17 +158,18 @@ final class LiveSignalEnforcement
 
         if (commandResponse instanceof WithEntity<?> withEntity) {
             try {
-                if (withEntity.getEntity().isObject() && !withEntity.getEntity().isNull()) {
-                    final JsonObject filteredView =
-                            ThingCommandEnforcement.getJsonViewForCommandResponse(withEntity.getEntity().asObject(),
-                                    commandResponse, policyEnforcer.getEnforcer());
+                final JsonValue entity = withEntity.getEntity();
+                if (commandResponse instanceof ThingQueryCommandResponse<?> thingQueryCommandResponse) {
+                    final JsonValue filteredView = ThingCommandEnforcement.getJsonViewForThingQueryCommandResponse(
+                            entity, thingQueryCommandResponse, policyEnforcer.getEnforcer());
+                    result = ThingCommandEnforcement.isFilterableObject(entity) || !filteredView.equals(entity)
+                            ? (CommandResponse<?>) withEntity.setEntity(filteredView)
+                            : commandResponse;
+                } else if (ThingCommandEnforcement.isFilterableObject(entity)) {
+                    final JsonObject filteredView = ThingCommandEnforcement.getJsonViewForCommandResponse(
+                            entity.asObject(), commandResponse, policyEnforcer.getEnforcer());
                     result = (CommandResponse<?>) withEntity.setEntity(filteredView);
                 } else {
-                    if (commandResponse instanceof ThingQueryCommandResponse<?> thingQueryCommandResponse) {
-                        // a value which is not a JSON object cannot be filtered:
-                        ThingCommandEnforcement.ensureNonObjectValueIsReadable(withEntity.getEntity(),
-                                thingQueryCommandResponse, policyEnforcer.getEnforcer());
-                    }
                     result = commandResponse;
                 }
             } catch (final RuntimeException e) {
