@@ -695,7 +695,7 @@ to where the import references are declared.
 
 #### Key rules
 
-* `transitiveImports` is an explicit **whitelist** — only the listed policy IDs are resolved. This is
+* `transitiveImports` is an explicit **allowlist** — only the listed policy IDs are resolved. This is
   not a recursive flag; it prevents surprise permission expansion and keeps the dependency graph auditable.
 * The listed policy IDs must be imports of the directly imported policy. Non-matching IDs are silently
   ignored.

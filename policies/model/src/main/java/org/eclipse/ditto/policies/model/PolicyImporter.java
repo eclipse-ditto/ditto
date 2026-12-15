@@ -212,7 +212,7 @@ public final class PolicyImporter {
      * added, so parallel import processing within {@code mergeImportedPolicyEntries} is safe.
      *
      * @param loadedPolicy the directly imported policy (persisted state).
-     * @param transitiveIds the whitelisted policy IDs to resolve transitively.
+     * @param transitiveIds the allowlisted policy IDs to resolve transitively.
      * @param policyLoader a function to load policies by ID.
      * @param depth the current transitive resolution depth (bounded by {@link #MAX_TRANSITIVE_RESOLUTION_DEPTH}).
      * @param visited policy IDs already being resolved in the current chain (cycle detection).
@@ -242,7 +242,7 @@ public final class PolicyImporter {
         final Set<PolicyId> transitiveIdSet = new LinkedHashSet<>(transitiveIds);
         transitiveIdSet.removeAll(visited);
 
-        // Filter the loaded policy's imports to only those matching the transitive whitelist.
+        // Filter the loaded policy's imports to only those matching the transitive allowlist.
         // IDs that don't match any actual import are silently ignored (lenient / forward-reference semantics).
         final List<PolicyImport> filteredImportsList = loadedPolicy.getPolicyImports().stream()
                 .filter(imp -> transitiveIdSet.contains(imp.getImportedPolicyId()))
