@@ -118,10 +118,10 @@ export class TableFilter extends HTMLElement implements FilterListener {
           tableFilter.mainInput.value = new BasicFilters()
             .addOrUpdate(newTerm)
             .createJsonPath();
-          }
         }
         tableFilter.filterChanged();
       }
+    }
   }
 
   private mainInputChangedCallback(tableFilter: TableFilter) {

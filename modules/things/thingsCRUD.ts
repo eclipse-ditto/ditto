@@ -105,6 +105,9 @@ async function onCreateThingClick() {
 }
 
 function onThingDefinitionsClick(event) {
+  if (!event.target?.classList.contains('dropdown-item')) {
+    return;
+  }
   Things.setTheThing(null);
   // isEditing = true;
   dom.inputThingDefinition.value = event.target.textContent;
