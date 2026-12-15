@@ -73,6 +73,7 @@ import org.eclipse.ditto.thingsearch.service.persistence.Indices;
 import org.eclipse.ditto.thingsearch.service.persistence.PersistenceConstants;
 import org.eclipse.ditto.thingsearch.service.persistence.read.criteria.visitors.CreateBsonVisitor;
 import org.eclipse.ditto.thingsearch.service.persistence.read.expression.visitors.GetSortBsonVisitor;
+import org.eclipse.ditto.thingsearch.service.persistence.read.expression.visitors.GetSortRestrictionBsonVisitor;
 import org.eclipse.ditto.thingsearch.service.persistence.read.query.MongoQuery;
 import org.eclipse.ditto.thingsearch.service.persistence.write.model.AbstractWriteModel;
 import org.eclipse.ditto.thingsearch.service.persistence.write.model.Metadata;
@@ -349,7 +350,8 @@ public final class MongoThingsSearchPersistence implements ThingsSearchPersisten
 
         checkNotNull(query, "query");
 
-        final BsonDocument queryFilter = getMongoFilter(query, authorizationSubjectIds);
+        final BsonDocument queryFilter = restrictToReadableSortValues(getMongoFilter(query, authorizationSubjectIds),
+                query, authorizationSubjectIds);
         if (LOGGER.isDebugEnabled()) {
             LOGGER.withCorrelationId(dittoHeaders).debug("findAll with query filter <{}>.", queryFilter);
         }
@@ -514,6 +516,24 @@ public final class MongoThingsSearchPersistence implements ThingsSearchPersisten
         } else {
             return BsonUtil.toBsonDocument(CreateBsonVisitor.sudoApply(query.getCriteria()));
         }
+    }
+
+    /**
+     * Restricts a sorted search to the things whose sort values the requester may read, so that neither the order of
+     * the results nor the sort values in the cursor of a result page reveal values the requester may not read.
+     *
+     * @param queryFilter the filter of the query.
+     * @param query the query.
+     * @param authorizationSubjectIds the authorization subjects of the requester, or {@code null} for a search without
+     * authorization.
+     * @return the restricted filter.
+     */
+    private static BsonDocument restrictToReadableSortValues(final BsonDocument queryFilter, final Query query,
+            @Nullable final List<String> authorizationSubjectIds) {
+
+        return GetSortRestrictionBsonVisitor.apply(query.getSortOptions(), authorizationSubjectIds)
+                .map(sortRestriction -> BsonUtil.toBsonDocument(Filters.and(queryFilter, sortRestriction)))
+                .orElse(queryFilter);
     }
 
     private static Bson getMongoSort(final Query query) {
