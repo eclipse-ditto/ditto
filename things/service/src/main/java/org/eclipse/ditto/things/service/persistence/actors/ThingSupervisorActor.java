@@ -118,6 +118,11 @@ public final class ThingSupervisorActor extends AbstractPersistenceSupervisor<Th
      * created policy asynchronously (it can arrive after the supervisor's enforcement ask timed out, while the next
      * twin signal is processed), a rollback additionally checks that the policy was created for the very same
      * CreateThing (by its correlation ID).
+     * <p>
+     * The correlation ID is set by the client. A later CreateThing that reuses the correlation ID of an earlier,
+     * timed-out CreateThing of the same Thing and then fails therefore still rolls back the late reported policy. That
+     * policy was created for a CreateThing that never reached the persistence actor, so it is not used by the Thing.
+     * </p>
      */
     @Nullable
     private ThingPolicyCreated policyCreatedEvent;
