@@ -31,6 +31,7 @@ import org.apache.pekko.actor.ActorSystem;
 import org.eclipse.ditto.base.model.auth.AuthorizationContext;
 import org.eclipse.ditto.base.model.exceptions.DittoHeaderInvalidException;
 import org.eclipse.ditto.base.model.exceptions.DittoRuntimeException;
+import org.eclipse.ditto.base.model.exceptions.DittoRuntimeExceptionBuilder;
 import org.eclipse.ditto.base.model.headers.DittoHeaderDefinition;
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
 import org.eclipse.ditto.base.model.headers.contenttype.ContentType;
@@ -73,17 +74,29 @@ import org.eclipse.ditto.things.model.Thing;
 import org.eclipse.ditto.things.model.ThingConstants;
 import org.eclipse.ditto.things.model.signals.commands.ThingCommand;
 import org.eclipse.ditto.things.model.signals.commands.ThingCommandResponse;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.AttributeNotAccessibleException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.FeatureDefinitionNotAccessibleException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.FeatureDesiredPropertyNotAccessibleException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.FeaturePropertyNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.LiveChannelConditionNotAllowedException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingCommandToAccessExceptionRegistry;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingCommandToModifyExceptionRegistry;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingConditionFailedException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingConditionInvalidException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.PolicyIdNotAccessibleException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingDefinitionNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.modify.CreateThing;
 import org.eclipse.ditto.things.model.signals.commands.modify.MergeThing;
 import org.eclipse.ditto.things.model.signals.commands.modify.ThingModifyCommand;
+import org.eclipse.ditto.things.model.signals.commands.query.RetrieveAttributeResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveFeature;
+import org.eclipse.ditto.things.model.signals.commands.query.RetrieveFeatureDefinitionResponse;
+import org.eclipse.ditto.things.model.signals.commands.query.RetrieveFeatureDesiredPropertyResponse;
+import org.eclipse.ditto.things.model.signals.commands.query.RetrieveFeaturePropertyResponse;
+import org.eclipse.ditto.things.model.signals.commands.query.RetrievePolicyIdResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveThing;
+import org.eclipse.ditto.things.model.signals.commands.query.RetrieveThingDefinitionResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveWotThingDescriptionResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.ThingQueryCommand;
 import org.eclipse.ditto.things.model.signals.commands.query.ThingQueryCommandResponse;
@@ -334,12 +347,74 @@ final class ThingCommandEnforcement
             final ThingQueryCommandResponse<T> response, final Enforcer enforcer) {
 
         final JsonValue entity = response.getEntity();
-        if (entity.isObject()) {
+        // JSON null is an object as well, but cannot be filtered either:
+        if (entity.isObject() && !entity.isNull()) {
             final var filteredView = getJsonViewForCommandResponse(entity.asObject(), response, enforcer);
             return response.setEntity(filteredView);
         } else {
+            ensureNonObjectValueIsReadable(entity, response, enforcer);
             return (T) response;
         }
+    }
+
+    /**
+     * Ensures that the requester may read a response value which is not a JSON object.
+     * <p>
+     * Retrieving a part of a thing only requires {@code READ} permission on its path or on any path below it. A value
+     * which is not a JSON object (string, number, boolean, array, {@code null}) cannot be filtered: it may only be
+     * returned if it would be part of the view the requester gets when retrieving the whole thing.
+     * </p>
+     *
+     * @param value the value of the response, not a JSON object.
+     * @param response the response containing the value.
+     * @param enforcer the enforcer.
+     * @throws DittoRuntimeException the "not accessible" error of the retrieved resource if the requester may not read
+     * the value.
+     */
+    static void ensureNonObjectValueIsReadable(final JsonValue value, final ThingCommandResponse<?> response,
+            final Enforcer enforcer) {
+
+        if (!isNonObjectValueReadable(response.getResourcePath(), value,
+                response.getDittoHeaders().getAuthorizationContext(), enforcer)) {
+            throw notAccessible(response);
+        }
+    }
+
+    private static boolean isNonObjectValueReadable(final JsonPointer resourcePath, final JsonValue value,
+            final AuthorizationContext authorizationContext, final Enforcer enforcer) {
+
+        if (resourcePath.isEmpty()) {
+            return false;
+        }
+        // the view of a thing containing only the value at its path, as the requester would get it for the thing:
+        final JsonObject thingWithValue = JsonObject.newBuilder().set(resourcePath, value).build();
+        return buildJsonView(JsonPointer.empty(), thingWithValue, authorizationContext, enforcer)
+                .getValue(resourcePath)
+                .isPresent();
+    }
+
+    private static DittoRuntimeException notAccessible(final ThingCommandResponse<?> response) {
+        final ThingId thingId = response.getEntityId();
+        final DittoRuntimeExceptionBuilder<?> builder;
+        if (response instanceof RetrieveAttributeResponse) {
+            builder = AttributeNotAccessibleException.newBuilder(thingId,
+                    response.getResourcePath().getSubPointer(1).orElseGet(JsonPointer::empty));
+        } else if (response instanceof RetrieveFeaturePropertyResponse propertyResponse) {
+            builder = FeaturePropertyNotAccessibleException.newBuilder(thingId, propertyResponse.getFeatureId(),
+                    propertyResponse.getPropertyPointer());
+        } else if (response instanceof RetrieveFeatureDesiredPropertyResponse desiredPropertyResponse) {
+            builder = FeatureDesiredPropertyNotAccessibleException.newBuilder(thingId,
+                    desiredPropertyResponse.getFeatureId(), desiredPropertyResponse.getDesiredPropertyPointer());
+        } else if (response instanceof RetrieveFeatureDefinitionResponse definitionResponse) {
+            builder = FeatureDefinitionNotAccessibleException.newBuilder(thingId, definitionResponse.getFeatureId());
+        } else if (response instanceof RetrieveThingDefinitionResponse) {
+            builder = ThingDefinitionNotAccessibleException.newBuilder(thingId);
+        } else if (response instanceof RetrievePolicyIdResponse) {
+            builder = PolicyIdNotAccessibleException.newBuilder(thingId);
+        } else {
+            builder = ThingNotAccessibleException.newBuilder(thingId);
+        }
+        return builder.dittoHeaders(response.getDittoHeaders()).build();
     }
 
     /**
@@ -383,11 +458,32 @@ final class ThingCommandEnforcement
             final CommandResponse<?> response,
             final Enforcer enforcer) {
 
-        final var resourceKey = ResourceKey.newInstance(ThingConstants.ENTITY_TYPE, response.getResourcePath());
-        final var authorizationContext = response.getDittoHeaders().getAuthorizationContext();
+        return buildJsonView(response.getResourcePath(), responseEntity,
+                response.getDittoHeaders().getAuthorizationContext(), enforcer);
+    }
 
-        return enforcer.buildJsonView(resourceKey, responseEntity, authorizationContext,
-                THING_QUERY_COMMAND_RESPONSE_ALLOWLIST, Permissions.newInstance(Permission.READ));
+    /**
+     * Restrict view on a JSON object at a path of a thing by enforcer.
+     * The allowlisted fields ({@code thingId}, {@code _revision}, ...) are fields of the thing itself: they are only
+     * kept in a view on the whole thing, not in a view on a part of it, which may contain fields of the same names.
+     *
+     * @param resourcePath the path of the JSON object in the thing.
+     * @param jsonObject the JSON object to restrict view on.
+     * @param authorizationContext the authorization context of the requester.
+     * @param enforcer the enforcer.
+     * @return JSON object with view restricted by enforcer.
+     */
+    private static JsonObject buildJsonView(final JsonPointer resourcePath, final JsonObject jsonObject,
+            final AuthorizationContext authorizationContext, final Enforcer enforcer) {
+
+        final var resourceKey = ResourceKey.newInstance(ThingConstants.ENTITY_TYPE, resourcePath);
+        final var permissions = Permissions.newInstance(Permission.READ);
+        if (resourcePath.isEmpty()) {
+            return enforcer.buildJsonView(resourceKey, jsonObject, authorizationContext,
+                    THING_QUERY_COMMAND_RESPONSE_ALLOWLIST, permissions);
+        } else {
+            return enforcer.buildJsonView(resourceKey, jsonObject, authorizationContext, permissions);
+        }
     }
 
     /**
