@@ -67,6 +67,41 @@ public final class AccessPathsHeaderTest {
     }
 
     @Test
+    public void headerValuesWithEqualHashAreNotMixedUpAndStayCached() {
+        // "Aa" and "BB" have the same String.hashCode, so both header values fall into the same cache set
+        final String partial = "{\"subjects\":[\"integration:Aa\"],\"paths\":{\"/attributes/a\":[0]}}";
+        final String revoked = "{\"subjects\":[\"integration:BB\"],\"paths\":{\"/attributes/a\":[0]}}";
+        assertThat(partial.hashCode()).isEqualTo(revoked.hashCode());
+
+        final AccessPathsHeader partialHeader = AccessPathsHeader.parse(partial);
+        final AccessPathsHeader revokedHeader = AccessPathsHeader.parse(revoked);
+
+        assertThat(partialHeader.getPathsBySubject()).containsOnlyKeys("integration:Aa");
+        assertThat(revokedHeader.getPathsBySubject()).containsOnlyKeys("integration:BB");
+        for (int i = 0; i < 3; i++) {
+            assertThat(AccessPathsHeader.parse(new String(partial))).isSameAs(partialHeader);
+            assertThat(AccessPathsHeader.parse(new String(revoked))).isSameAs(revokedHeader);
+        }
+    }
+
+    @Test
+    public void headerLongerThanCacheLimitIsParsedButNotCached() {
+        final StringBuilder paths = new StringBuilder();
+        for (int i = 0; paths.length() <= AccessPathsHeader.MAX_CACHED_HEADER_LENGTH; i++) {
+            paths.append(i == 0 ? "" : ",").append("\"/attributes/attribute-").append(i).append("\":[0]");
+        }
+        final String large = "{\"subjects\":[\"integration:a\"],\"paths\":{" + paths + "}}";
+
+        final AccessPathsHeader first = AccessPathsHeader.parse(large);
+        final AccessPathsHeader second = AccessPathsHeader.parse(large);
+
+        assertThat(first.getMalformedReason()).isEmpty();
+        assertThat(first.getPathsBySubject().get("integration:a")).contains(JsonPointer.of("/attributes/attribute-0"));
+        assertThat(second).isNotSameAs(first);
+        assertThat(second.getPathsBySubject()).isEqualTo(first.getPathsBySubject());
+    }
+
+    @Test
     public void malformedHeaderStaysMalformed() {
         final String malformed = "{\"subjects\":[\"integration:a\"],\"paths\":{\"/attributes/x\":[1]}}";
 

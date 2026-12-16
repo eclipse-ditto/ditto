@@ -14,7 +14,6 @@ package org.eclipse.ditto.internal.utils.protocol;
 
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -33,20 +32,28 @@ import org.eclipse.ditto.json.JsonValue;
  * by the revoked header. A header which cannot be parsed completely is {@link #getMalformedReason() malformed}, which
  * callers must treat as "nothing readable".
  * <p>
- * Instances are immutable and shared: {@link #parse(String)} keeps recently parsed headers in a small cache, as the
- * same header value is parsed for every subscriber of a signal and repeats for the signals of things with the same
- * policy.
+ * Instances are immutable and shared: {@link #parse(String)} keeps up to {@value #CACHE_SIZE} recently parsed headers
+ * of at most {@value #MAX_CACHED_HEADER_LENGTH} characters in a cache, as the same header value is parsed for every
+ * subscriber of a signal and repeats for the signals of things with the same policy.
  */
 final class AccessPathsHeader {
 
     static final AccessPathsHeader ABSENT = new AccessPathsHeader(Map.of(), Set.of(), null);
 
+    /**
+     * Longer header values are parsed but not cached, which bounds the memory the cache retains for the lifetime of
+     * the JVM to {@value #CACHE_SIZE} such headers plus their parsed paths.
+     */
+    static final int MAX_CACHED_HEADER_LENGTH = 32 * 1024;
+
     private static final String SUBJECTS_KEY = "subjects";
     private static final String ROOT_KEY = "root";
 
     /*
-     * Lossy, direct-mapped cache of parsed headers: bounded, never blocks, and a colliding header replaces the cached
-     * one. Racing threads may parse the same header twice, which is harmless as entries are immutable.
+     * Lossy, 2-way set-associative cache of parsed headers: the slots of a set are adjacent, a new header is put into
+     * the first slot and moves the previous one into the second slot, evicting that. Two ways keep the partial and
+     * the revoked header of a signal cached even if their hashes fall into the same set. It never blocks; racing
+     * threads may parse the same header twice or lose an entry, which is harmless as entries are immutable.
      */
     private static final int CACHE_SIZE = 256;
     private static final CachedHeader[] CACHE = new CachedHeader[CACHE_SIZE];
@@ -66,14 +73,24 @@ final class AccessPathsHeader {
         if (headerValue == null || headerValue.isEmpty()) {
             return ABSENT;
         }
+        if (headerValue.length() > MAX_CACHED_HEADER_LENGTH) {
+            return parseUncached(headerValue);
+        }
         final int hash = headerValue.hashCode();
-        final int slot = (hash ^ (hash >>> 16)) & (CACHE_SIZE - 1);
-        final CachedHeader cached = CACHE[slot];
-        if (cached != null && cached.headerValue().equals(headerValue)) {
-            return cached.header();
+        final int set = (hash ^ (hash >>> 16)) & (CACHE_SIZE - 2);
+        final CachedHeader first = CACHE[set];
+        if (first != null && first.matches(hash, headerValue)) {
+            return first.header();
+        }
+        final CachedHeader second = CACHE[set + 1];
+        if (second != null && second.matches(hash, headerValue)) {
+            return second.header();
         }
         final AccessPathsHeader header = parseUncached(headerValue);
-        CACHE[slot] = new CachedHeader(headerValue, header);
+        if (first != null) {
+            CACHE[set + 1] = first;
+        }
+        CACHE[set] = new CachedHeader(hash, headerValue, header);
         return header;
     }
 
@@ -118,10 +135,15 @@ final class AccessPathsHeader {
         }
     }
 
+    /*
+     * Wraps instead of copying: expandIndexed returns a new map of new lists which nothing else references.
+     */
     private static Map<String, List<JsonPointer>> readOnly(final Map<String, List<JsonPointer>> pathsBySubject) {
-        final Map<String, List<JsonPointer>> result = new LinkedHashMap<>();
-        pathsBySubject.forEach((subject, paths) -> result.put(subject, List.copyOf(paths)));
-        return Collections.unmodifiableMap(result);
+        if (pathsBySubject.isEmpty()) {
+            return Map.of();
+        }
+        pathsBySubject.replaceAll((subject, paths) -> Collections.unmodifiableList(paths));
+        return Collections.unmodifiableMap(pathsBySubject);
     }
 
     private static AccessPathsHeader malformed(final String reason) {
@@ -143,6 +165,11 @@ final class AccessPathsHeader {
         return Optional.ofNullable(malformedReason);
     }
 
-    private record CachedHeader(String headerValue, AccessPathsHeader header) {}
+    private record CachedHeader(int hash, String headerValue, AccessPathsHeader header) {
+
+        boolean matches(final int otherHash, final String otherHeaderValue) {
+            return hash == otherHash && headerValue.equals(otherHeaderValue);
+        }
+    }
 
 }
