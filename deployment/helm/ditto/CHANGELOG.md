@@ -26,6 +26,10 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
   accepted if they pass one of the listed alternative Thing definitions
   ([#2598](https://github.com/eclipse-ditto/ditto/pull/2598))
 
+## [4.12.0]
+
+Bumped Ditto `appVersion` to `3.9.12`.
+
 ### Removed
 - The default `gateway.systemProps`, which set the gateway's list of ignored request headers
   (`-Dditto.protocol.blocklist.0` ... `.18`). The list replaced the default `ditto.protocol.blocklist` of the gateway,
