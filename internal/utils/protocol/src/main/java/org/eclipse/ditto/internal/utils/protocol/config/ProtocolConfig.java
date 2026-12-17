@@ -47,9 +47,19 @@ public interface ProtocolConfig {
         PROVIDER("provider", "org.eclipse.ditto.internal.utils.protocol.DittoProtocolAdapterProvider"),
 
         /**
-         * The keys of headers that should be ignored by Ditto.
+         * The keys of headers that should be ignored by Ditto: transport headers, credentials and headers carrying the
+         * identity or network address of the requester (as added by browsers and reverse proxies), which must not be
+         * forwarded with commands into events and messages.
          */
-        BLOCKLIST("blocklist", Arrays.asList("raw-request-uri", "cache-control", "connection", "timeout-access"));
+        BLOCKLIST("blocklist", Arrays.asList(
+                "raw-request-uri", "cache-control", "connection", "timeout-access", "accept-encoding",
+                "cookie", "proxy-authorization",
+                "x-ditto-pre-authenticated",
+                "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-port", "x-forwarded-proto",
+                "x-forwarded-scheme", "x-forwarded-user", "x-original-forwarded-for", "x-real-ip",
+                "x-forwarded-access-token", "x-forwarded-email", "x-forwarded-groups",
+                "x-forwarded-preferred-username", "x-auth-request-access-token", "x-auth-request-email",
+                "x-auth-request-groups", "x-auth-request-preferred-username", "x-auth-request-user"));
 
         private final String path;
         private final Object defaultValue;
