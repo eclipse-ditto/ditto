@@ -207,6 +207,19 @@ public final class JavaScriptMessageMapperRhinoSandboxingTest {
     }
 
     @Test
+    public void ensureRequireDoesNotEvaluateModuleDirectoryListing() {
+        for (final String moduleId : List.of(".", "")) {
+            Assertions.assertThatExceptionOfType(MessageMapperConfigurationFailedException.class)
+                    .as("require('%s')", moduleId)
+                    .isThrownBy(() -> createMapperForScript("require('" + moduleId + "');", false))
+                    .withMessageContaining("not found")
+                    // neither names of files in the module directory nor its absolute path are revealed
+                    .withMessageNotContaining("protobuf")
+                    .withMessageNotContaining("unpacked-test-webjars");
+        }
+    }
+
+    @Test
     public void ensureRequireDoesNotReadFilesOutsideModulePathsInMappingFunction() throws IOException {
         final Path secretFile = createSecretFile();
         final MessageMapper mapper = createMapper("require('" + secretFile.toUri() + "');");
