@@ -111,21 +111,21 @@ public final class PolicyEnforcerCacheLoader implements AsyncCacheLoader<PolicyI
 
     /**
      * Loads the policy enforcer of the passed {@code policyId} like {@link #asyncLoad(PolicyId, Executor)} and
-     * additionally returns the IDs of all policies loaded while resolving the policy's imports (also transitively
-     * resolved ones, in any depth) and namespace root policies.
-     * {@link PolicyEnforcerCache} uses them to invalidate the enforcer when one of these policies changes.
+     * additionally returns the IDs of all policies loaded while resolving the policy's imports - also the
+     * transitively resolved ones, in any depth. {@link PolicyEnforcerCache} uses them to invalidate the enforcer when
+     * one of these policies changes.
+     * The namespace root policies and the policies they import are not contained: changes of those are handled via
+     * the namespace root policy, which is loaded and cached itself.
      *
      * @param policyId the ID of the policy to load.
      * @param executor the executor to use.
-     * @return the loaded enforcer entry together with the IDs of the policies its resolution depends on.
+     * @return the loaded enforcer entry together with the IDs of the policies its import resolution depends on.
      */
     CompletableFuture<LoadedPolicyEnforcer> asyncLoadWithResolvedPolicyIds(final PolicyId policyId,
             final Executor executor) {
 
-        final Set<PolicyId> resolvedPolicyIds = ConcurrentHashMap.newKeySet();
         final Function<PolicyId, CompletionStage<Optional<Policy>>> policyResolver =
                 policyIdToResolve -> {
-                    resolvedPolicyIds.add(policyIdToResolve);
                     if (cacheFuture != null &&
                             namespacePoliciesConfig.getAllNamespaceRootPolicyIds().contains(policyIdToResolve)) {
                         return cacheFuture.thenComposeAsync(
@@ -136,22 +136,31 @@ public final class PolicyEnforcerCacheLoader implements AsyncCacheLoader<PolicyI
                     }
                     return delegate.asyncLoad(policyIdToResolve, executor).thenApply(Entry::get);
                 };
+        final Set<PolicyId> resolvedPolicyIds = ConcurrentHashMap.newKeySet();
+        final Function<PolicyId, CompletionStage<Optional<Policy>>> recordingImportedPolicyResolver =
+                policyIdToResolve -> {
+                    resolvedPolicyIds.add(policyIdToResolve);
+                    return policyResolver.apply(policyIdToResolve);
+                };
 
         return delegate.asyncLoad(policyId, executor)
                 .thenComposeAsync(policyEntry ->
-                        evaluatePolicy(policyEntry, policyResolver), enforcementCacheExecutor
+                        evaluatePolicy(policyEntry, recordingImportedPolicyResolver, policyResolver),
+                        enforcementCacheExecutor
                 )
                 .thenApply(entry -> new LoadedPolicyEnforcer(entry, Set.copyOf(resolvedPolicyIds)));
     }
 
     private CompletionStage<Entry<PolicyEnforcer>> evaluatePolicy(final Entry<Policy> entry,
-            final Function<PolicyId, CompletionStage<Optional<Policy>>> policyResolver) {
+            final Function<PolicyId, CompletionStage<Optional<Policy>>> importedPolicyResolver,
+            final Function<PolicyId, CompletionStage<Optional<Policy>>> namespaceRootPolicyResolver) {
         if (entry.exists()) {
             final var revision = entry.getRevision();
             final var policy = entry.getValueOrThrow();
-            return PolicyEnforcer.withResolvedImportsAndNamespacePolicies(policy, policyResolver,
-                            namespacePoliciesConfig, namespaceFilteredEnforcerCacheMaxSize,
-                            readClassificationCacheMaxSize, authorizationMemoMaxSize)
+            return PolicyEnforcer.withResolvedImportsAndNamespacePolicies(policy, importedPolicyResolver,
+                            namespaceRootPolicyResolver, namespacePoliciesConfig,
+                            namespaceFilteredEnforcerCacheMaxSize, readClassificationCacheMaxSize,
+                            authorizationMemoMaxSize)
                     .thenApply(enforcer -> Entry.of(revision, enforcer));
         } else {
             return CompletableFuture.completedFuture(Entry.nonexistent());
