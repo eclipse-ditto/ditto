@@ -18,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import org.eclipse.ditto.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
+import nl.jqno.equalsverifier.EqualsVerifier;
+
 class ImmutableThingValidationForbidConfigTest {
 
     @Test
@@ -38,11 +40,30 @@ class ImmutableThingValidationForbidConfigTest {
     }
 
     @Test
+    void testEqualsVerifier() {
+        EqualsVerifier.forClass(ImmutableThingValidationForbidConfig.class).usingGetClass().verify();
+    }
+
+    @Test
     void testToJsonAndFromJsonRoundtrip() {
         ImmutableThingValidationForbidConfig config = ImmutableThingValidationForbidConfig.of(true, false, true, false);
         JsonObject json = config.toJson();
         ImmutableThingValidationForbidConfig parsed = ImmutableThingValidationForbidConfig.fromJson(json);
         assertEquals(config, parsed);
+    }
+
+    @Test
+    void testDefinitionChangeOutsideMigration() {
+        final ImmutableThingValidationForbidConfig config =
+                ImmutableThingValidationForbidConfig.of(true, true, false, true, false);
+        assertEquals(true, config.isThingDefinitionChangeOutsideMigration().orElse(null));
+        assertEquals(JsonObject.of("{\"thing-description-deletion\":true," +
+                        "\"thing-definition-change-outside-migration\":true,\"non-modeled-attributes\":false," +
+                        "\"non-modeled-inbox-messages\":true,\"non-modeled-outbox-messages\":false}"),
+                config.toJson());
+        assertEquals(config, ImmutableThingValidationForbidConfig.fromJson(config.toJson()));
+        assertFalse(ImmutableThingValidationForbidConfig.of(true, false, true, false)
+                .isThingDefinitionChangeOutsideMigration().isPresent());
     }
 
     @Test

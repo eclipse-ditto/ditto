@@ -382,6 +382,8 @@ spec:
               value: "{{ index .Values.things.config.wot.tmValidation.thing.enforce "outbox-messages" }}"
             - name: THINGS_WOT_TM_MODEL_VALIDATION_THING_FORBID_TD_DELETION
               value: "{{ index .Values.things.config.wot.tmValidation.thing.forbid "thing-description-deletion" }}"
+            - name: THINGS_WOT_TM_MODEL_VALIDATION_THING_FORBID_DEFINITION_CHANGE_OUTSIDE_MIGRATION
+              value: "{{ index .Values.things.config.wot.tmValidation.thing.forbid "thing-definition-change-outside-migration" }}"
             - name: THINGS_WOT_TM_MODEL_VALIDATION_THING_FORBID_NON_MODELED_ATTRIBUTES
               value: "{{ index .Values.things.config.wot.tmValidation.thing.forbid "non-modeled-attributes" }}"
             - name: THINGS_WOT_TM_MODEL_VALIDATION_THING_FORBID_NON_MODELED_INBOX_MESSAGES

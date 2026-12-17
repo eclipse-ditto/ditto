@@ -25,6 +25,9 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
   enables `alternative-thing-definitions`: writes failing WoT validation against the Thing's definition are
   accepted if they pass one of the listed alternative Thing definitions
   ([#2598](https://github.com/eclipse-ditto/ditto/pull/2598))
+- New `things.config.wot.tmValidation.thing.forbid.thing-definition-change-outside-migration` (default `false`).
+  When enabled, the definition of an existing thing can only be set or changed via `migrateDefinition`
+  ([#2697](https://github.com/eclipse-ditto/ditto/pull/2697))
 
 ## [4.11.0]
 

@@ -67,10 +67,10 @@ final class ModifyThingDefinitionStrategy extends AbstractThingModifyCommandStra
             @Nullable final Thing previousThing,
             @Nullable final Thing previewThing
     ) {
-        return wotThingModelValidator.validateThingDefinitionModification(
-                command.getDefinition(),
-                Optional.ofNullable(previousThing).orElseThrow(),
-                command.getDittoHeaders()
+        final Thing thing = Optional.ofNullable(previousThing).orElseThrow();
+        return validateDefinitionTransition(thing, command.getDefinition(), command.getDittoHeaders(),
+                definition -> wotThingModelValidator.validateThingDefinitionModification(definition,
+                        thing.setDefinition(definition), command.getDittoHeaders())
         ).thenApply(aVoid -> command);
     }
 

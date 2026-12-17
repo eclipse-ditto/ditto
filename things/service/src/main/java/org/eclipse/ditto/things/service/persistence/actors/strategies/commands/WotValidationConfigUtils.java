@@ -78,6 +78,7 @@ public final class WotValidationConfigUtils {
                 ),
                 ThingValidationForbidConfig.of(
                         apiConfig.isForbidThingDescriptionDeletion(),
+                        apiConfig.isForbidThingDefinitionChangeOutsideMigration(),
                         apiConfig.isForbidNonModeledAttributes(),
                         apiConfig.isForbidNonModeledInboxMessages(),
                         apiConfig.isForbidNonModeledOutboxMessages()
@@ -308,6 +309,8 @@ public final class WotValidationConfigUtils {
 
         return ThingValidationForbidConfig.of(
                 mergeBoolean(dynamicConfig.isThingDescriptionDeletion(), staticForbid.isThingDescriptionDeletion()),
+                mergeBoolean(dynamicConfig.isThingDefinitionChangeOutsideMigration(),
+                        staticForbid.isThingDefinitionChangeOutsideMigration()),
                 mergeBoolean(dynamicConfig.isNonModeledAttributes(), staticForbid.isNonModeledAttributes()),
                 mergeBoolean(dynamicConfig.isNonModeledInboxMessages(), staticForbid.isNonModeledInboxMessages()),
                 mergeBoolean(dynamicConfig.isNonModeledOutboxMessages(), staticForbid.isNonModeledOutboxMessages())

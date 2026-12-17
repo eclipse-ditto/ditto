@@ -92,7 +92,8 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
 
     private TmValidationConfig dynamicConfig;
 
-    private DefaultWotThingModelValidator(final WotThingModelResolver thingModelResolver,
+    // package-private for tests: getInstance() returns a JVM-wide singleton
+    DefaultWotThingModelValidator(final WotThingModelResolver thingModelResolver,
             final Executor executor,
             final TmValidationConfig initialConfig) {
         this.thingModelResolver = thingModelResolver;
@@ -285,21 +286,42 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
     ) {
         final ValidationContext context = buildValidationContext(dittoHeaders, thingDefinition);
         return provideValidationConfigIfWotValidationEnabled(context)
-                .filter(validationConfig -> validationConfig.isEnabled() &&
-                        validationConfig.getThingValidationConfig().isForbidThingDescriptionDeletion()
+                .map(validationConfig -> doValidateThingDefinitionDeletion(thingDefinition, validationConfig,
+                        dittoHeaders)
+                        .handleAsync(
+                                applyLogingErrorOnlyStrategy(validationConfig, context,
+                                        "validateThingDefinitionDeletion"),
+                                executor
+                        )
                 )
-                .filter(validationConfig -> Optional.ofNullable(context.featureDefinition())
-                        .map(FeatureDefinition::getFirstIdentifier)
-                        .filter(definitionIdentifier -> definitionIdentifier.getUrl()
-                                .isPresent()) // only for URLs in the definition
-                        .isPresent()
+                .orElseGet(DefaultWotThingModelValidator::success);
+    }
+
+    @Override
+    public CompletionStage<Void> validateThingDefinitionChange(@Nullable final ThingDefinition previousDefinition,
+            @Nullable final ThingDefinition newDefinition,
+            final DittoHeaders dittoHeaders
+    ) {
+        if (newDefinition == null || newDefinition.getUrl().isEmpty() || newDefinition.equals(previousDefinition)) {
+            return success();
+        }
+        final ValidationContext context = buildValidationContext(dittoHeaders,
+                Optional.ofNullable(previousDefinition).orElse(newDefinition));
+        return provideValidationConfigIfWotValidationEnabled(context)
+                .filter(validationConfig -> validationConfig.isEnabled() &&
+                        validationConfig.getThingValidationConfig().isForbidThingDefinitionChangeOutsideMigration()
                 )
                 .map(validationConfig ->
                         CompletableFuture.<Void>failedStage(
                                 WotThingModelPayloadValidationException
-                                        .newBuilder("Deleting the Thing's <definition> is not allowed")
+                                        .newBuilder("Changing the <definition> of an existing Thing is only " +
+                                                "allowed via 'migrateDefinition'")
                                         .dittoHeaders(dittoHeaders)
                                         .build()
+                        ).handleAsync(
+                                applyLogingErrorOnlyStrategy(validationConfig, context,
+                                        "validateThingDefinitionChange"),
+                                executor
                         )
                 )
                 .orElseGet(DefaultWotThingModelValidator::success);
@@ -643,7 +665,15 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
             final DittoHeaders dittoHeaders
     ) {
         final ValidationContext context = buildValidationContext(dittoHeaders, thingDefinition, featureDefinition);
-        return doValidateFeatureDefinitionDeletion(featureId, dittoHeaders, context);
+        return provideValidationConfigIfWotValidationEnabled(context)
+                .map(validationConfig -> doValidateFeatureDefinitionDeletion(featureId, context, validationConfig)
+                        .handleAsync(
+                                applyLogingErrorOnlyStrategy(validationConfig, context,
+                                        "validateFeatureDefinitionDeletion"),
+                                executor
+                        )
+                )
+                .orElseGet(DefaultWotThingModelValidator::success);
     }
 
     @Override
@@ -1098,6 +1128,23 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                 .thenComposeAsync(validationFunction, executor);
     }
 
+    private CompletionStage<Void> doValidateThingDefinitionDeletion(final ThingDefinition thingDefinition,
+            final TmValidationConfig validationConfig,
+            final DittoHeaders dittoHeaders
+    ) {
+        if (validationConfig.isEnabled() &&
+                validationConfig.getThingValidationConfig().isForbidThingDescriptionDeletion() &&
+                thingDefinition.getUrl().isPresent()) {
+            return CompletableFuture.failedStage(
+                    WotThingModelPayloadValidationException
+                            .newBuilder("Deleting the Thing's <definition> is not allowed")
+                            .dittoHeaders(dittoHeaders)
+                            .build()
+            );
+        }
+        return success();
+    }
+
     private CompletionStage<Void> doValidateThing(final ThingDefinition thingDefinition,
             final ThingModel thingModel,
             final Thing thing,
@@ -1107,7 +1154,8 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
         final CompletionStage<Void> firstStage;
         if (validationConfig.getThingValidationConfig().isForbidThingDescriptionDeletion() &&
                 thing.getDefinition().isEmpty()) {
-            firstStage = validateThingDefinitionDeletion(thingDefinition, context.dittoHeaders());
+            firstStage = doValidateThingDefinitionDeletion(thingDefinition, validationConfig,
+                    context.dittoHeaders());
         } else {
             firstStage = success();
         }
@@ -1149,16 +1197,14 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
         if (affectsWholeThingOrAllFeatures(affectedLeaves)) {
             // e.g. all features are deleted, we need to validate the whole thing
             return doValidateThing(thingDefinition, thingModel, thing, context, validationConfig);
-        } else if (isDefinitionChangedByMerge(affectedLeaves, mergePatch, thing)) {
-            // if the definition is affected and is different then before, we need to validate the whole thing
-            return doValidateThing(thingDefinition, thingModel, thing, context, validationConfig);
         } else {
             final MergeThingContext mergeThingContext = calculateMergeThingContext(affectedLeaves);
 
             final CompletionStage<Void> firstStage;
             if (validationConfig.getThingValidationConfig().isForbidThingDescriptionDeletion() &&
                     thing.getDefinition().isEmpty()) {
-                firstStage = validateThingDefinitionDeletion(thingDefinition, context.dittoHeaders());
+                firstStage = doValidateThingDefinitionDeletion(thingDefinition, validationConfig,
+                        context.dittoHeaders());
             } else {
                 firstStage = success();
             }
@@ -1325,15 +1371,6 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                         .isPresent();
     }
 
-    private static boolean isDefinitionChangedByMerge(final Set<JsonPointer> affectedLeaves,
-            final JsonValue mergePatch,
-            final Thing thing
-    ) {
-        return affectedLeaves.contains(Thing.JsonFields.DEFINITION.getPointer()) &&
-                !mergePatch.asObject().getValue(Thing.JsonFields.DEFINITION)
-                        .equals(thing.getDefinition().map(ThingDefinition::toJson));
-    }
-
     private MergeThingContext calculateMergeThingContext(final Set<JsonPointer> affectedLeaves) {
         final Set<String> affectedFeatures = new HashSet<>();
         final AtomicBoolean containsAttributes = new AtomicBoolean(false);
@@ -1429,30 +1466,7 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
         final Map<String, ThingModel> featureThingModels = reduceSubmodelMapKeyToFeatureId(subModels);
         return selectValidation(validationConfig)
                 .validateFeaturesPresence(featureThingModels, features, context)
-                .thenComposeAsync(aVoid -> CompletableFuture.allOf(
-                                featureThingModels.entrySet()
-                                        .stream()
-                                        .map(entry -> {
-                                            final String featureId = entry.getKey();
-                                            if (validationConfig.getFeatureValidationConfig()
-                                                    .isForbidFeatureDescriptionDeletion() &&
-                                                    entry.getValue() != null && Optional.ofNullable(features)
-                                                    .flatMap(fs -> fs.getFeature(featureId))
-                                                    .flatMap(Feature::getDefinition)
-                                                    .isEmpty()
-                                            ) {
-                                                return doValidateFeatureDefinitionDeletion(featureId,
-                                                        context.dittoHeaders(), context
-                                                );
-                                            } else {
-                                                return success();
-                                            }
-                                        })
-                                        .map(CompletionStage::toCompletableFuture)
-                                        .toArray(CompletableFuture[]::new)
-                        ),
-                        executor
-                ).thenComposeAsync(aVoid ->
+                .thenComposeAsync(aVoid ->
                                 selectValidation(validationConfig)
                                         .validateFeaturesProperties(featureThingModels, features, resourcePath, context),
                         executor
@@ -1514,14 +1528,12 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
     ) {
         final WotThingModelValidation selectedValidation = selectValidation(validationConfig);
         final CompletionStage<Void> firstStage;
-        if (validationConfig.getFeatureValidationConfig().isForbidFeatureDescriptionDeletion() &&
-                previousFeatureDefinition != null && feature.getDefinition().isEmpty()
+        if (previousFeatureDefinition != null && feature.getDefinition()
+                .map(FeatureDefinition::getFirstIdentifier)
+                .flatMap(DefinitionIdentifier::getUrl)
+                .isEmpty()
         ) {
-            firstStage = doValidateFeatureDefinitionDeletion(
-                    feature.getId(),
-                    context.dittoHeaders(),
-                    context
-            );
+            firstStage = doValidateFeatureDefinitionDeletion(feature.getId(), context, validationConfig);
         } else {
             firstStage = CompletableFuture.completedStage(null);
         }
@@ -1538,7 +1550,7 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                             ), executor
                     );
         } else if (thingModel != null) {
-            return thingModelResolver.resolveThingModelSubmodels(thingModel, context.dittoHeaders())
+            secondStage = thingModelResolver.resolveThingModelSubmodels(thingModel, context.dittoHeaders())
                     .thenComposeAsync(subModels -> {
                         final Map<String, ThingModel> featureThingModels = reduceSubmodelMapKeyToFeatureId(subModels);
                         return selectedValidation.validateFeaturePresence(featureThingModels, feature, context)
@@ -1558,10 +1570,10 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
     }
 
     private CompletionStage<Void> doValidateFeatureDefinitionDeletion(final String featureId,
-            final DittoHeaders dittoHeaders,
-            final ValidationContext context
+            final ValidationContext context,
+            final TmValidationConfig tmValidationConfig
     ) {
-        return provideValidationConfigIfWotValidationEnabled(context)
+        return Optional.of(tmValidationConfig)
                 .filter(validationConfig -> validationConfig.isEnabled() &&
                         validationConfig.getFeatureValidationConfig().isForbidFeatureDescriptionDeletion()
                 )
@@ -1576,7 +1588,7 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                                 WotThingModelPayloadValidationException
                                         .newBuilder("Deleting the Feature <" + featureId + ">'s " +
                                                 "<definition> is not allowed")
-                                        .dittoHeaders(dittoHeaders)
+                                        .dittoHeaders(context.dittoHeaders())
                                         .build()
                         )
                 )

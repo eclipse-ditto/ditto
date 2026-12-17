@@ -438,6 +438,12 @@ The implementation supports validation or enforcing the following Ditto concepts
 * On Thing level:
   * Modification of a Thing's [definition](basic-thing.html#definition) causes validation of the existing thing against the new TM
   * Deletion of a Thing's [definition](basic-thing.html#definition) is forbidden (to not be able to bypass validation)
+  * Optionally (disabled by default, `forbid.thing-definition-change-outside-migration`), setting or changing the
+    [definition](basic-thing.html#definition) of an existing Thing to one linking a TM is only allowed via
+    `POST /things/{thingId}/migrateDefinition` and is rejected for `PUT`/`PATCH` of the Thing or its `definition`;
+    creating a Thing and writes which keep the same definition are not affected, removing the definition is governed
+    by the deletion setting above. Dynamic configuration patterns are matched against the Thing's current definition,
+    or the new one for a Thing without a definition.
   * Thing [attributes](basic-thing.html#attributes): 
     * based on the linked TM of a Thing's [definition](basic-thing.html#definition),  the Thing `attributes` have to 
       follow the contract defined by the TM `properties`

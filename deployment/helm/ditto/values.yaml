@@ -1367,6 +1367,8 @@ things:
           forbid:
             # thing-description-deletion whether to forbid deletion of a thing's description
             thing-description-deletion: true
+            # thing-definition-change-outside-migration whether to forbid setting or changing an existing thing's definition other than via "migrateDefinition"
+            thing-definition-change-outside-migration: false
             # non-modeled-attributes whether to forbid persisting attributes which are not defined as properties in the WoT model
             non-modeled-attributes: true
             # non-modeled-inbox-messages whether to forbid dispatching of inbox messages which are not defined as actions in the WoT model

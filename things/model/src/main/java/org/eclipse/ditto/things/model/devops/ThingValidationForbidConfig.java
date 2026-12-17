@@ -35,6 +35,14 @@ public interface ThingValidationForbidConfig extends Jsonifiable<JsonObject> {
     Optional<Boolean> isThingDescriptionDeletion();
 
     /**
+     * Returns whether changing an existing Thing's definition other than by migrating it is forbidden.
+     *
+     * @return an optional containing whether such a definition change is forbidden
+     * @since 4.0.0
+     */
+    Optional<Boolean> isThingDefinitionChangeOutsideMigration();
+
+    /**
      * Returns whether non-modeled attributes are forbidden.
      *
      * @return an optional containing whether non-modeled attributes are forbidden
@@ -66,5 +74,27 @@ public interface ThingValidationForbidConfig extends Jsonifiable<JsonObject> {
             @Nullable final Boolean nonModeledOutboxMessages) {
         return ImmutableThingValidationForbidConfig.of(thingDescriptionDeletion, nonModeledAttributes,
                 nonModeledInboxMessages, nonModeledOutboxMessages);
+    }
+
+    /**
+     * Creates a new instance of {@link ThingValidationForbidConfig}.
+     *
+     * @param thingDescriptionDeletion whether to forbid thing description deletion
+     * @param thingDefinitionChangeOutsideMigration whether to forbid changing the definition other than by migrating it
+     * @param nonModeledAttributes whether to forbid non-modeled attributes
+     * @param nonModeledInboxMessages whether to forbid non-modeled inbox messages
+     * @param nonModeledOutboxMessages whether to forbid non-modeled outbox messages
+     * @return the new instance
+     * @since 4.0.0
+     */
+    static ThingValidationForbidConfig of(
+            @Nullable final Boolean thingDescriptionDeletion,
+            @Nullable final Boolean thingDefinitionChangeOutsideMigration,
+            @Nullable final Boolean nonModeledAttributes,
+            @Nullable final Boolean nonModeledInboxMessages,
+            @Nullable final Boolean nonModeledOutboxMessages) {
+        return ImmutableThingValidationForbidConfig.of(thingDescriptionDeletion,
+                thingDefinitionChangeOutsideMigration, nonModeledAttributes, nonModeledInboxMessages,
+                nonModeledOutboxMessages);
     }
 } 

@@ -102,7 +102,7 @@ public final class DefaultWotThingModelValidatorAlternativesTest {
 
     @BeforeClass
     public static void createValidator() {
-        underTest = DefaultWotThingModelValidator.getInstance(RESOLVER, Runnable::run, config(""));
+        underTest = new DefaultWotThingModelValidator(RESOLVER, Runnable::run, config(""));
     }
 
     @Before

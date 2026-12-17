@@ -103,6 +103,8 @@ public interface WotThingModelValidator {
      * specifically for a {@code MergeThing} command.
      * This is a separate implementation as only parts of the things might be patched which gives room to optimize which
      * parts to validate.
+     * A change of the Thing's definition is not detected here, validate it via
+     * {@link #validateThingDefinitionModification(ThingDefinition, Thing, DittoHeaders)}.
      *
      * @param thingDefinition the ThingDefinition to retrieve the WoT TM from
      * @param mergeThing the MergeThing command to validate
@@ -169,6 +171,24 @@ public interface WotThingModelValidator {
      * validation error - exceptionally finished with a {@link org.eclipse.ditto.wot.validation.WotThingModelPayloadValidationException}
      */
     CompletionStage<Void> validateThingDefinitionDeletion(ThingDefinition thingDefinition,
+            DittoHeaders dittoHeaders
+    );
+
+    /**
+     * Validates if setting or changing the definition of an existing Thing from {@code previousDefinition} to
+     * {@code newDefinition} is allowed outside a definition migration.
+     * Does so by just checking the configuration; removing the definition is covered by
+     * {@link #validateThingDefinitionDeletion(ThingDefinition, DittoHeaders)}.
+     *
+     * @param previousDefinition the Thing's current ThingDefinition, if any
+     * @param newDefinition the ThingDefinition the Thing would have afterwards, if any
+     * @param dittoHeaders the DittoHeaders to use in order to build a potential exception
+     * @return a CompletionStage finished successfully with {@code null} or finished exceptionally in case of a
+     * validation error - exceptionally finished with a {@link org.eclipse.ditto.wot.validation.WotThingModelPayloadValidationException}
+     * @since 4.0.0
+     */
+    CompletionStage<Void> validateThingDefinitionChange(@Nullable ThingDefinition previousDefinition,
+            @Nullable ThingDefinition newDefinition,
             DittoHeaders dittoHeaders
     );
 
@@ -337,7 +357,8 @@ public interface WotThingModelValidator {
      * (if this links to a WoT TM).
      *
      * @param thingDefinition the ThingDefinition to retrieve the WoT TM from
-     * @param featureDefinition the FeatureDefinition to retrieve the WoT TM from
+     * @param featureDefinition the current FeatureDefinition of the feature, if any - removing a definition linking a
+     * WoT TM is validated as its deletion
      * @param feature the feature to validate
      * @param resourcePath the originating path of the command which caused validation
      * @param dittoHeaders the DittoHeaders to use in order to build a potential exception
