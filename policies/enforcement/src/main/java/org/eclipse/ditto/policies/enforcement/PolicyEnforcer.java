@@ -308,8 +308,40 @@ public final class PolicyEnforcer {
             final long readClassificationCacheMaxSize,
             final long authorizationMemoMaxSize) {
 
+        return withResolvedImportsAndNamespacePolicies(policy, policyResolver, policyResolver,
+                namespacePoliciesConfig, namespaceEnforcerCacheMaxSize, readClassificationCacheMaxSize,
+                authorizationMemoMaxSize);
+    }
+
+    /**
+     * Same as
+     * {@link #withResolvedImportsAndNamespacePolicies(Policy, Function, NamespacePoliciesConfig, long, long, long)}
+     * but with a separate resolver for the namespace root policies and their imports. Used by the enforcer cache
+     * loader to tell the policies loaded for the policy's own imports apart from the ones loaded for its namespace
+     * root policies.
+     *
+     * @param policy the policy to build an enforcer for.
+     * @param importedPolicyResolver resolves the policies imported by {@code policy} (also transitively).
+     * @param namespaceRootPolicyResolver resolves the namespace root policies and the policies they import.
+     * @param namespacePoliciesConfig the static namespace policies configuration.
+     * @param namespaceEnforcerCacheMaxSize the maximum size of the per-instance namespace-filtered-enforcer cache.
+     * @param readClassificationCacheMaxSize the maximum size of the per-instance read-classification cache.
+     * @param authorizationMemoMaxSize the per-memo upper bound for the enforcer's authorization-verdict memos.
+     * @return a completion stage with the fully resolved PolicyEnforcer.
+     */
+    static CompletionStage<PolicyEnforcer> withResolvedImportsAndNamespacePolicies(
+            final Policy policy,
+            final Function<PolicyId, CompletionStage<Optional<Policy>>> importedPolicyResolver,
+            final Function<PolicyId, CompletionStage<Optional<Policy>>> namespaceRootPolicyResolver,
+            final NamespacePoliciesConfig namespacePoliciesConfig,
+            final long namespaceEnforcerCacheMaxSize,
+            final long readClassificationCacheMaxSize,
+            final long authorizationMemoMaxSize) {
+
         final int memoMaxSize = clampAuthorizationMemoMaxSize(authorizationMemoMaxSize);
-        return resolveImportsAndNamespacePolicies(policy, policyResolver, namespacePoliciesConfig)
+        return policy.withResolvedImports(importedPolicyResolver, missingReferenceLogger(policy))
+                .thenCompose(resolvedPolicy -> mergeNamespacePolicies(resolvedPolicy, namespaceRootPolicyResolver,
+                        namespacePoliciesConfig, PolicyEnforcer::missingReferenceLogger))
                 .thenApply(finalPolicy ->
                         new PolicyEnforcer(finalPolicy,
                                 PolicyEnforcers.defaultEvaluator(finalPolicy, memoMaxSize),

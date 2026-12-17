@@ -747,6 +747,12 @@ public final class PolicyEnforcerCacheTest {
                 .orElseThrow();
         assertThat(initialChild.getPolicy().orElseThrow().contains(initialMergedLabel)).isTrue();
         assertThat(initialChild.getPolicy().orElseThrow().contains(updatedMergedLabel)).isFalse();
+        // the policy imported by the namespace root is resolved for the child, too, but only the root is registered
+        // as its importer - the child is invalidated via the root's namespace dependents
+        assertThat(underTest.getImportingPolicyIds(importedPolicyId))
+                .contains(rootPolicyId)
+                .doesNotContain(childPolicyId);
+        assertThat(underTest.getImportingPolicyIds(rootPolicyId)).doesNotContain(childPolicyId);
 
         policies.put(importedPolicyId, policyWithLabel(importedPolicyId, 2L, updatedImportedLabel));
 
