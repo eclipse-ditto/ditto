@@ -13,8 +13,10 @@
 package org.eclipse.ditto.policies.enforcement;
 
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.Function;
 
@@ -104,9 +106,26 @@ public final class PolicyEnforcerCacheLoader implements AsyncCacheLoader<PolicyI
 
     @Override
     public CompletableFuture<Entry<PolicyEnforcer>> asyncLoad(final PolicyId policyId, final Executor executor) {
+        return asyncLoadWithResolvedPolicyIds(policyId, executor).thenApply(LoadedPolicyEnforcer::entry);
+    }
 
+    /**
+     * Loads the policy enforcer of the passed {@code policyId} like {@link #asyncLoad(PolicyId, Executor)} and
+     * additionally returns the IDs of all policies loaded while resolving the policy's imports (also transitively
+     * resolved ones, in any depth) and namespace root policies.
+     * {@link PolicyEnforcerCache} uses them to invalidate the enforcer when one of these policies changes.
+     *
+     * @param policyId the ID of the policy to load.
+     * @param executor the executor to use.
+     * @return the loaded enforcer entry together with the IDs of the policies its resolution depends on.
+     */
+    CompletableFuture<LoadedPolicyEnforcer> asyncLoadWithResolvedPolicyIds(final PolicyId policyId,
+            final Executor executor) {
+
+        final Set<PolicyId> resolvedPolicyIds = ConcurrentHashMap.newKeySet();
         final Function<PolicyId, CompletionStage<Optional<Policy>>> policyResolver =
                 policyIdToResolve -> {
+                    resolvedPolicyIds.add(policyIdToResolve);
                     if (cacheFuture != null &&
                             namespacePoliciesConfig.getAllNamespaceRootPolicyIds().contains(policyIdToResolve)) {
                         return cacheFuture.thenComposeAsync(
@@ -121,7 +140,8 @@ public final class PolicyEnforcerCacheLoader implements AsyncCacheLoader<PolicyI
         return delegate.asyncLoad(policyId, executor)
                 .thenComposeAsync(policyEntry ->
                         evaluatePolicy(policyEntry, policyResolver), enforcementCacheExecutor
-                );
+                )
+                .thenApply(entry -> new LoadedPolicyEnforcer(entry, Set.copyOf(resolvedPolicyIds)));
     }
 
     private CompletionStage<Entry<PolicyEnforcer>> evaluatePolicy(final Entry<Policy> entry,
@@ -137,5 +157,13 @@ public final class PolicyEnforcerCacheLoader implements AsyncCacheLoader<PolicyI
             return CompletableFuture.completedFuture(Entry.nonexistent());
         }
     }
+
+    /**
+     * A loaded policy enforcer entry together with the IDs of the policies loaded to resolve it.
+     *
+     * @param entry the loaded entry.
+     * @param resolvedPolicyIds the IDs of the policies loaded while resolving imports and namespace root policies.
+     */
+    record LoadedPolicyEnforcer(Entry<PolicyEnforcer> entry, Set<PolicyId> resolvedPolicyIds) {}
 
 }
