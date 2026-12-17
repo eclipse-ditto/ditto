@@ -15,6 +15,9 @@ package org.eclipse.ditto.connectivity.service.mapping.javascript;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 
@@ -32,7 +35,8 @@ import org.mozilla.javascript.commonjs.module.provider.UrlModuleSourceProvider;
  * {@code require("http://internal-host/")} would read the file or send the HTTP request before the module is rejected,
  * and the compile error would contain the first line of the loaded content.
  * This provider rejects such module IDs before any connection is opened: modules which are not located below one of
- * the configured module paths are treated as not existing.
+ * the configured module paths, and module paths resolving to a directory (served as directory listing by
+ * {@code java.net.URL}), are treated as not existing.
  * </p>
  */
 final class SandboxedModuleSourceProvider extends UrlModuleSourceProvider {
@@ -61,6 +65,32 @@ final class SandboxedModuleSourceProvider extends UrlModuleSourceProvider {
         }
         // treat modules outside the module paths as not existing - Rhino's "Require" then reports "module not found"
         return null;
+    }
+
+    @Override
+    protected ModuleSource loadFromActualUri(final URI uri, @Nullable final URI base, final Object validator)
+            throws IOException {
+
+        if (isDirectoryOrOtherNonRegularFile(uri, base)) {
+            // e.g. require('.') or require('') resolve to a module directory, for which java.net.URL serves a
+            // directory listing - which must not be evaluated as module
+            return null;
+        }
+        return super.loadFromActualUri(uri, base, validator);
+    }
+
+    private static boolean isDirectoryOrOtherNonRegularFile(final URI uri, @Nullable final URI base)
+            throws IOException {
+
+        final URL url = new URL(null == base ? null : base.toURL(), uri.toString());
+        if (!"file".equals(url.getProtocol())) {
+            return false;
+        }
+        try {
+            return !Files.isRegularFile(Path.of(url.toURI()));
+        } catch (final URISyntaxException | IllegalArgumentException e) {
+            return true;
+        }
     }
 
     /**
