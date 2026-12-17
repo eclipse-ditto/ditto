@@ -21,12 +21,16 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
 
+import javax.annotation.Nullable;
+
 import org.eclipse.ditto.base.model.auth.AuthorizationContext;
 import org.eclipse.ditto.base.model.entity.id.WithEntityId;
 import org.eclipse.ditto.base.model.exceptions.DittoInternalErrorException;
 import org.eclipse.ditto.base.model.exceptions.DittoRuntimeException;
 import org.eclipse.ditto.base.model.headers.DittoHeaderDefinition;
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
+import org.eclipse.ditto.base.model.headers.DittoHeadersBuilder;
+import org.eclipse.ditto.base.model.headers.entitytag.EntityTagMatchers;
 import org.eclipse.ditto.base.model.json.FieldType;
 import org.eclipse.ditto.base.model.json.JsonSchemaVersion;
 import org.eclipse.ditto.base.model.signals.Signal;
@@ -66,7 +70,10 @@ import org.eclipse.ditto.policies.model.signals.commands.exceptions.PolicyComman
 import org.eclipse.ditto.policies.model.signals.commands.exceptions.PolicyCommandToActionsExceptionRegistry;
 import org.eclipse.ditto.policies.model.signals.commands.exceptions.PolicyCommandToModifyExceptionRegistry;
 import org.eclipse.ditto.policies.model.signals.commands.exceptions.PolicyNotAccessibleException;
+import org.eclipse.ditto.policies.model.signals.commands.exceptions.PolicyPreconditionFailedException;
 import org.eclipse.ditto.policies.model.signals.commands.modify.CreatePolicy;
+import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyImportEntries;
+import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyImportEntriesResponse;
 import org.eclipse.ditto.policies.model.signals.commands.modify.PolicyModifyCommand;
 import org.eclipse.ditto.policies.model.signals.commands.query.PolicyQueryCommandResponse;
 import org.eclipse.ditto.policies.model.signals.commands.query.RetrievePolicy;
@@ -119,7 +126,7 @@ public final class PolicyCommandEnforcement
                     authorizationContext).orElseThrow(() -> errorForPolicyCommand(signal));
         } else if (signal instanceof PolicyModifyCommand) {
             if (hasUnrestrictedWritePermission(enforcer, policyResourceKey, authorizationContext)) {
-                authorizedCommand = signal;
+                authorizedCommand = restrictPreconditionHeadersToReadableResource(signal, enforcer);
             } else {
                 throw errorForPolicyCommand(signal);
             }
@@ -137,7 +144,8 @@ public final class PolicyCommandEnforcement
             if (enforcer.hasPartialPermissions(policyResourceKey,
                     authorizationContext,
                     permission)) {
-                authorizedCommand = stripConditionalHeadersForResolvedView(signal);
+                authorizedCommand = restrictPreconditionHeadersToReadableResource(
+                        stripConditionalHeadersForResolvedView(signal), enforcer);
             } else {
                 throw errorForPolicyCommand(signal);
             }
@@ -203,7 +211,10 @@ public final class PolicyCommandEnforcement
 
     @Override
     public boolean shouldFilterCommandResponse(final PolicyCommandResponse<?> commandResponse) {
-        return commandResponse instanceof PolicyQueryCommandResponse<?>;
+        return commandResponse instanceof PolicyQueryCommandResponse<?> ||
+                // the entity tag is computed from the complete policy import, not only from the sent entries:
+                (commandResponse instanceof ModifyPolicyImportEntriesResponse &&
+                        commandResponse.getDittoHeaders().getETag().isPresent());
     }
 
     @Override
@@ -221,10 +232,11 @@ public final class PolicyCommandEnforcement
         if (commandResponse instanceof PolicyQueryCommandResponse<?> policyQueryCommandResponse) {
             result = applyEnforcerJsonView(policyQueryCommandResponse, policyEnforcer);
         } else {
-            // no filtering required for non PolicyQueryCommandResponses:
+            // no JSON view required for non PolicyQueryCommandResponses:
             result = commandResponse;
         }
-        return CompletableFuture.completedFuture(result);
+        return CompletableFuture.completedFuture(
+                removeEntityTagOfNotCompletelyReadableSubResource(result, policyEnforcer.getEnforcer()));
     }
 
     // As for things, an entry restricted by "namespaces" grants nothing on a policy in another namespace, also when
@@ -248,6 +260,119 @@ public final class PolicyCommandEnforcement
         } catch (final RuntimeException e) {
             throw reportError("Error after building JsonView", e, response.getDittoHeaders());
         }
+    }
+
+    /**
+     * Restricts the precondition headers of an authorized policy command to what the requester may read.
+     * <p>
+     * The policies persistence evaluates {@code If-Match}, {@code If-None-Match} and {@code if-equal} against the
+     * complete current value of the addressed resource. The entity tag of a sub-resource (e.g. the entries, the
+     * subjects or the resources of an entry) is computed from the values of all its fields, and a failed
+     * {@code If-Match} even returns the current entity tag (for {@link ModifyPolicyImportEntries} the one of the
+     * complete policy import). If the requester may not read the addressed resource completely (e.g. only some of the
+     * entries, or a resource it may only write), the outcome of these headers would reveal values the requester may
+     * not read. Therefore, in that case:
+     * </p>
+     * <ul>
+     *     <li>{@code If-Match} and {@code If-None-Match} listing entity tags are removed from query commands (the
+     *     response is the filtered resource, as if the header had not been sent) and rejected with status
+     *     {@code 412} for modify commands, independently of the current value; the wildcard {@code *} only depends
+     *     on the existence of the resource and is kept. The entity tag of a whole policy is based on its revision,
+     *     which reveals no values, so entity tags addressing the whole policy are kept as well;</li>
+     *     <li>{@code if-equal} is removed, so that the default {@code update} applies. This also applies to the
+     *     whole policy, as {@code if-equal} compares the values sent with the current ones.</li>
+     * </ul>
+     *
+     * @param signal the authorized query or modify command.
+     * @param enforcer the enforcer.
+     * @return the command with the precondition headers the requester may use.
+     * @throws PolicyPreconditionFailedException if a modify command lists entity tags in {@code If-Match} or
+     * {@code If-None-Match} for a sub-resource the requester may not read completely.
+     */
+    static Signal<?> restrictPreconditionHeadersToReadableResource(final Signal<?> signal, final Enforcer enforcer) {
+        final DittoHeaders dittoHeaders = signal.getDittoHeaders();
+        final boolean ifMatchListsEntityTags = listsEntityTags(dittoHeaders.getIfMatch().orElse(null));
+        final boolean ifNoneMatchListsEntityTags = listsEntityTags(dittoHeaders.getIfNoneMatch().orElse(null));
+        final boolean hasIfEqual = dittoHeaders.containsKey(DittoHeaderDefinition.IF_EQUAL.getKey());
+        if ((!ifMatchListsEntityTags && !ifNoneMatchListsEntityTags && !hasIfEqual) ||
+                signal instanceof CreatePolicy) {
+            return signal;
+        }
+        final JsonPointer resourcePath = signal.getResourcePath();
+        if (isCompletelyReadable(getEntityTagResourcePath(signal), dittoHeaders, enforcer)) {
+            return signal;
+        }
+        final boolean restrictEntityTags =
+                (ifMatchListsEntityTags || ifNoneMatchListsEntityTags) && !resourcePath.isEmpty();
+        if (restrictEntityTags && signal instanceof PolicyModifyCommand) {
+            throw PolicyPreconditionFailedException.newBuilder()
+                    .message("The precondition headers 'If-Match' and 'If-None-Match' with entity tags are not " +
+                            "supported for a resource you may not read completely.")
+                    .description("Remove the entity tags from the headers, use '*', or ask for READ permission " +
+                            "on the complete resource.")
+                    .dittoHeaders(dittoHeaders)
+                    .build();
+        }
+        if (!restrictEntityTags && !hasIfEqual) {
+            return signal;
+        }
+        final DittoHeadersBuilder<?, ?> headersBuilder = dittoHeaders.toBuilder()
+                .removeHeader(DittoHeaderDefinition.IF_EQUAL.getKey());
+        if (restrictEntityTags && ifMatchListsEntityTags) {
+            headersBuilder.removeHeader(DittoHeaderDefinition.IF_MATCH.getKey());
+        }
+        if (restrictEntityTags && ifNoneMatchListsEntityTags) {
+            headersBuilder.removeHeader(DittoHeaderDefinition.IF_NONE_MATCH.getKey());
+        }
+        return signal.setDittoHeaders(headersBuilder.build());
+    }
+
+    /**
+     * Removes the entity tag from a response for a sub-resource of a policy which the requester may not read
+     * completely: the entity tag of a sub-resource is computed from the values of all its fields and would reveal
+     * values of fields the requester may not read. The entity tag of a whole policy is based on its revision and is
+     * kept.
+     *
+     * @param response the (filtered) response.
+     * @param enforcer the enforcer.
+     * @return the response without entity tag if the requester may not read its sub-resource completely.
+     */
+    static <T extends PolicyCommandResponse<?>> T removeEntityTagOfNotCompletelyReadableSubResource(
+            final T response, final Enforcer enforcer) {
+
+        final DittoHeaders dittoHeaders = response.getDittoHeaders();
+        final JsonPointer resourcePath = getEntityTagResourcePath(response);
+        if (dittoHeaders.getETag().isEmpty() || resourcePath.isEmpty() ||
+                isCompletelyReadable(resourcePath, dittoHeaders, enforcer)) {
+            return response;
+        }
+        @SuppressWarnings("unchecked") final T responseWithoutEntityTag = (T) response.setDittoHeaders(
+                dittoHeaders.toBuilder().removeHeader(DittoHeaderDefinition.ETAG.getKey()).build());
+        return responseWithoutEntityTag;
+    }
+
+    /**
+     * Returns the path of the resource the entity tag of the passed signal is computed from: for
+     * {@link ModifyPolicyImportEntries} this is the complete policy import, for all other signals the addressed
+     * resource.
+     */
+    private static JsonPointer getEntityTagResourcePath(final Signal<?> signal) {
+        final JsonPointer resourcePath = signal.getResourcePath();
+        if (signal instanceof ModifyPolicyImportEntries || signal instanceof ModifyPolicyImportEntriesResponse) {
+            return resourcePath.cutLeaf();
+        }
+        return resourcePath;
+    }
+
+    private static boolean listsEntityTags(@Nullable final EntityTagMatchers entityTagMatchers) {
+        return null != entityTagMatchers && entityTagMatchers.stream().anyMatch(matcher -> !matcher.isAsterisk());
+    }
+
+    private static boolean isCompletelyReadable(final JsonPointer resourcePath, final DittoHeaders dittoHeaders,
+            final Enforcer enforcer) {
+
+        return enforcer.hasUnrestrictedPermissions(PoliciesResourceType.policyResource(resourcePath),
+                dittoHeaders.getAuthorizationContext(), Permission.READ);
     }
 
     private CompletionStage<RetrievePolicyResponse> resolveAndRebuildResponse(final RetrievePolicyResponse response) {
