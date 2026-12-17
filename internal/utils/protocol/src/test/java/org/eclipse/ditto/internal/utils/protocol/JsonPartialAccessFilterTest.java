@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
+import org.eclipse.ditto.json.JsonArray;
 import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.json.JsonPointer;
@@ -269,5 +270,61 @@ public final class JsonPartialAccessFilterTest {
         assertThat(JsonPartialAccessFilter.removePaths(json, Set.of(JsonPointer.of("/attributes/pub/x")), Set.of()))
                 .isSameAs(json);
     }
-}
 
+    @Test
+    public void filterJsonByPathsDoesNotIncludeValueWhichIsNoObjectWithOnlyAccessibleDescendants() {
+        final JsonObject json = JsonObject.of(
+                "{\"attributes\":{\"config\":\"secret\",\"number\":42,\"flag\":true,\"nothing\":null}}");
+
+        final JsonObject filtered = JsonPartialAccessFilter.filterJsonByPaths(json, Set.of(
+                JsonPointer.of("/attributes/config/pin"), JsonPointer.of("/attributes/number/x"),
+                JsonPointer.of("/attributes/flag/x"), JsonPointer.of("/attributes/nothing/x")));
+
+        assertThat(filtered).isEmpty();
+    }
+
+    @Test
+    public void filterJsonByPathsFiltersObjectsInArraysWithOnlyAccessibleDescendants() {
+        final JsonObject json = JsonObject.of("{\"attributes\":{\"users\":[" +
+                "{\"name\":\"alice\",\"password\":\"pw-1\"},\"plain\",[{\"name\":\"bob\",\"password\":\"pw-2\"}]," +
+                "{\"password\":\"pw-3\"}]}}");
+
+        final JsonObject filtered = JsonPartialAccessFilter.filterJsonByPaths(json,
+                Set.of(JsonPointer.of("/attributes/users/name")));
+
+        assertThat(filtered).isEqualTo(JsonObject.of(
+                "{\"attributes\":{\"users\":[{\"name\":\"alice\"},[{\"name\":\"bob\"}]]}}"));
+    }
+
+    @Test
+    public void filterJsonByPathsDoesNotIncludeArrayWithoutAccessibleObjectFields() {
+        final JsonObject json = JsonObject.of("{\"attributes\":{\"tags\":[\"a\",\"b\"],\"pub\":1}}");
+
+        final JsonObject filtered = JsonPartialAccessFilter.filterJsonByPaths(json,
+                Set.of(JsonPointer.of("/attributes/tags/0"), JsonPointer.of("/attributes/pub")));
+
+        assertThat(filtered).isEqualTo(JsonObject.of("{\"attributes\":{\"pub\":1}}"));
+    }
+
+    @Test
+    public void removePathsRemovesPathFromObjectsInArrays() {
+        final JsonObject json = JsonObject.of("{\"attributes\":{\"users\":[" +
+                "{\"name\":\"alice\",\"password\":\"pw-1\"},{\"password\":\"pw-2\"},\"plain\"," +
+                "[{\"name\":\"bob\",\"password\":\"pw-3\"}],{\"nested\":{\"password\":1}}]}}");
+
+        final JsonObject result = JsonPartialAccessFilter.removePaths(json,
+                Set.of(JsonPointer.of("/attributes/users/password"), JsonPointer.of("/attributes/users/nested/password")),
+                Set.of());
+
+        assertThat(result).isEqualTo(JsonObject.of("{\"attributes\":{\"users\":[" +
+                "{\"name\":\"alice\"},{},\"plain\",[{\"name\":\"bob\"}],{}]}}"));
+    }
+
+    @Test
+    public void removePathsFromArrayElementsReturnsSameInstanceIfNothingRemoved() {
+        final JsonArray array = JsonArray.of("[{\"name\":\"alice\"},\"plain\",[1]]");
+
+        assertThat(JsonPartialAccessFilter.removePathsFromArrayElements(array,
+                Set.of(JsonPointer.of("/password"), JsonPointer.of("/name/x")))).isSameAs(array);
+    }
+}
