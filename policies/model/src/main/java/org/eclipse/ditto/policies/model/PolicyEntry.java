@@ -98,7 +98,7 @@ public interface PolicyEntry extends Jsonifiable.WithFieldSelectorAndPredicate<J
     Resources getResources();
 
     /**
-     * Returns the namespace patterns restricting which thing namespaces this entry applies to.
+     * Returns the namespace patterns restricting which thing and policy namespaces this entry applies to.
      * An empty {@link Optional} means the field was never configured (entry applies to all namespaces).
      * A present {@link Optional} with an empty list means the field was explicitly set to {@code []}.
      *
@@ -145,7 +145,7 @@ public interface PolicyEntry extends Jsonifiable.WithFieldSelectorAndPredicate<J
     }
 
     /**
-     * Returns whether this entry applies to the given thing namespace.
+     * Returns whether this entry applies to the given thing or policy namespace.
      * <p>
      * An entry with an empty {@code namespaces} list applies to all namespaces.
      * Pattern matching rules:
@@ -207,7 +207,8 @@ public interface PolicyEntry extends Jsonifiable.WithFieldSelectorAndPredicate<J
                 JsonFactory.newJsonObjectFieldDefinition("resources", FieldType.REGULAR, JsonSchemaVersion.V_2);
 
         /**
-         * JSON field containing the namespace patterns that restrict which thing namespaces this entry applies to.
+         * JSON field containing the namespace patterns that restrict which thing and policy namespaces this entry
+         * applies to.
          * @since 3.9.0
          */
         public static final JsonFieldDefinition<JsonArray> NAMESPACES = JsonFactory

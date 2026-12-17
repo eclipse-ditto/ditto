@@ -83,6 +83,7 @@ class PolicyImportsPreEnforcerTest {
                             "subjects" : ["ditto:subject2"]
                         }
                     """));
+    private static final PolicyId OTHER_NAMESPACE_IMPORTED_POLICY_ID = PolicyId.of("org.other", "imported");
     private PolicyImportsPreEnforcer policyImportsPreEnforcer;
 
     @BeforeEach
@@ -232,6 +233,72 @@ class PolicyImportsPreEnforcerTest {
         // Even with a forbidden subject, local-only refs pass through
         final Signal<?> signal = applyFuture.join();
         assertThat(signal).isSameAs(command);
+    }
+
+    @Test
+    void importIsRejectedWhenReadOnImportedEntryIsOnlyForOtherNamespace() {
+        final PolicyImportsPreEnforcer preEnforcer = preEnforcerFor(importedPolicyWithImplicitEntryFor("test"));
+        final ModifyPolicyImport command = ModifyPolicyImport.of(IMPORTING_POLICY_ID,
+                PolicyImport.newInstance(OTHER_NAMESPACE_IMPORTED_POLICY_ID, null), implicitSubjectHeaders());
+
+        assertThatExceptionOfType(CompletionException.class)
+                .isThrownBy(() -> preEnforcer.apply(command).toCompletableFuture().join())
+                .withCauseInstanceOf(PolicyNotAccessibleException.class);
+    }
+
+    @Test
+    void importIsAllowedWhenReadOnImportedEntryIsForNamespaceOfImportedPolicy() {
+        final PolicyImportsPreEnforcer preEnforcer =
+                preEnforcerFor(importedPolicyWithImplicitEntryFor(OTHER_NAMESPACE_IMPORTED_POLICY_ID.getNamespace()));
+        final ModifyPolicyImport command = ModifyPolicyImport.of(IMPORTING_POLICY_ID,
+                PolicyImport.newInstance(OTHER_NAMESPACE_IMPORTED_POLICY_ID, null), implicitSubjectHeaders());
+
+        assertThat(preEnforcer.apply(command).toCompletableFuture().join()).isSameAs(command);
+    }
+
+    @Test
+    void importReferenceIsRejectedWhenReadOnReferencedEntryIsOnlyForOtherNamespace() {
+        final PolicyImportsPreEnforcer preEnforcer = preEnforcerFor(importedPolicyWithImplicitEntryFor("test"));
+        final ModifyPolicyEntryReferences command = ModifyPolicyEntryReferences.of(IMPORTING_POLICY_ID,
+                Label.of("DEFAULT"),
+                List.of(PoliciesModelFactory.newEntryReference(OTHER_NAMESPACE_IMPORTED_POLICY_ID,
+                        Label.of("IMPLICIT"))),
+                implicitSubjectHeaders());
+
+        assertThatExceptionOfType(CompletionException.class)
+                .isThrownBy(() -> preEnforcer.apply(command).toCompletableFuture().join())
+                .withCauseInstanceOf(PolicyNotAccessibleException.class);
+    }
+
+    private static Policy importedPolicyWithImplicitEntryFor(final String namespace) {
+        return PoliciesModelFactory.newPolicy("""
+                {
+                    "policyId": "%s",
+                    "entries" : {
+                        "IMPLICIT" : {
+                            "subjects": { "ditto:implicit" : { "type": "test" } },
+                            "resources": { "policy:/entries/IMPLICIT": { "grant": [ "READ" ], "revoke": [] } },
+                            "importable": "implicit",
+                            "namespaces": [ "%s" ]
+                        }
+                    }
+                }
+                """.formatted(OTHER_NAMESPACE_IMPORTED_POLICY_ID, namespace));
+    }
+
+    private static PolicyImportsPreEnforcer preEnforcerFor(final Policy importedPolicy) {
+        final PolicyEnforcerProvider provider = Mockito.mock(PolicyEnforcerProvider.class);
+        when(provider.getPolicyEnforcer(OTHER_NAMESPACE_IMPORTED_POLICY_ID))
+                .thenReturn(CompletableFuture.completedFuture(Optional.of(PolicyEnforcer.of(importedPolicy))));
+        return new PolicyImportsPreEnforcer(provider);
+    }
+
+    private static DittoHeaders implicitSubjectHeaders() {
+        return DittoHeaders.newBuilder()
+                .authorizationContext(AuthorizationModelFactory.newAuthContext(
+                        DittoAuthorizationContextType.UNSPECIFIED,
+                        List.of(AuthorizationSubject.newInstance("ditto:implicit"))))
+                .build();
     }
 
     @Test

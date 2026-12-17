@@ -119,6 +119,42 @@ public class PoliciesValidatorTest {
         assertThat(validator.isValid()).isTrue();
     }
 
+    @Test
+    public void entryForNamespaceOfPolicyCountsAsAdmin() {
+        final Policy policy = policyWithAdminEntryForNamespaces("com.acme", "org.example");
+
+        assertThat(PoliciesValidator.newInstance(policy).isValid()).isTrue();
+    }
+
+    @Test
+    public void entryOnlyForOtherNamespacesDoesNotCountAsAdmin() {
+        final Policy policy = policyWithAdminEntryForNamespaces("com.acme.*", "org.example");
+
+        assertThat(PoliciesValidator.newInstance(policy).isValid()).isFalse();
+    }
+
+    @Test
+    public void revokeInEntryOnlyForOtherNamespaceDoesNotApply() {
+        final Label revoker = Label.of("REVOKER");
+        final Policy policy = policyWithAdminEntryForNamespaces().toBuilder()
+                .setSubjectFor(revoker, PoliciesModelFactory.newSubject(
+                        PoliciesModelFactory.newSubjectId(SUBJECT_ISSUER, "134233")))
+                .setRevokedPermissionsFor(revoker, PoliciesResourceType.policyResource("/"), PERMISSION_WRITE)
+                .build()
+                .setNamespacesFor(revoker, Collections.singletonList("org.example"));
+
+        assertThat(PoliciesValidator.newInstance(policy).isValid()).isTrue();
+        assertThat(PoliciesValidator.newInstance(policy.setNamespacesFor(revoker, Collections.emptyList()))
+                .isValid()).isFalse();
+    }
+
+    private Policy policyWithAdminEntryForNamespaces(final String... namespaces) {
+        final Policy policy = PoliciesModelFactory.newPolicyBuilder(PolicyId.of("com.acme", "policy"))
+                .set(createPolicyEntry(PERMISSION_READ, PERMISSION_WRITE))
+                .build();
+        return namespaces.length == 0 ? policy : policy.setNamespacesFor("DEFAULT", Arrays.asList(namespaces));
+    }
+
     private PolicyEntry createPolicyEntry(final String... permissions) {
         final AuthorizationSubject authorizationSubject = AuthorizationSubject.newInstance("134233");
         final SubjectId subjectId =
