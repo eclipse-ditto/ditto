@@ -51,6 +51,20 @@ public final class RevokedAccessPathCalculatorTest {
             }
             """);
 
+    private static final JsonObject THING_WITH_ARRAY = JsonObject.of("""
+            {
+              "attributes": {
+                "pub": "p",
+                "users": [
+                  {"name": "alice", "password": "pw-1"},
+                  "plain",
+                  [{"password": "pw-2", "nested": {"a": 1}}],
+                  {"nested": {"a": 1, "b": 2}}
+                ]
+              }
+            }
+            """);
+
     @Parameterized.Parameter
     public String evaluatorName;
 
@@ -242,6 +256,60 @@ public final class RevokedAccessPathCalculatorTest {
 
         Mockito.verify(enforcer, Mockito.never())
                 .getSubjectsWithPermission(Mockito.any(), Mockito.any(org.eclipse.ditto.policies.model.Permissions.class));
+    }
+
+    @Test
+    public void revokeBelowArrayYieldsThePathBelowTheArray() {
+        final Policy policy = policyBuilder()
+                .forLabel("ALICE").setSubject(subject("alice"))
+                .setGrantedPermissions("thing", "/", "READ")
+                .setRevokedPermissions("thing", "/attributes/users/password", "READ")
+                .setRevokedPermissions("thing", "/attributes/users/nested", "READ")
+                .build();
+
+        assertThat(RevokedAccessPathCalculator.calculateRevokedAccessPaths(THING_WITH_ARRAY, enforcer(policy), true)
+                .get("test:alice"))
+                .containsExactlyInAnyOrder(JsonPointer.of("/attributes/users/password"),
+                        JsonPointer.of("/attributes/users/nested/a"), JsonPointer.of("/attributes/users/nested/b"));
+    }
+
+    @Test
+    public void ownGrantBelowRevokeBelowArrayLiftsTheRevokeOnlyThere() {
+        final Policy policy = policyBuilder()
+                .forLabel("ALICE").setSubject(subject("alice"))
+                .setGrantedPermissions("thing", "/", "READ")
+                .setRevokedPermissions("thing", "/attributes/users/nested", "READ")
+                .setGrantedPermissions("thing", "/attributes/users/nested/a", "READ")
+                .build();
+
+        assertThat(RevokedAccessPathCalculator.calculateRevokedAccessPaths(THING_WITH_ARRAY, enforcer(policy), false)
+                .get("test:alice"))
+                .containsExactly(JsonPointer.of("/attributes/users/nested/b"));
+    }
+
+    @Test
+    public void revokeBelowArrayWithoutSuchFieldsInItsObjectsYieldsNothing() {
+        final Policy policy = policyBuilder()
+                .forLabel("ALICE").setSubject(subject("alice"))
+                .setRevokedPermissions("thing", "/attributes/users/missing", "READ")
+                .setRevokedPermissions("thing", "/attributes/pub/x", "READ")
+                .build();
+
+        assertThat(RevokedAccessPathCalculator.calculateRevokedAccessPaths(THING_WITH_ARRAY, enforcer(policy), true))
+                .isEmpty();
+    }
+
+    @Test
+    public void revokeOfArrayYieldsTheArray() {
+        final Policy policy = policyBuilder()
+                .forLabel("ALICE").setSubject(subject("alice"))
+                .setGrantedPermissions("thing", "/", "READ")
+                .setRevokedPermissions("thing", "/attributes/users", "READ")
+                .build();
+
+        assertThat(RevokedAccessPathCalculator.calculateRevokedAccessPaths(THING_WITH_ARRAY, enforcer(policy), true)
+                .get("test:alice"))
+                .containsExactly(JsonPointer.of("/attributes/users"));
     }
 
     private Map<String, List<JsonPointer>> calculate(final Policy policy) {
