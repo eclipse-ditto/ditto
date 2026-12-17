@@ -173,7 +173,9 @@ Since Ditto 3.8.0, it is in addition possible to configure `inject-claims-into-h
 takes a map of HTTP header names to JWT claim placeholders. Valid JWT tokens will be resolved and added to the headers
 of the command as custom headers.  
 Ditto by default forwards custom headers and preserves them, e.g. when forwarding a [message](basic-messages.html) or
-when emitting an [event](basic-signals-event.html) after a command changes a thing.  
+when emitting an [event](basic-signals-event.html) after a command changes a thing. Request headers carrying credentials
+or the identity of the requester, e.g. cookies or headers added by reverse proxies, are not forwarded, see
+[Request headers forwarded with commands](operating-security-hardening.html#request-headers-forwarded-with-commands).  
 Using `inject-claims-into-headers`, it e.g. is possible to add the email address of the authenticated user as a custom
 header to a command so that e.g. in logging it can be determined which user caused a change.
 
