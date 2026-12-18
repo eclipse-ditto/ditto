@@ -305,6 +305,12 @@ public final class PolicyEnforcerCacheTest {
     }
 
     private PolicyEnforcerCache createCacheWithPolicyEnforcerCacheLoader(final Map<PolicyId, Policy> policies) {
+        return createCacheWithPolicyEnforcerCacheLoader(policies,
+                DefaultNamespacePoliciesConfig.of(actorSystem.settings().config()));
+    }
+
+    private PolicyEnforcerCache createCacheWithPolicyEnforcerCacheLoader(final Map<PolicyId, Policy> policies,
+            final NamespacePoliciesConfig namespacePoliciesConfig) {
         final PolicyCacheLoader policyCacheLoader = mock(PolicyCacheLoader.class);
         when(policyCacheLoader.asyncLoad(any(), any())).thenAnswer(invocation -> {
             final PolicyId policyId = invocation.getArgument(0);
@@ -313,8 +319,6 @@ public final class PolicyEnforcerCacheTest {
                     ? Entry.nonexistent()
                     : Entry.of(policy.getRevision().orElseThrow().toLong(), policy));
         });
-        final NamespacePoliciesConfig namespacePoliciesConfig =
-                DefaultNamespacePoliciesConfig.of(actorSystem.settings().config());
         final CompletableFuture<org.eclipse.ditto.internal.utils.cache.Cache<PolicyId, Entry<PolicyEnforcer>>>
                 cacheFuture = new CompletableFuture<>();
         final PolicyEnforcerCache cache = new PolicyEnforcerCache(
@@ -759,6 +763,70 @@ public final class PolicyEnforcerCacheTest {
         final boolean invalidated = underTest.invalidate(importedPolicyId);
         assertThat(invalidated).isTrue();
 
+        final PolicyEnforcer reloadedChild = underTest.getBlocking(childPolicyId)
+                .flatMap(Entry::get)
+                .orElseThrow();
+        assertThat(reloadedChild.getPolicy().orElseThrow().contains(initialMergedLabel)).isFalse();
+        assertThat(reloadedChild.getPolicy().orElseThrow().contains(updatedMergedLabel)).isTrue();
+    }
+
+    /**
+     * The child policy is only invalidated via the namespace root policy, which is registered as importer of the
+     * policy it imports. When the root is evicted from the cache (size or expiry based, without
+     * {@code invalidate}), its import mappings must be kept until it is loaded again - otherwise a change of the
+     * policy imported by the root would no longer invalidate the cached child.
+     */
+    @Test
+    public void importedPolicyChangeInvalidatesChildPolicyAfterNamespaceRootPolicyWasEvicted() {
+        final PolicyId childPolicyId = PolicyId.of("org.example.devices", "child-policy");
+        final PolicyId rootPolicyId = PolicyId.of("org.example", "tenant-root");
+        final PolicyId importedPolicyId = PolicyId.of("org.example", "imported-policy");
+        final Label initialImportedLabel = Label.of("IMPORTED_READER");
+        final Label updatedImportedLabel = Label.of("IMPORTED_ADMIN");
+
+        final NamespacePoliciesConfig config = DefaultNamespacePoliciesConfig.of(ConfigFactory.parseString(
+                "ditto.namespace-policies {\n" +
+                "  \"org.example.devices\" = [\"org.example:tenant-root\"]\n" +
+                "}"
+        ));
+
+        final Map<PolicyId, Policy> policies = new ConcurrentHashMap<>();
+        policies.put(importedPolicyId, policyWithLabel(importedPolicyId, 1L, initialImportedLabel));
+        policies.put(rootPolicyId, Policy.newBuilder(rootPolicyId)
+                .setRevision(1L)
+                .setPolicyImport(PolicyImport.newInstance(importedPolicyId, null))
+                .build());
+        policies.put(childPolicyId, Policy.newBuilder(childPolicyId)
+                .setRevision(1L)
+                .build());
+
+        final PolicyEnforcerCache underTest = createCacheWithPolicyEnforcerCacheLoader(policies, config);
+
+        final Label initialMergedLabel = PoliciesModelFactory.newNsImportedLabel(rootPolicyId,
+                PoliciesModelFactory.newImportedLabel(importedPolicyId, initialImportedLabel));
+        final Label updatedMergedLabel = PoliciesModelFactory.newNsImportedLabel(rootPolicyId,
+                PoliciesModelFactory.newImportedLabel(importedPolicyId, updatedImportedLabel));
+
+        // loading the child loads and caches the namespace root policy, which registers it as importer
+        final PolicyEnforcer initialChild = underTest.getBlocking(childPolicyId)
+                .flatMap(Entry::get)
+                .orElseThrow();
+        assertThat(initialChild.getPolicy().orElseThrow().contains(initialMergedLabel)).isTrue();
+        assertThat(underTest.asMap()).containsKeys(childPolicyId, rootPolicyId);
+        assertThat(underTest.getImportingPolicyIds(importedPolicyId))
+                .containsExactly(rootPolicyId);
+
+        // When: the root is evicted from the underlying cache - not via invalidate(), like a size or expiry
+        // based eviction - while the child stays cached
+        underTest.asMap().remove(rootPolicyId);
+        assertThat(underTest.asMap()).containsKey(childPolicyId).doesNotContainKey(rootPolicyId);
+
+        // and the policy imported by the root changes
+        policies.put(importedPolicyId, policyWithLabel(importedPolicyId, 2L, updatedImportedLabel));
+        assertThat(underTest.invalidate(importedPolicyId)).isTrue();
+
+        // Then: the child was invalidated via the evicted root's namespace dependents and reflects the change
+        assertThat(underTest.asMap()).doesNotContainKey(childPolicyId);
         final PolicyEnforcer reloadedChild = underTest.getBlocking(childPolicyId)
                 .flatMap(Entry::get)
                 .orElseThrow();
