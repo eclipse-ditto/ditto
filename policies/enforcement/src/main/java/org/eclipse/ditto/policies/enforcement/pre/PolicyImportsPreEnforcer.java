@@ -85,6 +85,7 @@ public class PolicyImportsPreEnforcer implements PreEnforcer {
             DittoLoggerFactory.getThreadSafeLogger(PolicyImportsPreEnforcer.class);
     private static final String POLICY_RESOURCE = "policy";
     private static final String ENTRIES_PREFIX = "/entries/";
+    private static final ResourceKey ENTRIES_RESOURCE_KEY = ResourceKey.newInstance(POLICY_RESOURCE, "/entries");
     private final PolicyEnforcerProvider policyEnforcerProvider;
 
     /**
@@ -197,8 +198,14 @@ public class PolicyImportsPreEnforcer implements PreEnforcer {
         final Set<ResourceKey> resourceKeys = getImportedResourceKeys(importedPolicy, policyImport);
         final AuthorizationContext authorizationContext = dittoHeaders.getAuthorizationContext();
         // the authorized subject must have READ access on the given entries of the imported policy
-        final boolean hasAccess =
-                enforcer.hasUnrestrictedPermissions(resourceKeys, authorizationContext, Permission.READ);
+        final boolean hasAccess;
+        if (resourceKeys.isEmpty()) {
+            // nothing is imported (no implicit entries, no explicitly imported labels): still require READ on some
+            // entry, else the import would succeed for any caller and tell that the imported policy exists
+            hasAccess = enforcer.hasPartialPermissions(ENTRIES_RESOURCE_KEY, authorizationContext, Permission.READ);
+        } else {
+            hasAccess = enforcer.hasUnrestrictedPermissions(resourceKeys, authorizationContext, Permission.READ);
+        }
         if (LOG.isDebugEnabled()) {
             LOG.withCorrelationId(command)
                     .debug("Enforcement result for command <{}> and policy import {}: {}.", command, policyImport,
