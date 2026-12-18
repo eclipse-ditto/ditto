@@ -192,6 +192,14 @@ JSON object may be read, the request is answered with the "not accessible" error
 [policy documentation](basic-policy.html#which-resources-can-be-controlled) describes how permissions apply to
 arrays.
 
+{% include warning.html content="**Limitation of the fix in 3.8.17:** with the memory-optimized policy evaluator,
+    used when `DITTO_DEVOPS_FEATURE_POLICY_ENFORCEMENT_USE_THROUGHPUT_OPTIMIZED_EVALUATOR_ENABLED` is set to `false`
+    (Helm `global.featureFlags.policyEnforcementUseThroughputOptimizedEvaluatorEnabled: false`), the fields of JSON
+    objects in arrays on which `READ` is revoked or not granted are still returned — also when retrieving the whole
+    Thing. The default, throughput-optimized evaluator is fixed. The memory-optimized evaluator of the 3.8 line
+    differs too much to backport its fix, which is part of [3.9.12](release_notes_3912.html). If you use it, switch
+    back to the default evaluator (remove the setting or set it to `true` on all Ditto services) or upgrade to 3.9.12." %}
+
 If you cannot upgrade immediately, review Policies for `READ` revocations or grants on fields of JSON objects inside
 arrays and for `READ` grants below values which are not JSON objects, and move fields which must not be readable out
 of arrays.
@@ -262,7 +270,8 @@ behavior for requesters who may read Things and Policies only partially:
   ([CVE-2026-152786](#security-fix-for-cve-2026-152786--retrieving-a-part-of-a-thing-returns-values-the-requester-may-not-read)):
   a requester who may read only parts of a value which is not a JSON object gets the "not accessible" error (`404`)
   instead of the value, or an array containing only the fields of its JSON objects it may read. Fields named
-  `thingId` inside parts of a Thing are only returned if the requester may read them.
+  `thingId` inside parts of a Thing are only returned if the requester may read them. This does not apply to the
+  memory-optimized policy evaluator, see the limitation described for the fix.
 * **Sorted search**
   ([CVE-2026-152212](#security-fix-for-cve-2026-152212--search-sorting-and-paging-cursor-disclose-unreadable-field-values)):
   sorting by a field leaves out the Things on which the requester may not read that field, and Things whose value of
