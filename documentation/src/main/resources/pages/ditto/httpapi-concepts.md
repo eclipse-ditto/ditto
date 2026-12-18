@@ -246,6 +246,15 @@ For example, we can request<br/>`GET .../things/{thingId}/features/lamp/properti
 true
 ```
 
+The response contains the requested value as it would be part of the full `Thing` you may read according to the
+[Policy](basic-policy.html): if you may read only some fields of a JSON object, the response contains only those
+fields. This also applies to JSON objects in an array: the response contains the array with only the fields of its
+objects you may read. A string, number, boolean or `null` value cannot be returned partially: it is returned only if
+you may read it completely, i.e. if `READ` is granted on its path or above it. A `READ` permission granted only on
+paths *below* such a value (e.g. on `thing:/features/lamp/properties/on/x`) or on an array element (e.g. on
+`thing:/attributes/tags/0`) does not allow reading it. If you may read nothing of a requested value which is not a JSON
+object, the request is answered with status `404`, as for a value you may not read at all.
+
 ### With field selector
 
 A further mechanism in the API for partial requests is using a so-called field selector. This is useful when the JSON
