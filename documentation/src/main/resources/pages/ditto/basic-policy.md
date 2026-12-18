@@ -577,7 +577,9 @@ An entry can also reference multiple entries, including local entries within the
 
 A subject creating or modifying a policy with policy imports must have the following permissions:
  * permission on the _importing policy_ to `WRITE` the modified policy import or policy imports
- * permission on the _imported policy_ to `READ` entries that are implicitly or explicitly referenced in the policy imports
+ * permission on the _imported policy_ to `READ` entries that are implicitly or explicitly referenced in the policy imports;
+   if an import references no entries at all (the imported policy has no `implicit` entries and the import names no
+   entries), `READ` permission on at least one entry of the imported policy is required
 
 The entries of the importing policy and the entries of the imported policy are merged at runtime and evaluated as if the entries were defined in one single policy. The same rules for the evaluation of grant/revoke permissions apply to imported entries in the same way as for entries defined in the importing policy itself. This also means that changes to an imported policy are reflected in all policies that import it. For direct access to the entities protected by a policy (things, policies, ...) via e.g. HTTP this happens instantaneously. When searching things it may take some time to sync the changes as the search index is [eventually consistent](basic-search.html#consistency). This is particularly the case if the changed policy is imported by a large number of other policies.
 

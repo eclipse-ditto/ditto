@@ -25,7 +25,6 @@ import java.util.stream.StreamSupport;
 
 import org.apache.pekko.actor.ActorSystem;
 import org.eclipse.ditto.base.model.auth.AuthorizationContext;
-import org.eclipse.ditto.base.model.exceptions.DittoRuntimeException;
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
 import org.eclipse.ditto.base.model.signals.Signal;
 import org.eclipse.ditto.internal.utils.pekko.logging.DittoLoggerFactory;
@@ -51,6 +50,7 @@ import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicy;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyEntries;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyEntry;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyImport;
+import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyImportEntries;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyImports;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyEntryReferences;
 import org.eclipse.ditto.policies.model.signals.commands.modify.PolicyModifyCommand;
@@ -60,8 +60,10 @@ import com.typesafe.config.Config;
 /**
  * Pre-Enforcer for authorizing modifications to policy imports and entry references.
  * <p>
- * Performs three checks for each import reference: the referenced entry exists, its
- * {@code importable} type is not {@code NEVER}, and the caller has READ access on it. These checks
+ * Performs three checks for each import reference: the caller has READ access on the referenced entry, the
+ * entry exists and its {@code importable} type is not {@code NEVER}. The READ check comes first, and a caller
+ * without READ gets the same error as for a missing policy, so that the errors do not disclose which policies and
+ * entries exist. These checks
  * load the referenced policy via {@link PolicyEnforcerProvider} and are not cache-dependent in
  * behavior — a cache miss only adds latency, not a different outcome.
  * <p>
@@ -83,6 +85,7 @@ public class PolicyImportsPreEnforcer implements PreEnforcer {
             DittoLoggerFactory.getThreadSafeLogger(PolicyImportsPreEnforcer.class);
     private static final String POLICY_RESOURCE = "policy";
     private static final String ENTRIES_PREFIX = "/entries/";
+    private static final ResourceKey ENTRIES_RESOURCE_KEY = ResourceKey.newInstance(POLICY_RESOURCE, "/entries");
     private final PolicyEnforcerProvider policyEnforcerProvider;
 
     /**
@@ -117,6 +120,12 @@ public class PolicyImportsPreEnforcer implements PreEnforcer {
             return doApply(modifyPolicyImports.getPolicyImports().stream(), modifyPolicyImports);
         } else if (signal instanceof ModifyPolicyImport modifyPolicyImport) {
             return doApply(Stream.of(modifyPolicyImport.getPolicyImport()), modifyPolicyImport);
+        } else if (signal instanceof ModifyPolicyImportEntries modifyPolicyImportEntries) {
+            // same check as for ModifyPolicyImport: the explicitly imported entries are part of the command
+            final PolicyImport policyImport = PoliciesModelFactory.newPolicyImport(
+                    modifyPolicyImportEntries.getImportedPolicyId(),
+                    PoliciesModelFactory.newEffectedImportedLabels(modifyPolicyImportEntries.getImportedLabels()));
+            return doApply(Stream.of(policyImport), modifyPolicyImportEntries);
         } else if (signal instanceof ModifyPolicyEntryReferences modifyReferences) {
             return validateReferencesModification(modifyReferences);
         } else if (signal instanceof ModifyPolicyEntry modifyPolicyEntry) {
@@ -182,19 +191,29 @@ public class PolicyImportsPreEnforcer implements PreEnforcer {
     private boolean authorize(final PolicyModifyCommand<?> command, final PolicyEnforcer policyEnforcer,
             final PolicyImport policyImport) {
         final Enforcer enforcer = policyEnforcer.getEnforcer();
-        final Policy importedPolicy = policyEnforcer.getPolicy().orElseThrow(policyNotAccessible(command.getEntityId(), command.getDittoHeaders()));
+        final PolicyId importedPolicyId = policyImport.getImportedPolicyId();
+        final DittoHeaders dittoHeaders = command.getDittoHeaders();
+        final Policy importedPolicy =
+                policyEnforcer.getPolicy().orElseThrow(policyNotAccessible(importedPolicyId, dittoHeaders));
         final Set<ResourceKey> resourceKeys = getImportedResourceKeys(importedPolicy, policyImport);
-        final AuthorizationContext authorizationContext = command.getDittoHeaders().getAuthorizationContext();
+        final AuthorizationContext authorizationContext = dittoHeaders.getAuthorizationContext();
         // the authorized subject must have READ access on the given entries of the imported policy
-        final boolean hasAccess =
-                enforcer.hasUnrestrictedPermissions(resourceKeys, authorizationContext, Permission.READ);
+        final boolean hasAccess;
+        if (resourceKeys.isEmpty()) {
+            // nothing is imported (no implicit entries, no explicitly imported labels): still require READ on some
+            // entry, else the import would succeed for any caller and tell that the imported policy exists
+            hasAccess = enforcer.hasPartialPermissions(ENTRIES_RESOURCE_KEY, authorizationContext, Permission.READ);
+        } else {
+            hasAccess = enforcer.hasUnrestrictedPermissions(resourceKeys, authorizationContext, Permission.READ);
+        }
         if (LOG.isDebugEnabled()) {
             LOG.withCorrelationId(command)
                     .debug("Enforcement result for command <{}> and policy import {}: {}.", command, policyImport,
                             hasAccess ? "authorized" : "not authorized");
         }
         if (!hasAccess) {
-            throw errorForPolicyModifyCommand(policyImport);
+            // same error as for a missing imported policy, so that the error does not tell whether it exists
+            throw policyNotAccessible(importedPolicyId, dittoHeaders).get();
         }
 
         return true;
@@ -277,8 +296,8 @@ public class PolicyImportsPreEnforcer implements PreEnforcer {
     }
 
     /**
-     * Validates a single import reference: loads the referenced policy, verifies entry existence,
-     * importable type, and READ access on the referenced entry. {@code allowedAdditions} is
+     * Validates a single import reference: loads the referenced policy, verifies READ access on the referenced
+     * entry, entry existence and importable type. {@code allowedAdditions} is
      * intentionally NOT checked here — it is enforced at resolution time as a runtime filter on
      * own additions, not as a write-time policy contract. See {@link PolicyImporter#resolveReferences}.
      */
@@ -293,9 +312,19 @@ public class PolicyImportsPreEnforcer implements PreEnforcer {
                 .thenApply(importedEnforcer -> {
                     final Policy importedPolicy = importedEnforcer.getPolicy()
                             .orElseThrow(policyNotAccessible(referencedPolicyId, dittoHeaders));
+                    // READ is checked first, and a requester without READ on the referenced entry gets the same
+                    // error as for a missing policy: otherwise the errors would tell which policies and entries
+                    // exist and which entries are not importable.
+                    final ResourceKey resourceKey = ResourceKey.newInstance(
+                            POLICY_RESOURCE, ENTRIES_PREFIX + referencedEntryLabel);
+                    final AuthorizationContext authCtx = dittoHeaders.getAuthorizationContext();
+                    if (!importedEnforcer.getEnforcer().hasUnrestrictedPermissions(
+                            Set.of(resourceKey), authCtx, Permission.READ)) {
+                        throw policyNotAccessible(referencedPolicyId, dittoHeaders).get();
+                    }
                     final Optional<PolicyEntry> entryOpt =
                             importedPolicy.getEntryFor(referencedEntryLabel);
-                    if (!entryOpt.isPresent()) {
+                    if (entryOpt.isEmpty()) {
                         throw PolicyImportInvalidException.newBuilder()
                                 .message("A reference targets entry '" +
                                         referencedEntryLabel + "' of policy '" +
@@ -313,26 +342,14 @@ public class PolicyImportsPreEnforcer implements PreEnforcer {
                                 .dittoHeaders(dittoHeaders)
                                 .build();
                     }
-                    final ResourceKey resourceKey = ResourceKey.newInstance(
-                            POLICY_RESOURCE, ENTRIES_PREFIX + referencedEntryLabel);
-                    final AuthorizationContext authCtx = dittoHeaders.getAuthorizationContext();
-                    if (!importedEnforcer.getEnforcer().hasUnrestrictedPermissions(
-                            Set.of(resourceKey), authCtx, Permission.READ)) {
-                        throw PolicyNotAccessibleException.newBuilder(referencedPolicyId)
-                                .description("Insufficient permissions to reference entry '" +
-                                        referencedEntryLabel + "' of policy '" +
-                                        referencedPolicyId + "'.")
-                                .dittoHeaders(dittoHeaders)
-                                .build();
-                    }
                     return true;
                 });
     }
 
     /**
      * Validates a {@link ModifyPolicyEntryReferences} command. For each import reference, verifies
-     * that the referenced entry exists, is importable (importable != NEVER), and that the caller
-     * has READ access on it. The check that import refs target a policy declared in the importing
+     * that the caller has READ access on the referenced entry, that it exists and that it is importable
+     * (importable != NEVER). The check that import refs target a policy declared in the importing
      * policy's imports is performed by the persistence-actor strategy against authoritative state
      * (avoids cache-dependent behavior in the pre-enforcer). Local references are not validated
      * here — the strategy handles entry existence.
@@ -354,12 +371,5 @@ public class PolicyImportsPreEnforcer implements PreEnforcer {
                 .reduce(CompletableFuture.completedFuture(true),
                         (s1, s2) -> s1.thenCombine(s2, (b1, b2) -> b1 && b2))
                 .thenApply(ignored -> command);
-    }
-
-    private static DittoRuntimeException errorForPolicyModifyCommand(final PolicyImport policyImport) {
-        return PolicyNotAccessibleException.newBuilder(policyImport.getImportedPolicyId())
-                .description("Check if the ID of the imported Policy was correct and you " +
-                        "have sufficient permissions on all imported policy entries.")
-                .build();
     }
 }
