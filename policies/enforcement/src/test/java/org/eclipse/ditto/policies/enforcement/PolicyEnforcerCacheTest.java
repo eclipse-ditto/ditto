@@ -39,6 +39,11 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 
+import javax.annotation.Nullable;
+
+import org.eclipse.ditto.base.model.auth.AuthorizationContext;
+import org.eclipse.ditto.base.model.auth.AuthorizationSubject;
+import org.eclipse.ditto.base.model.auth.DittoAuthorizationContextType;
 import org.eclipse.ditto.internal.utils.cache.config.DefaultCacheConfig;
 import org.eclipse.ditto.internal.utils.cache.entry.Entry;
 import org.eclipse.ditto.policies.enforcement.config.DefaultNamespacePoliciesConfig;
@@ -50,6 +55,7 @@ import org.eclipse.ditto.policies.model.ImportableType;
 import org.eclipse.ditto.policies.model.Label;
 import org.eclipse.ditto.policies.model.Permissions;
 import org.eclipse.ditto.policies.model.PoliciesModelFactory;
+import org.eclipse.ditto.policies.model.PoliciesResourceType;
 import org.eclipse.ditto.policies.model.Policy;
 import org.eclipse.ditto.policies.model.PolicyEntry;
 import org.eclipse.ditto.policies.model.PolicyId;
@@ -72,6 +78,7 @@ import com.typesafe.config.ConfigFactory;
 
 import org.apache.pekko.actor.ActorSystem;
 import org.apache.pekko.testkit.javadsl.TestKit;
+import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.json.JsonPointer;
 import scala.concurrent.ExecutionContextExecutor;
 
@@ -222,6 +229,144 @@ public final class PolicyEnforcerCacheTest {
             // Unrelated policy is still cached
             verifyLoadedFromCache(unrelatedPolicy, underTest, cacheLoader);
         }};
+    }
+
+    /**
+     * The chain from the documentation of {@code transitiveImports} ("Deeper nesting"): A imports B with
+     * {@code transitiveImports: [C]}, B imports C with {@code transitiveImports: [D]}, C imports D (the template).
+     * A is only registered as importer of B and C by its own import declarations, a change of D must nevertheless
+     * invalidate A.
+     */
+    @Test
+    public void fourLevelTransitiveImportChainChangeOfTemplateInvalidatesFirstPolicy() {
+        final String namespace = "org.example.chain";
+        final PolicyId templateId = PolicyId.of(namespace, "d");
+        final PolicyId thirdId = PolicyId.of(namespace, "c");
+        final PolicyId secondId = PolicyId.of(namespace, "b");
+        final PolicyId firstId = PolicyId.of(namespace, "a");
+        final PolicyId firstWithoutTransitiveId = PolicyId.of(namespace, "a-without-transitive-imports");
+        final AuthorizationContext bob = AuthorizationContext.newInstance(DittoAuthorizationContextType.UNSPECIFIED,
+                AuthorizationSubject.newInstance("pre:bob"));
+        final ResourceKey thingRoot = PoliciesResourceType.thingResource(JsonPointer.empty());
+
+        final Map<PolicyId, Policy> policies = new ConcurrentHashMap<>();
+        policies.put(templateId, templatePolicy(templateId, 1L, "pre:bob"));
+        policies.put(thirdId, referencingPolicy(thirdId, templateId, null));
+        policies.put(secondId, referencingPolicy(secondId, thirdId, templateId));
+        policies.put(firstId, referencingPolicy(firstId, secondId, thirdId));
+        policies.put(firstWithoutTransitiveId, referencingPolicy(firstWithoutTransitiveId, secondId, null));
+
+        final PolicyEnforcerCache underTest = createCacheWithPolicyEnforcerCacheLoader(policies);
+
+        for (final PolicyId policyId : List.of(templateId, thirdId, secondId, firstId, firstWithoutTransitiveId)) {
+            assertThat(underTest.getBlocking(policyId).flatMap(Entry::get)).isPresent();
+        }
+        assertThat(underTest.getBlocking(firstId).flatMap(Entry::get).orElseThrow()
+                .getEnforcer().hasUnrestrictedPermissions(thingRoot, bob, "READ"))
+                .as("bob may READ via the four-level chain")
+                .isTrue();
+
+        // When: bob is removed from the template D
+        policies.put(templateId, templatePolicy(templateId, 2L, "pre:carol"));
+        assertThat(underTest.invalidate(templateId)).isTrue();
+
+        // Then: all policies of the chain were invalidated - the policy without transitiveImports does not depend
+        // on D and stays cached
+        assertThat(underTest.asMap()).doesNotContainKeys(templateId, thirdId, secondId, firstId);
+        assertThat(underTest.asMap()).containsKey(firstWithoutTransitiveId);
+        assertThat(underTest.getBlocking(firstId).flatMap(Entry::get).orElseThrow()
+                .getEnforcer().hasUnrestrictedPermissions(thingRoot, bob, "READ"))
+                .as("bob may no longer READ via the four-level chain")
+                .isFalse();
+    }
+
+    @Test
+    public void fourLevelTransitiveImportChainChangeOfTemplateInvalidatesFirstPolicyConditionally() {
+        final String namespace = "org.example.chain";
+        final PolicyId templateId = PolicyId.of(namespace, "d");
+        final PolicyId thirdId = PolicyId.of(namespace, "c");
+        final PolicyId secondId = PolicyId.of(namespace, "b");
+        final PolicyId firstId = PolicyId.of(namespace, "a");
+
+        final Map<PolicyId, Policy> policies = new ConcurrentHashMap<>();
+        policies.put(templateId, templatePolicy(templateId, 1L, "pre:bob"));
+        policies.put(thirdId, referencingPolicy(thirdId, templateId, null));
+        policies.put(secondId, referencingPolicy(secondId, thirdId, templateId));
+        policies.put(firstId, referencingPolicy(firstId, secondId, thirdId));
+
+        final PolicyEnforcerCache underTest = createCacheWithPolicyEnforcerCacheLoader(policies);
+        for (final PolicyId policyId : List.of(templateId, thirdId, secondId, firstId)) {
+            assertThat(underTest.getBlocking(policyId).flatMap(Entry::get)).isPresent();
+        }
+
+        assertThat(underTest.invalidateConditionally(templateId, entry -> true)).isTrue();
+
+        assertThat(underTest.asMap()).doesNotContainKeys(templateId, thirdId, secondId, firstId);
+    }
+
+    private PolicyEnforcerCache createCacheWithPolicyEnforcerCacheLoader(final Map<PolicyId, Policy> policies) {
+        return createCacheWithPolicyEnforcerCacheLoader(policies,
+                DefaultNamespacePoliciesConfig.of(actorSystem.settings().config()));
+    }
+
+    private PolicyEnforcerCache createCacheWithPolicyEnforcerCacheLoader(final Map<PolicyId, Policy> policies,
+            final NamespacePoliciesConfig namespacePoliciesConfig) {
+        final PolicyCacheLoader policyCacheLoader = mock(PolicyCacheLoader.class);
+        when(policyCacheLoader.asyncLoad(any(), any())).thenAnswer(invocation -> {
+            final PolicyId policyId = invocation.getArgument(0);
+            final Policy policy = policies.get(policyId);
+            return CompletableFuture.completedFuture(policy == null
+                    ? Entry.nonexistent()
+                    : Entry.of(policy.getRevision().orElseThrow().toLong(), policy));
+        });
+        final CompletableFuture<org.eclipse.ditto.internal.utils.cache.Cache<PolicyId, Entry<PolicyEnforcer>>>
+                cacheFuture = new CompletableFuture<>();
+        final PolicyEnforcerCache cache = new PolicyEnforcerCache(
+                new PolicyEnforcerCacheLoader(policyCacheLoader, actorSystem, namespacePoliciesConfig, cacheFuture),
+                actorSystem.dispatcher(),
+                DefaultCacheConfig.of(actorSystem.settings().config(), "ditto.policies-enforcer-cache"),
+                namespacePoliciesConfig
+        );
+        cacheFuture.complete(cache);
+        return cache;
+    }
+
+    private static Policy templatePolicy(final PolicyId policyId, final long revision, final String subjectId) {
+        return PoliciesModelFactory.newPolicy(JsonObject.of("""
+                {
+                  "policyId": "%s",
+                  "_revision": %d,
+                  "entries": {
+                    "role": {
+                      "subjects": { "%s": { "type": "test" } },
+                      "resources": { "thing:/": { "grant": ["READ"], "revoke": [] } },
+                      "importable": "implicit"
+                    }
+                  }
+                }
+                """.formatted(policyId, revision, subjectId)));
+    }
+
+    private static Policy referencingPolicy(final PolicyId policyId, final PolicyId importedPolicyId,
+            @Nullable final PolicyId transitivePolicyId) {
+        final String transitiveImports = transitivePolicyId == null
+                ? ""
+                : "\"transitiveImports\": [\"" + transitivePolicyId + "\"]";
+        return PoliciesModelFactory.newPolicy(JsonObject.of("""
+                {
+                  "policyId": "%1$s",
+                  "_revision": 1,
+                  "imports": { "%2$s": { %3$s } },
+                  "entries": {
+                    "role": {
+                      "subjects": {},
+                      "resources": {},
+                      "references": [{ "import": "%2$s", "entry": "role" }],
+                      "importable": "implicit"
+                    }
+                  }
+                }
+                """.formatted(policyId, importedPolicyId, transitiveImports)));
     }
 
     @Test
@@ -606,12 +751,82 @@ public final class PolicyEnforcerCacheTest {
                 .orElseThrow();
         assertThat(initialChild.getPolicy().orElseThrow().contains(initialMergedLabel)).isTrue();
         assertThat(initialChild.getPolicy().orElseThrow().contains(updatedMergedLabel)).isFalse();
+        // the policy imported by the namespace root is resolved for the child, too, but only the root is registered
+        // as its importer - the child is invalidated via the root's namespace dependents
+        assertThat(underTest.getImportingPolicyIds(importedPolicyId))
+                .contains(rootPolicyId)
+                .doesNotContain(childPolicyId);
+        assertThat(underTest.getImportingPolicyIds(rootPolicyId)).doesNotContain(childPolicyId);
 
         policies.put(importedPolicyId, policyWithLabel(importedPolicyId, 2L, updatedImportedLabel));
 
         final boolean invalidated = underTest.invalidate(importedPolicyId);
         assertThat(invalidated).isTrue();
 
+        final PolicyEnforcer reloadedChild = underTest.getBlocking(childPolicyId)
+                .flatMap(Entry::get)
+                .orElseThrow();
+        assertThat(reloadedChild.getPolicy().orElseThrow().contains(initialMergedLabel)).isFalse();
+        assertThat(reloadedChild.getPolicy().orElseThrow().contains(updatedMergedLabel)).isTrue();
+    }
+
+    /**
+     * The child policy is only invalidated via the namespace root policy, which is registered as importer of the
+     * policy it imports. When the root is evicted from the cache (size or expiry based, without
+     * {@code invalidate}), its import mappings must be kept until it is loaded again - otherwise a change of the
+     * policy imported by the root would no longer invalidate the cached child.
+     */
+    @Test
+    public void importedPolicyChangeInvalidatesChildPolicyAfterNamespaceRootPolicyWasEvicted() {
+        final PolicyId childPolicyId = PolicyId.of("org.example.devices", "child-policy");
+        final PolicyId rootPolicyId = PolicyId.of("org.example", "tenant-root");
+        final PolicyId importedPolicyId = PolicyId.of("org.example", "imported-policy");
+        final Label initialImportedLabel = Label.of("IMPORTED_READER");
+        final Label updatedImportedLabel = Label.of("IMPORTED_ADMIN");
+
+        final NamespacePoliciesConfig config = DefaultNamespacePoliciesConfig.of(ConfigFactory.parseString(
+                "ditto.namespace-policies {\n" +
+                "  \"org.example.devices\" = [\"org.example:tenant-root\"]\n" +
+                "}"
+        ));
+
+        final Map<PolicyId, Policy> policies = new ConcurrentHashMap<>();
+        policies.put(importedPolicyId, policyWithLabel(importedPolicyId, 1L, initialImportedLabel));
+        policies.put(rootPolicyId, Policy.newBuilder(rootPolicyId)
+                .setRevision(1L)
+                .setPolicyImport(PolicyImport.newInstance(importedPolicyId, null))
+                .build());
+        policies.put(childPolicyId, Policy.newBuilder(childPolicyId)
+                .setRevision(1L)
+                .build());
+
+        final PolicyEnforcerCache underTest = createCacheWithPolicyEnforcerCacheLoader(policies, config);
+
+        final Label initialMergedLabel = PoliciesModelFactory.newNsImportedLabel(rootPolicyId,
+                PoliciesModelFactory.newImportedLabel(importedPolicyId, initialImportedLabel));
+        final Label updatedMergedLabel = PoliciesModelFactory.newNsImportedLabel(rootPolicyId,
+                PoliciesModelFactory.newImportedLabel(importedPolicyId, updatedImportedLabel));
+
+        // loading the child loads and caches the namespace root policy, which registers it as importer
+        final PolicyEnforcer initialChild = underTest.getBlocking(childPolicyId)
+                .flatMap(Entry::get)
+                .orElseThrow();
+        assertThat(initialChild.getPolicy().orElseThrow().contains(initialMergedLabel)).isTrue();
+        assertThat(underTest.asMap()).containsKeys(childPolicyId, rootPolicyId);
+        assertThat(underTest.getImportingPolicyIds(importedPolicyId))
+                .containsExactly(rootPolicyId);
+
+        // When: the root is evicted from the underlying cache - not via invalidate(), like a size or expiry
+        // based eviction - while the child stays cached
+        underTest.asMap().remove(rootPolicyId);
+        assertThat(underTest.asMap()).containsKey(childPolicyId).doesNotContainKey(rootPolicyId);
+
+        // and the policy imported by the root changes
+        policies.put(importedPolicyId, policyWithLabel(importedPolicyId, 2L, updatedImportedLabel));
+        assertThat(underTest.invalidate(importedPolicyId)).isTrue();
+
+        // Then: the child was invalidated via the evicted root's namespace dependents and reflects the change
+        assertThat(underTest.asMap()).doesNotContainKey(childPolicyId);
         final PolicyEnforcer reloadedChild = underTest.getBlocking(childPolicyId)
                 .flatMap(Entry::get)
                 .orElseThrow();
