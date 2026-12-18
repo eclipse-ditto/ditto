@@ -3,18 +3,19 @@ title: Release notes 3.9.12
 tags: [release_notes]
 published: true
 keywords: release notes, announcements, changelog
-summary: "Version 3.9.12 of Eclipse Ditto, released on 17.12.2026"
+summary: "Version 3.9.12 of Eclipse Ditto, released on 18.12.2026"
 permalink: release_notes_3912.html
 ---
 
 This is a **security bugfix release**, no new features since [3.9.11](release_notes_3911.html) were added.
-It fixes five security vulnerabilities — among them a takeover of Things by any authenticated user and a stored
-cross-site scripting vulnerability in the Explorer UI — reduces the CPU usage of connections and contains a few
-bugfixes.
+It fixes eight security vulnerabilities — among them a takeover of Things by any authenticated user, a stored
+cross-site scripting vulnerability in the Explorer UI and the disclosure of local files of the connectivity service
+through JavaScript payload mapping — no longer forwards credential and proxy request headers with commands, reduces the
+CPU usage of connections and contains a few bugfixes.
 
 {% include note.html content="**We recommend all users to update to this release.** See the *Security fixes* section
 below for the exact preconditions and for workarounds if you cannot upgrade immediately, and the *Migration notes* for
-the behavior changes of the fixes. All five vulnerabilities also affect the 3.8 line and are fixed in
+the behavior changes of the fixes. Seven of the eight vulnerabilities also affect the 3.8 line and are fixed in
 [3.8.17](release_notes_3817.html)." %}
 
 ## Changelog
@@ -29,13 +30,16 @@ The vulnerabilities were reported and fixed privately, and are disclosed through
 merged from private forks, there are no public pull requests for them; the advisories are linked instead and carry
 the full details, including the affected code, proofs of concept and the available workarounds.
 
-| Severity | CVE                                                                                                                          | Affected component | Fixed in 3.9.12 |
-|----------|------------------------------------------------------------------------------------------------------------------------------|--------------------|-----------------|
-| **High** | [CVE-2026-151683](#security-fix-for-cve-2026-151683--takeover-of-a-thing-through-a-rejected-create-command)                  | things             | yes             |
-| **High** | [CVE-2026-151685](#security-fix-for-cve-2026-151685--stored-cross-site-scripting-in-the-explorer-ui)                         | Explorer UI        | yes             |
-| **High** | [CVE-2026-152212](#security-fix-for-cve-2026-152212--search-sorting-and-paging-cursor-disclose-unreadable-field-values)      | things-search      | yes             |
-| **High** | [CVE-2026-152786](#security-fix-for-cve-2026-152786--retrieving-a-part-of-a-thing-returns-values-the-requester-may-not-read) | things             | yes             |
-| **Low**  | [CVE-2026-152757](#security-fix-for-cve-2026-152757--entity-tags-and-conditional-requests-disclose-unreadable-field-values)  | things             | yes             |
+| Severity | CVE                                                                                                                                         | Affected component | Fixed in 3.9.12 |
+|----------|---------------------------------------------------------------------------------------------------------------------------------------------|--------------------|-----------------|
+| **High** | [CVE-2026-151683](#security-fix-for-cve-2026-151683--takeover-of-a-thing-through-a-rejected-create-command)                                 | things             | yes             |
+| **High** | [CVE-2026-151685](#security-fix-for-cve-2026-151685--stored-cross-site-scripting-in-the-explorer-ui)                                        | Explorer UI        | yes             |
+| **High** | [CVE-2026-155500](#security-fix-for-cve-2026-155500--javascript-payload-mapping-reads-files-and-fetches-urls)                               | connectivity       | yes             |
+| **High** | [CVE-2026-152212](#security-fix-for-cve-2026-152212--search-sorting-and-paging-cursor-disclose-unreadable-field-values)                     | things-search      | yes             |
+| **High** | [CVE-2026-152786](#security-fix-for-cve-2026-152786--retrieved-parts-of-a-thing-and-thing-events-contain-values-the-requester-may-not-read) | things             | yes             |
+| **High** | [CVE-2026-155502](#security-fix-for-cve-2026-155502--history-stream-policy-import-entries-and-entry-references-bypass-read-checks)          | things, policies   | yes             |
+| **Low**  | [CVE-2026-152757](#security-fix-for-cve-2026-152757--entity-tags-and-conditional-requests-disclose-unreadable-values)                       | things, policies   | yes             |
+| **Low**  | [CVE-2026-155137](#security-fix-for-cve-2026-155137--policy-changes-do-not-reach-things-using-a-long-transitiveimports-chain)               | things, policies   | yes             |
 
 #### Security fix for CVE-2026-151683 — Takeover of a Thing through a rejected "create" command
 
@@ -108,6 +112,36 @@ If you cannot upgrade immediately, serve the Explorer UI with a Content-Security
 scripts, e.g. `script-src 'self' https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'self'`, or disable the
 Explorer UI where it isn't needed (Helm `dittoui.enabled: false`).
 
+#### Security fix for CVE-2026-155500 — JavaScript payload mapping reads files and fetches URLs
+
+Advisory [GHSA-9vrp-8pg4-7wmm](https://github.com/eclipse-ditto/ditto/security/advisories/GHSA-9vrp-8pg4-7wmm) /
+CVE [CVE-2026-155500](https://nvd.nist.gov/vuln/detail/CVE-2026-155500)
+
+Severity **high** (CVSS 4.0 score 8.2,
+`CVSS:4.0/AV:N/AC:L/AT:N/PR:H/UI:N/VC:H/VI:N/VA:N/SC:H/SI:N/SA:N`).
+
+The [JavaScript payload mapping](connectivity-mapping.html#javascript-mapping-engine) offers a CommonJS `require()`
+which is restricted to the libraries bundled with Ditto and the configured `commonJsModulePath`. The underlying Rhino
+engine loaded a module **before** it checked that restriction: a mapping script calling `require()` with a `file:` or
+`http:` URL, an absolute path or `..` segments made the connectivity service read local files or send HTTP requests to
+internal services, and the resulting error — returned e.g. when testing a connection — contained the first line of
+the content ([CWE-73](https://cwe.mitre.org/data/definitions/73.html),
+[CWE-918](https://cwe.mitre.org/data/definitions/918.html),
+[CWE-209](https://cwe.mitre.org/data/definitions/209.html)). Files without line breaks, such as
+`/proc/self/environ`, were returned completely — including the environment of the connectivity service, which may
+contain the MongoDB credentials and the key which encrypts connection credentials at rest.
+
+The precondition is the permission to create, modify or test connections (DevOps credentials by default). On the 3.9
+line, all versions 3.9.0 up to and including 3.9.11 are affected (since 2.2.0). Module IDs outside the bundled
+libraries and the `commonJsModulePath` (absolute URLs of any scheme, absolute paths, `..` segments, directories) are
+now treated as not existing before anything is opened, and error messages only contain source lines of the mapping
+script itself.
+
+If you cannot upgrade immediately, restrict who may create, modify or test connections, and review the
+`incomingScript` / `outgoingScript` of existing JavaScript mappings for `require(` calls with absolute URLs or paths.
+If MongoDB credentials or the connection encryption key are passed to the connectivity service as environment
+variables and untrusted users could create or test connections, consider rotating them.
+
 #### Security fix for CVE-2026-152212 — Search sorting and paging cursor disclose unreadable field values
 
 Advisory [GHSA-jq5h-3q3j-82mf](https://github.com/eclipse-ditto/ditto/security/advisories/GHSA-jq5h-3q3j-82mf) /
@@ -134,7 +168,7 @@ was wrong for sorting.
 There is no complete workaround. A reverse proxy can reject HTTP search requests with a `sort` option other than
 `sort(+thingId)` or `sort(-thingId)`; this does not cover the search protocol over WebSocket and connections.
 
-#### Security fix for CVE-2026-152786 — Retrieving a part of a Thing returns values the requester may not read
+#### Security fix for CVE-2026-152786 — Retrieved parts of a Thing and Thing events contain values the requester may not read
 
 Advisory [GHSA-mcj6-qw43-r7w3](https://github.com/eclipse-ditto/ditto/security/advisories/GHSA-mcj6-qw43-r7w3) /
 CVE [CVE-2026-152786](https://nvd.nist.gov/vuln/detail/CVE-2026-152786)
@@ -154,19 +188,62 @@ below it; the response is then filtered to what the requester may read. This fil
 * fields named like the identity and metadata fields of a Thing (`thingId`, `_namespace`, `_revision`, `_modified`,
   `_created`) were returned from **any** retrieved part of a Thing to every requester who may read any part of it.
 
-Retrieving the whole Thing correctly hid all these values. This applies to the HTTP API and the Ditto Protocol, for
-the twin and the live channel.
+Retrieving the whole Thing correctly hid all these values — except with the memory-optimized policy evaluator
+(`DITTO_DEVOPS_FEATURE_POLICY_ENFORCEMENT_USE_THROUGHPUT_OPTIMIZED_EVALUATOR_ENABLED=false`), which returned arrays of
+objects unfiltered there as well. This applies to the HTTP API and the Ditto Protocol, for the twin and the live
+channel. In the same way, **Thing events** delivered to subscribers who may read only parts of a Thing contained the
+fields of JSON objects in arrays on which `READ` is revoked or not granted, and values which are not JSON objects if
+only a path below them may be read (since 3.9.0, when filtering events by partial `READ` was introduced).
 
 On the 3.9 line, all versions 3.9.0 up to and including 3.9.11 are affected (since 0.3.0-M2). A retrieved part of a
 Thing is now returned exactly as it is part of the requester's view of the whole Thing; if nothing of a value which is
-not a JSON object may be read, the request is answered with the "not accessible" error (`404`) of the resource. The
+not a JSON object may be read, the request is answered with the "not accessible" error (`404`) of the resource. Events are
+filtered the same way, and the memory-optimized policy evaluator filters arrays like the default one. The
 [policy documentation](basic-policy.html#which-resources-can-be-controlled) describes how permissions apply to arrays.
 
 If you cannot upgrade immediately, review Policies for `READ` revocations or grants on fields of JSON objects inside
 arrays and for `READ` grants below values which are not JSON objects, and move fields which must not be readable out
 of arrays.
 
-#### Security fix for CVE-2026-152757 — Entity tags and conditional requests disclose unreadable field values
+
+
+#### Security fix for CVE-2026-155502 — History stream, policy import entries and entry references bypass READ checks
+
+Advisory [GHSA-g29x-g22f-q87r](https://github.com/eclipse-ditto/ditto/security/advisories/GHSA-g29x-g22f-q87r) /
+CVE [CVE-2026-155502](https://nvd.nist.gov/vuln/detail/CVE-2026-155502)
+
+Severity **high** (CVSS 4.0 score 7.1,
+`CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:L/VA:N/SC:N/SI:N/SA:N`).
+
+Found by the Eclipse Ditto maintainers, three places did not apply the `READ` permission the regular commands require
+([CWE-863](https://cwe.mitre.org/data/definitions/863.html),
+[CWE-862](https://cwe.mitre.org/data/definitions/862.html),
+[CWE-204](https://cwe.mitre.org/data/definitions/204.html)):
+
+* **History stream** (since 3.2.0): [streaming the history](basic-history.html) of a Thing or Policy
+  (`subscribeForPersistedEvents` via WebSocket or connections) only required `READ` on the path chosen by the
+  requester — for Policies only `READ` on any part — but the streamed events were not filtered. A subject that may
+  read only a part of a Thing or Policy received all its values still in the journal, including fields on which
+  `READ` is revoked and former values.
+* **Import entries** (since 3.9.0): `PUT /api/2/policies/{policyId}/imports/{importedPolicyId}/entries` imported
+  `explicit` entries of another Policy without checking `READ` on them.
+* **Entry references** (since 3.9.0): the errors for imports of and references to entries of other Policies told any
+  authenticated subject whether a Policy exists, which entry labels it has and whether an entry is
+  `importable: never`.
+
+On the 3.9 line, all versions 3.9.0 up to and including 3.9.11 are affected. Streaming the history now requires
+unrestricted `READ` on the whole Thing (`thing:/`) or Policy (`policy:/`), independently of the path of the
+subscription. `PUT …/imports/{importedPolicyId}/entries` is authorized like `PUT …/imports/{importedPolicyId}`, `READ`
+on a referenced or imported entry is checked first and a requester without it gets the same `404` as for a missing
+Policy, and an import which imports no entries requires at least partial `READ` on `policy:/entries` of the imported
+Policy.
+
+If you cannot upgrade immediately, do not grant partial `READ` to untrusted subjects on Things and Policies with
+content they must not see, or disable the history API with `DITTO_DEVOPS_FEATURE_HISTORICAL_APIS_ENABLED=false` on all
+Ditto services (this also disables retrieving Things and Policies at a historical revision or timestamp), and mark
+entries which must never be imported as `importable: never`.
+
+#### Security fix for CVE-2026-152757 — Entity tags and conditional requests disclose unreadable values
 
 Advisory [GHSA-wgxh-7f3w-wg72](https://github.com/eclipse-ditto/ditto/security/advisories/GHSA-wgxh-7f3w-wg72) /
 CVE [CVE-2026-152757](https://nvd.nist.gov/vuln/detail/CVE-2026-152757)
@@ -181,20 +258,58 @@ sub-resource only partially, or may write but not read a field, the `ETag` of fi
 outcome of conditional requests and the entity tag in `412` responses depended on values it may not read
 ([CWE-204](https://cwe.mitre.org/data/definitions/204.html),
 [CWE-863](https://cwe.mitre.org/data/definitions/863.html)). By comparing them with hashes of candidate values,
-low-entropy values such as PINs, states or small numbers could be recovered.
+low-entropy values such as PINs, states or small numbers could be recovered. The same applied to the sub-resources of
+Policies (entries, subjects and resources of an entry, imports), whose values are far less practical to guess.
 
 On the 3.9 line, all versions 3.9.0 up to and including 3.9.11 are affected (since 0.8.0). For resources the requester
-may not read completely, the things service no longer returns an `ETag`, ignores `If-Match` / `If-None-Match` with
-entity tags on reads and rejects them with `412` on writes, independently of the current value, and ignores `if-equal`.
+may not read completely, the things and policies services no longer return an `ETag`, ignore `If-Match` /
+`If-None-Match` with entity tags on reads and reject them with `412` on writes, independently of the current value,
+and ignore `if-equal`.
 
 If you cannot upgrade immediately, avoid partial `READ` and `WRITE` without `READ` on sub-resources holding
 low-entropy secrets for untrusted subjects, or remove the `ETag` response header and the conditional request headers
 for Thing sub-resources at a reverse proxy (this does not cover the Ditto Protocol over WebSocket and connections).
 
+#### Security fix for CVE-2026-155137 — Policy changes do not reach Things using a long transitiveImports chain
+
+Advisory [GHSA-f6pv-ffww-85hw](https://github.com/eclipse-ditto/ditto/security/advisories/GHSA-f6pv-ffww-85hw) /
+CVE [CVE-2026-155137](https://nvd.nist.gov/vuln/detail/CVE-2026-155137)
+
+Severity **low** (CVSS 4.0 score 2.3,
+`CVSS:4.0/AV:N/AC:H/AT:P/PR:L/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N`).
+
+With [`transitiveImports`](basic-policy.html#transitive-import-resolution) chains of more than three Policies (e.g. A → B → C → D
+with the template entries in D), the cached enforcer of Policy A was not invalidated when D changed: e.g. a subject
+removed from D kept its access to the Things and the Policy using A until the cache entry expired after
+`expire-after-write` (1 hour by default) ([CWE-613](https://cwe.mitre.org/data/definitions/613.html),
+[CWE-863](https://cwe.mitre.org/data/definitions/863.html)). The search index was not affected.
+
+All versions 3.9.0 up to and including 3.9.11 are affected (`transitiveImports` were introduced in 3.9.0). The cache
+now invalidates the enforcer of a Policy when any Policy loaded while resolving its imports changes, in any depth.
+
+If you cannot upgrade immediately, keep `transitiveImports` chains at three levels or less, or after removing a
+subject from a template at the end of a longer chain, also modify the Policies of the chain or restart the things and
+policies services.
+
 ### Changes
 
 This is a complete list of the
 [merged pull requests](https://github.com/eclipse-ditto/ditto/pulls?q=is%3Apr+milestone%3A3.9.12).
+
+#### Do not forward credential and proxy request headers with commands
+
+Ditto forwards unknown ("custom") HTTP request headers with a command into the events and messages it causes, which
+are delivered to every subscriber allowed to read them. Headers added by browsers and by reverse proxies in front of
+Ditto are such headers too, so e.g. the `cookie` of an authenticating proxy, the pre-authenticated subject
+(`x-ditto-pre-authenticated`), the IP address and user name of the requester (`x-forwarded-for`, `x-real-ip`,
+`x-forwarded-user`) or the access token added by oauth2-proxy (`x-forwarded-access-token`) were forwarded as well.
+
+PR [#2713](https://github.com/eclipse-ditto/ditto/pull/2713) extends the default `ditto.protocol.blocklist` of the
+gateway by credential, pre-authentication, proxy identity, client certificate and client IP headers of common reverse
+proxies, authenticating proxies and CDNs, as well as browser and transport headers like `user-agent` and `host`, which
+so far only the Helm chart blocked. The new section
+[Request headers forwarded with commands](operating-security-hardening.html#request-headers-forwarded-with-commands) of the
+security hardening guide describes what is forwarded to whom and how to extend the list.
 
 #### Parse the partial and revoked access paths headers only once
 
@@ -218,6 +333,24 @@ most once every 10 seconds instead of once per entry.
 
 
 ### Bugfixes
+
+#### Apply the namespaces of policy entries to policy commands
+
+PR [#2714](https://github.com/eclipse-ditto/ditto/pull/2714) fixes the
+[`namespaces`](basic-policy.html#namespaces) of policy entries, which only restricted access to Things.
+Policy commands were evaluated against all entries, so an entry restricted to another namespace — also one imported
+from a Policy in another namespace — granted its `policy:/` permissions on every Policy containing or importing it. Now,
+as for Things, only the entries applying to the namespace of a Policy are considered for its commands and responses,
+for `policy-view=resolved`, for importing and referencing entries of other Policies and for `/checkPermissions` on
+`policy:` resources. A Policy must keep a subject with `WRITE` on `policy:/` from an entry applying to its own
+namespace.
+
+#### Fix `If-Match` / `If-None-Match` for modifying an existing policy import
+
+PR [#2711](https://github.com/eclipse-ditto/ditto/pull/2711) fixes the conditional headers of
+`PUT /api/2/policies/{policyId}/imports/{importedPolicyId}`, which were evaluated against a missing entity tag since
+3.0.0: `If-Match` with the `ETag` of the import, or with `*`, always failed with `412`, and `If-None-Match: *` did not
+prevent overwriting an existing import.
 
 #### Fix the filter and template drop downs of the Explorer UI
 
@@ -248,26 +381,56 @@ documented.
 The Helm chart was updated to version `4.12.0`, bumping the Ditto `appVersion` to `3.9.12`. The security fixes of
 this release need no changes of the chart configuration.
 
+The chart no longer sets the gateway's list of ignored request headers in the default `gateway.systemProps`
+(`-Dditto.protocol.blocklist.0` ... `.18`), as setting the list via system properties replaces the gateway's default
+list, which now contains the credential and proxy headers of [#2713](https://github.com/eclipse-ditto/ditto/pull/2713).
+The entries of the removed list are part of the default list. This also fixes the invalid entry `forwarded=for`, which
+left the `Forwarded` request header unblocked.
+
 
 ## Migration notes
 
 There are no migration steps required for the Ditto data model or APIs. However, the security fixes change the
-behavior for requesters who may read Things only partially, and two bugfixes change existing behavior:
+behavior for requesters who may read Things and Policies only partially, and a few other changes and bugfixes change
+existing behavior:
 
 * **Retrieving parts of Things**
-  ([CVE-2026-152786](#security-fix-for-cve-2026-152786--retrieving-a-part-of-a-thing-returns-values-the-requester-may-not-read)):
+  ([CVE-2026-152786](#security-fix-for-cve-2026-152786--retrieved-parts-of-a-thing-and-thing-events-contain-values-the-requester-may-not-read)):
   a requester who may read only parts of a value which is not a JSON object gets the "not accessible" error (`404`)
-  instead of the value, or an array containing only the fields of its JSON objects it may read. Fields named
-  `thingId`, `_namespace`, `_revision`, `_modified` or `_created` inside parts of a Thing are only returned if the
-  requester may read them.
+  instead of the value, or an array containing only the fields of its JSON objects it may read; events are filtered
+  the same way. Fields named `thingId`, `_namespace`, `_revision`, `_modified` or `_created` inside parts of a Thing
+  are only returned if the requester may read them.
 * **Sorted search**
   ([CVE-2026-152212](#security-fix-for-cve-2026-152212--search-sorting-and-paging-cursor-disclose-unreadable-field-values)):
   sorting by a field leaves out the Things on which the requester may not read that field, and Things whose value of
   a sort field is a JSON object.
 * **Entity tags and conditional requests**
-  ([CVE-2026-152757](#security-fix-for-cve-2026-152757--entity-tags-and-conditional-requests-disclose-unreadable-field-values)):
-  for resources the requester may not read completely, responses contain no `ETag`, `If-Match` / `If-None-Match`
-  with entity tags are ignored on reads and fail with `412` on writes, and `if-equal` is ignored.
+  ([CVE-2026-152757](#security-fix-for-cve-2026-152757--entity-tags-and-conditional-requests-disclose-unreadable-values)):
+  for Thing and Policy resources the requester may not read completely, responses contain no `ETag`, `If-Match` /
+  `If-None-Match` with entity tags are ignored on reads and fail with `412` on writes, and `if-equal` is ignored.
+* **History stream**
+  ([CVE-2026-155502](#security-fix-for-cve-2026-155502--history-stream-policy-import-entries-and-entry-references-bypass-read-checks)):
+  streaming the history of a Thing or Policy requires unrestricted `READ` on the whole Thing (`thing:/`) or Policy
+  (`policy:/`), independently of the path of the subscription.
+* **Importing and referencing entries of other Policies**
+  ([CVE-2026-155502](#security-fix-for-cve-2026-155502--history-stream-policy-import-entries-and-entry-references-bypass-read-checks)):
+  without `READ` on an imported or referenced entry, the request fails with the same `404` as for a missing Policy;
+  `PUT …/imports/{importedPolicyId}/entries` requires `READ` on the entries it imports, and an import which imports no
+  entries requires at least partial `READ` on `policy:/entries` of the imported Policy.
+* **Forwarded request headers**
+  ([PR #2713](https://github.com/eclipse-ditto/ditto/pull/2713)): applications which relied on one of the newly
+  blocked headers being forwarded with commands (e.g. a header mapping of a connection using `x-forwarded-for`) no
+  longer receive them; to pass information about the requester on purpose, use `inject-claims-into-headers` of the
+  OpenID Connect configuration. Deployments not using the Helm chart in addition no longer forward browser and
+  transport headers like `user-agent`, `host` or `accept-language`. Installations setting
+  `-Dditto.protocol.blocklist.<n>` themselves (e.g. in `gateway.systemProps`) replace the default list and should
+  include all its entries.
+* **Namespaces of policy entries**
+  ([PR #2714](https://github.com/eclipse-ditto/ditto/pull/2714)): an entry restricted by `namespaces` no longer grants
+  — and its `revoke`s no longer apply to — `policy:/` permissions on Policies in other namespaces. Creating a Thing
+  which references an existing Policy in another namespace needs `policy:/` `READ` from an entry applying to the
+  namespace of that Policy; as `namespaces` applies to the `thing:/` and `policy:/` permissions of an entry alike, such
+  a `READ` belongs in a separate entry.
 * **Explorer UI toasts**
   ([CVE-2026-151685](#security-fix-for-cve-2026-151685--stored-cross-site-scripting-in-the-explorer-ui)):
   error and info toasts show their texts as plain text; markup is no longer rendered.
