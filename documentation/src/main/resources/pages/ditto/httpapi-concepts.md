@@ -457,6 +457,20 @@ Successful responses include an `ETag` header:
 
 The `skip-minimizing-merge` option for `if-equal` is particularly useful for reducing MongoDB storage and event payload when redundant data is sent frequently.
 
+### Resources you may not read completely
+
+The entity-tag of a sub-resource is calculated from all of its fields. If you may not read a sub-resource completely
+(for example `.../features/{featureId}/properties` with READ on a single property, a property you may only write,
+or `/policies/{policyId}/entries` with READ on a single policy entry), Ditto therefore:
+
+* does not include an `ETag` in the response (also for a `PATCH` of a Thing sub-resource and for a `PUT` of the
+  `entries` of a policy import, whose entity-tag is calculated from the complete policy import),
+* ignores `If-Match` and `If-None-Match` with entity-tags on reads, and rejects them with `412` on writes,
+* ignores `if-equal`, so the default `update` applies (also for requests on the Thing or Policy itself).
+
+The wildcard `*` in `If-Match` and `If-None-Match` is still supported, and the `"rev:<revision>"` entity-tag of
+the Thing or Policy itself is not affected.
+
 Ditto always provides strong entity-tags. See [Conditional Requests](basic-conditional-requests.html) for using the `condition` header with RQL expressions.
 
 ### Exempted fields

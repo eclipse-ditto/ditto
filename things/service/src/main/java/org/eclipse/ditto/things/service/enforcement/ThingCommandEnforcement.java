@@ -27,6 +27,8 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import javax.annotation.Nullable;
+
 import org.apache.pekko.Done;
 import org.apache.pekko.actor.ActorRef;
 import org.apache.pekko.actor.ActorSystem;
@@ -36,7 +38,9 @@ import org.eclipse.ditto.base.model.exceptions.DittoRuntimeException;
 import org.eclipse.ditto.base.model.exceptions.DittoRuntimeExceptionBuilder;
 import org.eclipse.ditto.base.model.headers.DittoHeaderDefinition;
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
+import org.eclipse.ditto.base.model.headers.DittoHeadersBuilder;
 import org.eclipse.ditto.base.model.headers.contenttype.ContentType;
+import org.eclipse.ditto.base.model.headers.entitytag.EntityTagMatchers;
 import org.eclipse.ditto.base.model.signals.FeatureToggle;
 import org.eclipse.ditto.base.model.signals.Signal;
 import org.eclipse.ditto.base.model.signals.commands.Command;
@@ -94,8 +98,10 @@ import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingCondition
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingConditionInvalidException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingDefinitionNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotAccessibleException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingPreconditionFailedException;
 import org.eclipse.ditto.things.model.signals.commands.modify.CreateThing;
 import org.eclipse.ditto.things.model.signals.commands.modify.MergeThing;
+import org.eclipse.ditto.things.model.signals.commands.modify.MergeThingResponse;
 import org.eclipse.ditto.things.model.signals.commands.modify.ThingModifyCommand;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveAttributeResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveAttributesResponse;
@@ -235,8 +241,9 @@ final class ThingCommandEnforcement
             }
         } else {
             try {
-                final var commandWithReadSubjects =
-                        authorizeByPolicyOrThrow(policyEnforcer, command, partialAccessEventsEnabled);
+                final var commandWithReadSubjects = restrictPreconditionHeadersToReadableResource(
+                        authorizeByPolicyOrThrow(policyEnforcer, command, partialAccessEventsEnabled),
+                        policyEnforcer.getEnforcer());
                 if (commandWithReadSubjects instanceof ThingQueryCommand<?> thingQueryCommand) {
                     authorizedCommand = prepareThingCommandBeforeSendingToPersistence(
                             ensureTwinChannel(thingQueryCommand)
@@ -282,8 +289,11 @@ final class ThingCommandEnforcement
 
     @Override
     public boolean shouldFilterCommandResponse(final ThingCommandResponse<?> commandResponse) {
-        return commandResponse instanceof ThingQueryCommandResponse<?> &&
-                !(commandResponse instanceof WotValidationConfigCommandResponse);
+        return (commandResponse instanceof ThingQueryCommandResponse<?> &&
+                !(commandResponse instanceof WotValidationConfigCommandResponse)) ||
+                // the entity tag of a merged sub-resource is computed from all of its fields:
+                (commandResponse instanceof MergeThingResponse &&
+                        commandResponse.getDittoHeaders().getETag().isPresent());
     }
 
     @Override
@@ -302,12 +312,18 @@ final class ThingCommandEnforcement
         } else if (commandResponse instanceof ThingQueryCommandResponse<?> thingQueryCommandResponse) {
             try {
                 final ThingQueryCommandResponse<?> filteredResponse =
-                        buildJsonViewForThingQueryCommandResponse(thingQueryCommandResponse,
+                        removeEntityTagOfNotCompletelyReadableSubResource(
+                                buildJsonViewForThingQueryCommandResponse(thingQueryCommandResponse,
+                                        policyEnforcer.getEnforcer()),
                                 policyEnforcer.getEnforcer());
                 return CompletableFuture.completedFuture(filteredResponse);
             } catch (final RuntimeException e) {
                 throw reportError("Error after building JsonView", e, commandResponse.getDittoHeaders());
             }
+        } else if (commandResponse instanceof MergeThingResponse mergeThingResponse) {
+            return CompletableFuture.completedFuture(
+                    removeEntityTagOfNotCompletelyReadableSubResource(mergeThingResponse,
+                            policyEnforcer.getEnforcer()));
         } else {
             // no filtering required for non ThingQueryCommandResponse:
             return CompletableFuture.completedFuture(commandResponse);
@@ -445,6 +461,107 @@ final class ThingCommandEnforcement
             builder = ThingNotAccessibleException.newBuilder(thingId);
         }
         return builder.dittoHeaders(response.getDittoHeaders()).build();
+    }
+
+    /**
+     * Restricts the precondition headers of an authorized twin command to what the requester may read.
+     * <p>
+     * The things persistence evaluates {@code If-Match}, {@code If-None-Match} and {@code if-equal} against the
+     * complete current value of the addressed resource. The entity tag of a sub-resource is computed from the values
+     * of all its fields, and a failed {@code If-Match} even returns the current entity tag. If the requester may not
+     * read the addressed resource completely (e.g. only some of its fields, or a field it may only write), the
+     * outcome of these headers would reveal values the requester may not read. Therefore, in that case:
+     * </p>
+     * <ul>
+     *     <li>{@code If-Match} and {@code If-None-Match} listing entity tags are removed from query commands (the
+     *     response is the filtered resource, as if the header had not been sent) and rejected with status
+     *     {@code 412} for modify commands, independently of the current value; the wildcard {@code *} only depends
+     *     on the existence of the resource and is kept. The entity tag of a whole thing is based on its revision,
+     *     which reveals no values, so entity tags addressing the whole thing are kept as well;</li>
+     *     <li>{@code if-equal} is removed, so that the default {@code update} applies. This also applies to the
+     *     whole thing, as {@code if-equal} compares the values sent with the current ones, e.g. of a merge patch
+     *     containing only fields the requester may not read.</li>
+     * </ul>
+     *
+     * @param command the authorized command.
+     * @param enforcer the enforcer.
+     * @return the command with the precondition headers the requester may use.
+     * @throws ThingPreconditionFailedException if a modify command lists entity tags in {@code If-Match} or
+     * {@code If-None-Match} for a sub-resource the requester may not read completely.
+     */
+    static ThingCommand<?> restrictPreconditionHeadersToReadableResource(final ThingCommand<?> command,
+            final Enforcer enforcer) {
+
+        final DittoHeaders dittoHeaders = command.getDittoHeaders();
+        final boolean ifMatchListsEntityTags = listsEntityTags(dittoHeaders.getIfMatch().orElse(null));
+        final boolean ifNoneMatchListsEntityTags = listsEntityTags(dittoHeaders.getIfNoneMatch().orElse(null));
+        final boolean hasIfEqual = dittoHeaders.containsKey(DittoHeaderDefinition.IF_EQUAL.getKey());
+        if ((!ifMatchListsEntityTags && !ifNoneMatchListsEntityTags && !hasIfEqual) ||
+                command instanceof CreateThing) {
+            return command;
+        }
+        final JsonPointer resourcePath = command.getResourcePath();
+        if (isCompletelyReadable(resourcePath, dittoHeaders, enforcer)) {
+            return command;
+        }
+        final boolean restrictEntityTags =
+                (ifMatchListsEntityTags || ifNoneMatchListsEntityTags) && !resourcePath.isEmpty();
+        if (restrictEntityTags && command instanceof ThingModifyCommand) {
+            throw ThingPreconditionFailedException.newBuilder()
+                    .message("The precondition headers 'If-Match' and 'If-None-Match' with entity tags are not " +
+                            "supported for a resource you may not read completely.")
+                    .description("Remove the entity tags from the headers, use '*', or ask for READ permission " +
+                            "on the complete resource.")
+                    .dittoHeaders(dittoHeaders)
+                    .build();
+        }
+        if (!restrictEntityTags && !hasIfEqual) {
+            return command;
+        }
+        final DittoHeadersBuilder<?, ?> headersBuilder = dittoHeaders.toBuilder()
+                .removeHeader(DittoHeaderDefinition.IF_EQUAL.getKey());
+        if (restrictEntityTags && ifMatchListsEntityTags) {
+            headersBuilder.removeHeader(DittoHeaderDefinition.IF_MATCH.getKey());
+        }
+        if (restrictEntityTags && ifNoneMatchListsEntityTags) {
+            headersBuilder.removeHeader(DittoHeaderDefinition.IF_NONE_MATCH.getKey());
+        }
+        return command.setDittoHeaders(headersBuilder.build());
+    }
+
+    /**
+     * Removes the entity tag from a response for a sub-resource of a thing which the requester may not read
+     * completely: the entity tag is computed from the values of all fields of the sub-resource (for a merge, of the
+     * merged sub-resource) and would reveal values of fields the requester may not read. The entity tag of a whole
+     * thing is based on its revision and is kept.
+     *
+     * @param response the (filtered) response.
+     * @param enforcer the enforcer.
+     * @return the response without entity tag if the requester may not read its sub-resource completely.
+     */
+    static <T extends ThingCommandResponse<?>> T removeEntityTagOfNotCompletelyReadableSubResource(
+            final T response, final Enforcer enforcer) {
+
+        final DittoHeaders dittoHeaders = response.getDittoHeaders();
+        final JsonPointer resourcePath = response.getResourcePath();
+        if (dittoHeaders.getETag().isEmpty() || resourcePath.isEmpty() ||
+                isCompletelyReadable(resourcePath, dittoHeaders, enforcer)) {
+            return response;
+        }
+        @SuppressWarnings("unchecked") final T responseWithoutEntityTag = (T) response.setDittoHeaders(
+                dittoHeaders.toBuilder().removeHeader(DittoHeaderDefinition.ETAG.getKey()).build());
+        return responseWithoutEntityTag;
+    }
+
+    private static boolean listsEntityTags(@Nullable final EntityTagMatchers entityTagMatchers) {
+        return null != entityTagMatchers && entityTagMatchers.stream().anyMatch(matcher -> !matcher.isAsterisk());
+    }
+
+    private static boolean isCompletelyReadable(final JsonPointer resourcePath, final DittoHeaders dittoHeaders,
+            final Enforcer enforcer) {
+
+        return enforcer.hasUnrestrictedPermissions(PoliciesResourceType.thingResource(resourcePath),
+                dittoHeaders.getAuthorizationContext(), Permission.READ);
     }
 
     /**
