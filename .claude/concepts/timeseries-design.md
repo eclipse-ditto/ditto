@@ -11,6 +11,20 @@
 
 A new Ditto microservice that **automatically captures Thing property changes over time** and provides a **unified query API for historical timeseries data**.
 
+### Phase 1 Scope
+
+The first, incubating implementation covers a subset of this design:
+
+| Area                 | Phase 1                                                                                                    | Deferred                                                                                                   |
+|----------------------|------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------|
+| Ingestion            | Feature properties annotated with `ditto:timeseries` in a feature submodel (§4.1, §4.3)                     | Thing-level ThingModel properties, i.e. attributes                                                         |
+| Single-Thing queries | `GET /api/2/timeseries/things/{thingId}/features/{featureId}/properties/{path}` and `GET /api/2/timeseries/things/{thingId}?paths=<p1>,<p2>` | `/attributes`, `/attributes/{path}`, `/features`, `/features/{featureId}`, `/features/{featureId}/properties`, the POST batch endpoints |
+| Cross-Thing queries  | `GET /api/2/timeseries/things?namespaces=<ns>&paths=…&step=…&agg=…`, one namespace per request              | `POST /api/2/timeseries/query`                                                                              |
+| Other channels       | Ditto Protocol via WebSocket and Connectivity for both query kinds                                         |                                                                                                            |
+| Rollout              | Disabled by default: `ditto.devops.feature.timeseries-enabled` / Helm `timeseries.enabled`                |                                                                                                            |
+
+Sections 4 and 7 describe the full design; the deferred parts are not available yet.
+
 ### What It Does
 
 | Capability                    | Description                                                                                         |
@@ -28,8 +42,8 @@ A new Ditto microservice that **automatically captures Thing property changes ov
                           │               Ditto Cluster                     │
                           │                                                 │
    ┌──────────┐           │   ┌──────────┐         ┌─────────────┐         │
-   │  Device  │ property  │   │ Things   │ pub/sub │ Timeseries   │         │
-   │          │─updates──▶│   │ Service  │────────▶│ Service     │         │
+   │  Device  │ property  │   │ Things   │ sharded │ Timeseries   │         │
+   │          │─updates──▶│   │ Service  │──ask───▶│ Service     │         │
    └──────────┘           │   └──────────┘         └──────┬──────┘         │
                           │                               │                 │
    ┌──────────┐           │   ┌──────────┐               │                 │
@@ -49,7 +63,8 @@ A new Ditto microservice that **automatically captures Thing property changes ov
 
 **Data flow:**
 1. Device updates a Thing property → Things service persists the event
-2. If property has `ditto:timeseries` with `ingest: "ALL"` in WoT model → publish to Timeseries service via pub/sub
+2. If the property has a `ditto:timeseries` annotation in the WoT model → the Things service sends an `IngestDataPoints`
+   command to the Timeseries shard region (sharded per Thing) and retries it until acknowledged
 3. Timeseries service writes data point to timeseries database
 4. Clients query historical data via Gateway → Timeseries service → TS database
 
@@ -154,13 +169,13 @@ This uses Ditto's existing MongoDB infrastructure with [Time Series Collections]
 │   │ Policies │◀──────│     Timeseries        │                              │
 │   │ Service  │ fetch │       Service         │                              │
 │   │          │policy │                       │                              │
-│   └──────────┘ for   │ - Subscribes to       │                              │
-│                READ_TS  things.ts-events:    │                              │
+│   └──────────┘ for   │ - TimeseriesIngestActor│                              │
+│                READ_TS  sharded per Thing     │                              │
 │                      │ - Enforces READ_TS    │                              │
 │                      │ - Writes to TS DB     │                              │
 │                      └───────────▲───────────┘                              │
 │                                  │                                          │
-│                                  │ Pub/Sub (things.ts-events: topic)        │
+│                                  │ IngestDataPoints (ask to shard region)   │
 │                                  │                                          │
 │                           ┌──────┴──────┐                                   │
 │                           │   Things    │                                   │
@@ -188,8 +203,9 @@ This uses Ditto's existing MongoDB infrastructure with [Time Series Collections]
 2. Gateway/Connectivity routes to Things service
 3. Things service persists event to MongoDB
 4. Things service checks WoT model for TS-enabled properties
-5. If TS-enabled: publish ThingEvent with resolved tags to "things.ts-events:" topic
-6. Timeseries service receives event, transforms to data point, writes to TS database
+5. If TS-enabled: build data points with resolved tags and ask the Timeseries shard region (`IngestDataPoints`)
+6. TimeseriesIngestActor of the Thing samples, writes them through the adapter and acknowledges; the publisher
+   retries an unacknowledged batch
 ```
 
 #### Query Flow
@@ -207,7 +223,7 @@ This uses Ditto's existing MongoDB infrastructure with [Time Series Collections]
 
 | Service          | Responsibility                                                                 |
 |------------------|--------------------------------------------------------------------------------|
-| **Things**       | Evaluate WoT TS extensions, publish ThingEvents to `things.ts-events:` topic   |
+| **Things**       | Evaluate WoT TS extensions, send `IngestDataPoints` to the Timeseries shards   |
 | **Timeseries**   | Ingest data, execute queries, manage TS adapters, enforce `READ_TS` permission |
 | **Gateway**      | HTTP routes for TS queries, forward to timeseries                              |
 | **Connectivity** | Handle TS query messages, forward to timeseries                                |
@@ -227,21 +243,23 @@ Extend the existing `ditto:` ontology (IRI: `https://ditto.eclipseprojects.io/wo
 
 **`ditto:timeseries` object structure:**
 
-| Key      | Type   | Required | Description                                | Values/Default            |
-|----------|--------|----------|--------------------------------------------|---------------------------|
-| `ingest` | string | Yes      | Controls data ingestion                    | `"ALL"`, `"NONE"`         |
-| `tags`   | object | No       | Tags/dimensions for grouping (see below)   | `{}` (empty object)       |
+| Key         | Type   | Required | Description                                          | Values/Default                    |
+|-------------|--------|----------|------------------------------------------------------|-----------------------------------|
+| `ingest`    | string | Yes      | Controls data ingestion                              | `"ALL"`, `"NONE"`, e.g. `"6h"`    |
+| `retention` | string | No       | How long the points are kept (needs retention tiers) | e.g. `"3650d"`; namespace default |
+| `tags`      | object | No       | Tags/dimensions for grouping (see below)             | `{}` (empty object)               |
 
-**`ingest` enumeration values:**
+**`ingest` values:**
 
-| Value    | Description                                                                    |
-|----------|--------------------------------------------------------------------------------|
-| `"ALL"`  | Ingest all value changes for this property into the timeseries database        |
-| `"NONE"` | Disable timeseries ingestion (useful for temporarily pausing without removing) |
+| Value                 | Description                                                                                          |
+|-----------------------|------------------------------------------------------------------------------------------------------|
+| `"ALL"`               | Ingest all value changes for this property into the timeseries database                              |
+| `"NONE"`              | Disable timeseries ingestion (useful for temporarily pausing without removing)                       |
+| interval, e.g. `"6h"` | Ingest the first value per window of that length (`s`, `m`, `h`, `d`), counted in UTC from the epoch |
 
 > **Future extension**: The `ingest` field may be extended with conditional ingestion options (e.g., ingest only when value exceeds threshold).
 
-**Note on retention and resolution**: These are configured at the **timeseries database level** (e.g., MongoDB collection TTL, granularity), not per-property. This ensures consistency across different TS database backends where these settings are typically collection-wide.
+**Note on retention and resolution**: These are configured at the **timeseries database level** (e.g., MongoDB collection TTL, granularity). A property may request its own `retention` in the annotation; it applies only when `ditto.timeseries.retention-tiers` is set. The service rounds the request up to a tier and passes it to the adapter; an adapter declares support with `TimeseriesAdapter#supportsPropertyRetention()` and proves it with `AbstractPropertyRetentionAdapterIT` from the `timeseries/api` test jar. The MongoDB adapter stores it as a `meta.ret` label with a partial TTL index per tier (see `basic-timeseries.md`, "Retention per property").
 
 **Scope**: These TS declarations can be applied to:
 - **Thing-level properties** (mapped to Ditto attributes)
@@ -272,7 +290,7 @@ To ensure consistency with Ditto search RQL syntax, tag keys follow these rules:
 | Tag Type                 | Key Format               | Example                                                   |
 |--------------------------|--------------------------|-----------------------------------------------------------|
 | **Placeholder-resolved** | Full Thing JSON path     | `"attributes/building"`, `"features/env/properties/type"` |
-| **Static/constant**      | Custom name (restricted) | `"environment"`, `"region"`                               |
+| **Static/constant**      | Any Thing path           | `"environment"`, `"region"`                               |
 
 **Example tag declarations:**
 ```json
@@ -288,41 +306,16 @@ To ensure consistency with Ditto search RQL syntax, tag keys follow these rules:
 }
 ```
 
-**Static tag name restrictions:**
+**Enforced tag rules** (things service: the key in `TagRules` once per model version, the fields in
+`TagExpressionResolver` on every resolution):
 
-Static tag names (constant values) must **NOT** use these reserved prefixes to avoid confusion with Thing structure:
-
-| Reserved Prefix               | Reason                               |
-|-------------------------------|--------------------------------------|
-| `attributes` or `attributes/` | Conflicts with Thing attributes path |
-| `features` or `features/`     | Conflicts with Thing features path   |
-| `definition`                  | Reserved Thing field                 |
-| `policyId`                    | Reserved Thing field                 |
-| `thingId`                     | Reserved Thing field                 |
-| `_` (underscore prefix)       | Reserved for internal use            |
-
-```json
-// ✅ Valid static tags
-"ditto:timeseries": {
-  "ingest": "ALL",
-  "tags": {
-    "environment": "production",
-    "region": "eu-west",
-    "deploymentId": "dep-123"
-  }
-}
-
-// ❌ Invalid static tags (will be rejected)
-"ditto:timeseries": {
-  "ingest": "ALL",
-  "tags": {
-    "attributes": "something",        // Reserved prefix
-    "features/custom": "value",       // Looks like Thing path
-    "thingId": "override",            // Reserved field
-    "_internal": "value"              // Reserved prefix
-  }
-}
-```
+- A tag key must be a valid, non-empty Thing path. Reads require `READ` on that path, including for constants.
+- The resolver checks each actual field lookup against the tag key before reading the value. For example,
+  `"building": "{{ thing-json:attributes/building }}"` is skipped because the paths differ.
+- Quoted arguments such as `fn:default('thing-json:attributes/building')` supply literal text. The unquoted form
+  `fn:default(thing-json:attributes/building)` is unsupported and causes the resolver to omit that tag.
+- Invalid keys and mismatched field lookups increment `timeseries_ingest_tags_skipped`. Invalid keys also produce
+  a warning. The publisher preserves the measurement and its other valid tags.
 
 **Important considerations:**
 - Tags are resolved and stored at **ingestion time** (point-in-time snapshot)
@@ -464,264 +457,33 @@ When a Thing is created/modified with a WoT ThingModel reference (`definition`):
 2. On property changes:
    - Things service checks WoT model for `ditto:timeseries` with `ingest: "ALL"` on changed path
    - If TS-enabled: resolves `tags` placeholders against current Thing JSON
-   - Publishes ThingEvent with resolved tags as extra fields to `things.ts-events:` topic
+   - Sends the data points with their resolved tags as `IngestDataPoints` to the Timeseries shard region
 
 ---
 
-## 5. Pub/Sub Integration
+## 5. Ingestion from the Things service
 
-The Timeseries service receives events via a **dedicated pub/sub topic**. The Things service publishes to this topic based on WoT extension declarations, but remains unaware of the Timeseries service's internal data format.
+The Things service does not publish events for the Timeseries service. `ThingPersistenceActor` hands each persisted
+event with the Thing snapshot to `TimeseriesIngestPublisher` (one per things node), which:
 
-### 5.1 Design Principles
+1. resolves the Thing's WoT model and the annotated leaves of the changed paths (`ResolvedLeafCache`,
+   `WotLeafResolver`), dropping tags that break the tag rules (`TagRules`, section 4.2);
+2. builds one `TimeseriesDataPoint` per annotated leaf, with the measurement time from the annotation's `time` field
+   (missing, invalid, in the future or older than `max-measurement-age` → event time, the Thing's `_modified`; a
+   rejected time is logged at WARN at most once per Thing, property and reason in 10 minutes), the resolved tags and
+   the requested retention;
+3. asks the Timeseries shard region with `IngestDataPoints` (5 s ask timeout) and retries an unacknowledged batch
+   with backoff (`ingest-retry`, capped number of pending retries, `timeseries_ingest_dropped` on give-up).
 
-| Principle                 | Implementation                                                                                   |
-|---------------------------|--------------------------------------------------------------------------------------------------|
-| **Loose coupling**        | Things service publishes standard `ThingEvent` messages, not TS-specific formats                 |
-| **Things owns WoT logic** | Things service evaluates `ditto:timeseries.ingest` and resolves `ditto:timeseries.tags` placeholders |
-| **Timeseries transforms** | Timeseries service transforms received events into its internal data point format                |
-| **Extra fields for tags** | Resolved tag values are included as extra fields in the published event                          |
+On the Timeseries side, `TimeseriesIngestActor` is sharded per Thing. It applies interval sampling (windows it
+remembers, plus a lookup of up to 256 windows per `occupiedRanges` call for unknown ones), resolves retentions to
+tiers, writes through the adapter's `writeBatch(points, retentions)` and replies once the write completed. A batch
+it rejects (invalid data) is acknowledged without being written. Delivery is best-effort with bounded retries: after
+`max-attempts`, or with `max-pending-retries` batches already waiting, a batch is dropped and counted in
+`timeseries_ingest_dropped`; a retry after a lost acknowledgement can store a point twice.
 
-### 5.2 Topic Structure
-
-**Topic**: `things.ts-events:` (similar pattern to `things.events:`)
-
-The Things service publishes `ThingEvent` messages to this topic when the changed path has `ditto:timeseries` with `ingest: "ALL"` in its WoT ThingModel.
-
-### 5.3 Publishing Logic in Things Service
-
-The Things service is responsible for:
-1. Evaluating `ditto:timeseries.ingest` to decide **if** to publish
-2. Resolving `ditto:timeseries.tags` placeholders to determine **extra fields**
-3. Publishing the standard `ThingEvent` with extra fields attached
-
-```java
-/**
- * Publishes ThingEvents to the timeseries topic if the changed path is TS-enabled.
- * Part of Things service - no dependency on Timeseries service.
- */
-public class TimeseriesEventPublisher {
-
-    private static final String TS_TOPIC = "things.ts-events:";
-    private final DistributedPub<ThingEvent<?>> distributedPub;
-
-    /**
-     * Called after a ThingEvent is persisted.
-     * Publishes to TS topic if the changed path has ditto:timeseries with ingest: "ALL".
-     */
-    public void publishIfTimeseriesEnabled(
-            final ThingEvent<?> event,
-            final Thing thing,
-            final ResolvedWotThingModel resolvedModel) {
-
-        // 1. Check if changed path is TS-enabled (lookup in already-cached resolved model)
-        final JsonPointer changedPath = event.getResourcePath();
-        if (!resolvedModel.isTimeseriesIngestEnabled(changedPath)) {
-            return; // This path has no ditto:timeseries or ingest is "NONE"
-        }
-
-        // 2. Resolve extra fields from WoT model (tags, unit)
-        final JsonObject extraFields = resolveExtraFields(
-            thing,
-            resolvedModel.getTimeseriesTags(changedPath),
-            resolvedModel.getUnit(changedPath)         // WoT property "unit"
-        );
-
-        // 3. Publish event with extra fields
-        final ThingEvent<?> enrichedEvent = event.setDittoHeaders(
-            event.getDittoHeaders().toBuilder()
-                .putHeader("ts-extra", extraFields.toString())
-                .build()
-        );
-
-        distributedPub.publish(TS_TOPIC, enrichedEvent);
-    }
-
-    private JsonObject resolveExtraFields(
-            final Thing thing,
-            final Map<String, String> tagDeclarations,
-            @Nullable final String unit) {
-
-        final JsonObjectBuilder builder = JsonObject.newBuilder();
-
-        // Resolve tags
-        final JsonObjectBuilder tagsBuilder = JsonObject.newBuilder();
-        for (Map.Entry<String, String> entry : tagDeclarations.entrySet()) {
-            final String tagKey = entry.getKey();
-            final String tagValue = entry.getValue();
-
-            if (isPlaceholder(tagValue)) {
-                // Resolve "{{ thing-json:attributes/building }}" from Thing
-                final Optional<JsonValue> resolved =
-                    resolvePlaceholder(thing, tagValue);
-                resolved.ifPresent(v -> tagsBuilder.set(tagKey, v));
-            } else {
-                // Static value
-                tagsBuilder.set(tagKey, tagValue);
-            }
-        }
-        builder.set("tags", tagsBuilder.build());
-
-        // Include unit from WoT property (strip semantic prefix if present)
-        if (unit != null) {
-            builder.set("unit", stripSemanticPrefix(unit));
-        }
-
-        return builder.build();
-    }
-
-    /**
-     * Strips semantic prefixes from WoT unit values.
-     * E.g., "om2:kilowatt" -> "kilowatt", "qudt:DEG_C" -> "DEG_C"
-     */
-    private String stripSemanticPrefix(final String unit) {
-        final int colonIndex = unit.indexOf(':');
-        if (colonIndex > 0 && colonIndex < unit.length() - 1) {
-            return unit.substring(colonIndex + 1);
-        }
-        return unit;
-    }
-}
-```
-
-### 5.4 Extra Fields Format
-
-The `ts-extra` header contains resolved WoT TS extension values:
-
-```json
-{
-  "tags": {
-    "attributes/building": "A",
-    "attributes/floor": "2",
-    "sensorType": "environmental"
-  },
-  "unit": "cel"
-}
-```
-
-**Unit extraction from WoT ThingModel**:
-
-The `unit` is automatically extracted from the WoT property's `unit` field. Semantic prefixes are stripped:
-
-| WoT Property `unit`   | Extracted `unit` | Notes                              |
-|-----------------------|------------------|------------------------------------|
-| `"cel"`               | `"cel"`          | No prefix                          |
-| `"om2:kilowatt"`      | `"kilowatt"`     | Prefix `om2:` stripped             |
-| `"qudt:DEG_C"`        | `"DEG_C"`        | Prefix `qudt:` stripped            |
-| `"schema:Celsius"`    | `"Celsius"`      | Prefix `schema:` stripped          |
-| *(not specified)*     | `null`           | Unit not included in extra fields  |
-
-The unit is stored with each data point, enabling proper display and unit conversion in queries.
-
-**Tag resolution example**:
-
-| WoT Declaration                          | Thing State                       | Resolved Value |
-|------------------------------------------|-----------------------------------|----------------|
-| `"{{ thing-json:attributes/building }}"` | `{"attributes":{"building":"A"}}` | `"A"`          |
-| `"{{ thing-json:attributes/floor }}"`    | `{"attributes":{"floor":"2"}}`    | `"2"`          |
-| `"production"` (static)                  | —                                 | `"production"` |
-
-### 5.5 Subscriber in Timeseries Service
-
-The Timeseries service subscribes to the TS topic and transforms `ThingEvent` messages into its internal `TimeseriesDataPoint` format:
-
-```java
-/**
- * Subscribes to ThingEvents from the TS topic and transforms them to data points.
- */
-public class TimeseriesEventSubscriber {
-
-    private static final String TS_TOPIC = "things.ts-events:";
-    private final TimeseriesAdapter adapter;
-
-    public void subscribe() {
-        distributedSub.subscribeWithAck(
-            Set.of(TS_TOPIC),
-            getSelf(),
-            this::handleThingEvent
-        );
-    }
-
-    private void handleThingEvent(final ThingEvent<?> event) {
-        // 1. Extract extra fields from header
-        final JsonObject extraFields = JsonObject.of(
-            event.getDittoHeaders().getOrDefault("ts-extra", "{}")
-        );
-
-        // 2. Transform to TimeseriesDataPoint
-        final TimeseriesDataPoint dataPoint = TimeseriesDataPoint.of(
-            event.getEntityId(),
-            event.getResourcePath(),
-            event.getTimestamp().orElseGet(Instant::now),
-            extractValue(event),
-            event.getRevision(),
-            extractTags(extraFields),
-            extractUnit(extraFields)
-        );
-
-        // 3. Buffer and write to adapter
-        writeBuffer.add(dataPoint);
-        scheduleFlushIfNeeded();
-    }
-
-    private Map<String, String> extractTags(final JsonObject extraFields) {
-        return extraFields.getValue("tags")
-            .filter(JsonValue::isObject)
-            .map(JsonValue::asObject)
-            .map(this::jsonObjectToStringMap)
-            .orElse(Map.of());
-    }
-
-    @Nullable
-    private String extractUnit(final JsonObject extraFields) {
-        return extraFields.getValue("unit")
-            .filter(JsonValue::isString)
-            .map(JsonValue::asString)
-            .orElse(null);
-    }
-}
-```
-
-### 5.6 Event Flow Summary
-
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                           Things Service                                │
-│                                                                         │
-│  1. ThingEvent persisted (event sourcing)                               │
-│                    │                                                    │
-│                    ▼                                                    │
-│  2. Check WoT model: ditto:timeseries.ingest == "ALL"?                  │
-│                    │                                                    │
-│          ┌─────────┴───────┐                                            │
-│          │ No              │ Yes                                        │
-│          ▼                 ▼                                            │
-│       (skip)     3. Resolve ditto:timeseries.tags placeholders          │
-│                            │                                            │
-│                            ▼                                            │
-│                  4. Publish ThingEvent + extra fields                   │
-│                            │                                            │
-└────────────────────────────┼────────────────────────────────────────────┘
-                             │
-                             ▼
-                  ┌─────────────────────┐
-                  │ "things.ts-events:" │
-                  │    pub/sub topic    │
-                  └─────────────────────┘
-                             │
-                             ▼
-┌────────────────────────────┼────────────────────────────────────────────┐
-│                            │         Timeseries Service                 │
-│                            ▼                                            │
-│  5. Receive ThingEvent + extra fields                                   │
-│                            │                                            │
-│                            ▼                                            │
-│  6. Transform to TimeseriesDataPoint                                    │
-│                            │                                            │
-│                            ▼                                            │
-│  7. Write to TS adapter (batched)                                       │
-│                                                                         │
-└─────────────────────────────────────────────────────────────────────────┘
-```
+Direct writes (`ModifyTimeseriesData`, HTTP `POST /api/2/timeseries/things/{thingId}` or the Ditto Protocol) go to
+the same actor, need `WRITE`, are not sampled and keep the namespace retention.
 
 ---
 
@@ -1706,49 +1468,42 @@ The `path` field in timeseries protocol messages specifies which property's time
 
 ### 8.1 Adapter Interface
 
+`timeseries/api/.../TimeseriesAdapter.java`, loaded as a Ditto extension (`TimeseriesAdapter.get(actorSystem,
+config)`). Only the abstract methods are required; the defaults throw `UnsupportedOperationException` or fall back
+to simpler primitives, and `capabilities()` tells the service what an adapter supports.
+
 ```java
-/**
- * Abstraction for timeseries database backends.
- */
-public interface TimeseriesAdapter {
+public interface TimeseriesAdapter extends DittoExtensionPoint {
 
-    // --- Lifecycle ---
-
-    CompletionStage<Void> initialize(TimeseriesAdapterConfig config);
+    // Lifecycle and health
+    default Capabilities capabilities();
+    CompletionStage<Void> initialize();
     CompletionStage<Void> shutdown();
     HealthStatus getHealth();
+    default CompletionStage<HealthStatus> checkHealth();          // UP, DEGRADED or DOWN
 
-    // --- Schema Management ---
-
-    /**
-     * Ensure the schema exists for a Thing's TS-enabled properties.
-     * Called when a Thing with TS declarations is created/modified.
-     */
-    CompletionStage<Void> ensureSchema(
-        ThingId thingId,
-        Map<JsonPointer, TimeseriesPropertySchema> properties);
-
-    // --- Ingestion ---
-
+    // Writes
     CompletionStage<Void> write(TimeseriesDataPoint dataPoint);
+    default CompletionStage<Void> writeBatch(List<TimeseriesDataPoint> dataPoints);
+    default CompletionStage<Void> writeBatch(List<TimeseriesDataPoint> dataPoints,
+            Map<JsonPointer, Duration> retentions);               // per-path retention tiers
+    default boolean supportsPropertyRetention();
 
-    CompletionStage<Void> writeBatch(List<TimeseriesDataPoint> dataPoints);
+    // Reads of one Thing
+    CompletionStage<List<TimeseriesQueryResult>> query(TimeseriesQuery query);
+    default CompletionStage<List<TimeseriesDataValue>> scan(ThingId thingId, JsonPointer path,
+            Instant from, Instant to, int limit);
+    default CompletionStage<Set<SeriesRange>> occupiedRanges(ThingId thingId,
+            Collection<SeriesRange> ranges);                      // sampling windows, falls back to scan
 
-    // --- Query ---
+    // Cross-Thing aggregation
+    default CompletionStage<List<AggregatedTimeseriesResult>> queryCrossThing(CrossThingTimeseriesQuery query,
+            Map<JsonPointer, Collection<ThingId>> permittedThingsPerPath);
+    default CompletionStage<Map<JsonPointer, List<ThingId>>> discoverContributors(CrossThingTimeseriesQuery query,
+            int limit);
 
-    /** Query timeseries data for a single Thing. */
-    CompletionStage<TimeseriesQueryResult> query(TimeseriesQuery query);
-
-    /** Cross-thing aggregation query using tags. */
-    CompletionStage<TimeseriesAggregationResult> queryAggregation(TimeseriesAggregationQuery query);
-
-    // --- Management ---
-
-    CompletionStage<Void> deleteData(ThingId thingId, Instant before);
-
-    CompletionStage<Void> applyRetention(Duration retention);
-
-    CompletionStage<TimeseriesStats> getStatistics(ThingId thingId);
+    // Retention
+    default Optional<Duration> getRetention(String namespace);
 }
 ```
 
@@ -2130,13 +1885,9 @@ ditto {
       required-permission = ${?TIMESERIES_REQUIRED_PERMISSION}
     }
 
-    # Timeseries adapter configuration
+    # Timeseries adapter configuration. The adapter implementation itself is the
+    # `ditto.extensions.timeseries-adapter` extension (default: MongoDbTimeseriesAdapter).
     adapter {
-      # Which adapter to use. Default: "mongodb"
-      # Custom adapters can register additional types via SPI
-      type = "mongodb"
-      type = ${?TIMESERIES_ADAPTER_TYPE}
-
       # MongoDB Time Series adapter configuration (default adapter)
       mongodb {
         # Use Ditto's existing MongoDB URI (recommended)
@@ -2234,11 +1985,18 @@ ditto {
 ```hocon
 ditto {
   things {
-    # Timeseries publishing configuration
     timeseries {
-      # Enable/disable publishing of ThingEvents to things.ts-events: topic
-      publish-enabled = true
-      publish-enabled = ${?THINGS_TIMESERIES_PUBLISH_ENABLED}
+      # an older measurement time than this is replaced by the event time
+      max-measurement-age = 35d
+      max-measurement-age = ${?THINGS_TIMESERIES_MAX_MEASUREMENT_AGE}
+
+      # retry of batches the timeseries service did not acknowledge
+      ingest-retry {
+        max-attempts = 10
+        backoff = 500ms
+        max-backoff = 30s
+        max-pending-retries = 20000
+      }
     }
   }
 }
@@ -2272,10 +2030,6 @@ timeseries:
       # "READ_TS" (default): Users need explicit READ_TS permission
       # "READ": Users with READ permission can also read timeseries data
       requiredPermission: "READ_TS"
-
-    adapter:
-      # Default adapter type. Custom adapters can be added via SPI.
-      type: "mongodb"
 
     # MongoDB adapter configuration (default, uses existing Ditto MongoDB)
     mongodb:
@@ -2327,7 +2081,6 @@ ditto/
 │   ├── api/                      # Adapter interfaces (Java 8)
 │   │   └── src/main/java/org/eclipse/ditto/timeseries/api/
 │   │       ├── TimeseriesAdapter.java
-│   │       ├── TimeseriesAdapterConfig.java
 │   │       └── TimeseriesAdapterFactory.java
 │   │
 │   ├── service/                  # Service implementation (Java 21)
@@ -2380,7 +2133,7 @@ ditto/
 **Scope**:
 - timeseries service skeleton with Pekko cluster integration
 - **MongoDB Time Series adapter** (default, uses existing infrastructure)
-- Basic ingestion via pub/sub
+- Basic ingestion via `IngestDataPoints` asks to the Timeseries shard region
 - Simple query API (single property, time range, no aggregation)
 - READ_TS permission in policy model
 

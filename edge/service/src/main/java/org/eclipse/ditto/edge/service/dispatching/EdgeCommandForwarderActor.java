@@ -12,6 +12,7 @@
  */
 package org.eclipse.ditto.edge.service.dispatching;
 
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Supplier;
 
@@ -60,6 +61,11 @@ import org.eclipse.ditto.things.model.signals.events.ThingEvent;
 import org.eclipse.ditto.thingsearch.api.ThingsSearchConstants;
 import org.eclipse.ditto.thingsearch.api.commands.sudo.ThingSearchSudoCommand;
 import org.eclipse.ditto.thingsearch.model.signals.commands.ThingSearchCommand;
+import org.eclipse.ditto.timeseries.api.TimeseriesMessagingConstants;
+import org.eclipse.ditto.timeseries.model.TimeseriesDataInvalidException;
+import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveAggregatedTimeseries;
+import org.eclipse.ditto.timeseries.model.signals.commands.RetrieveTimeseries;
+import org.eclipse.ditto.timeseries.model.signals.commands.ModifyTimeseriesData;
 
 import com.typesafe.config.Config;
 
@@ -75,6 +81,8 @@ public class EdgeCommandForwarderActor extends AbstractActor {
      */
     public static final String ACTOR_NAME = "edgeCommandForwarder";
 
+    private static final String MAXIMUM_FRAME_SIZE = "pekko.remote.artery.advanced.maximum-frame-size";
+
     private final DittoDiagnosticLoggingAdapter log = DittoLoggerFactory.getDiagnosticLoggingAdapter(this);
 
     private final ActorRef pubSubMediator;
@@ -84,6 +92,7 @@ public class EdgeCommandForwarderActor extends AbstractActor {
     private final ActorRef aggregatorProxyActor;
 
     private final ActorRef taskScheduler;
+    private final long maxTimeseriesModifyBytes;
 
     @SuppressWarnings("unused")
     private EdgeCommandForwarderActor(final ActorRef pubSubMediator, final ShardRegions shardRegions) {
@@ -101,6 +110,16 @@ public class EdgeCommandForwarderActor extends AbstractActor {
                 ThingsAggregatorProxyActor.ACTOR_NAME);
         taskScheduler =
                 getContext().actorOf(EntityTaskScheduler.props(ACTOR_NAME), EntityTaskScheduler.ACTOR_NAME);
+        maxTimeseriesModifyBytes = maxTimeseriesModifyBytes(config);
+    }
+
+    /**
+     * A remote message larger than the frame is dropped by the sender with only a log line, so the requester
+     * would wait for a timeout. A tenth of the frame is left for the headers and the serialization envelope.
+     */
+    private static long maxTimeseriesModifyBytes(final Config config) {
+        final long frameSize = config.hasPath(MAXIMUM_FRAME_SIZE) ? config.getBytes(MAXIMUM_FRAME_SIZE) : 256 * 1024;
+        return frameSize - frameSize / 10;
     }
 
     /**
@@ -168,6 +187,9 @@ public class EdgeCommandForwarderActor extends AbstractActor {
                         this::forwardToConnectivity
                 )
                 .match(WotValidationConfigCommand.class, this::forwardToWotValidationConfig)
+                .match(RetrieveTimeseries.class, this::forwardToTimeseries)
+                .match(ModifyTimeseriesData.class, this::forwardModifyToTimeseries)
+                .match(RetrieveAggregatedTimeseries.class, this::forwardToTimeseriesAggregate)
                 .match(Signal.class, this::handleUnknownSignal)
                 .matchAny(m -> log.warning("Got unknown message: {}", m))
                 .build();
@@ -318,6 +340,37 @@ public class EdgeCommandForwarderActor extends AbstractActor {
         pubSubMediator.tell(DistPubSubAccess.send(ThingsSearchConstants.SEARCH_ACTOR_PATH, command), getSender());
     }
 
+    private void forwardToTimeseries(final RetrieveTimeseries command) {
+        // Same per-Thing shard entity serves the write and read paths, so this routes exactly
+        // like forwardToThings.
+        askWithRetryCommandForwarder.forwardCommand(command,
+                shardRegions.timeseries(),
+                getSender());
+    }
+
+
+    private void forwardModifyToTimeseries(final ModifyTimeseriesData command) {
+        final int bytes = command.toJsonString().getBytes(StandardCharsets.UTF_8).length;
+        if (bytes > maxTimeseriesModifyBytes) {
+            getSender().tell(TimeseriesDataInvalidException.newBuilder("The timeseries data of <" + bytes +
+                                    "> bytes exceeds the <" + maxTimeseriesModifyBytes +
+                                    "> one request may carry; split it into smaller requests.")
+                            .dittoHeaders(command.getDittoHeaders())
+                            .build(),
+                    getSelf());
+            return;
+        }
+        // Not "ask with retry": a retried modify can record its points twice.
+        shardRegions.timeseries().tell(command, getSender());
+    }
+
+    private void forwardToTimeseriesAggregate(final RetrieveAggregatedTimeseries command) {
+        // No thingId to shard on, so address the per-node handler by path, as forwardToThingSearch
+        // does. Not "ask with retry": retrying an expensive aggregation multiplies the load.
+        pubSubMediator.tell(
+                DistPubSubAccess.send(TimeseriesMessagingConstants.AGGREGATE_ACTOR_PATH, command),
+                getSender());
+    }
 
     private void handleUnknownSignal(final Signal<?> signal) {
         applySignalTransformation(signal, sender())
