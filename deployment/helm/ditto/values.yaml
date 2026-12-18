@@ -2279,26 +2279,10 @@ gateway:
     pullPolicy: IfNotPresent
   # systemProps used to define arbitrary system properties configuration for gateway
   #  ref: https://www.eclipse.dev/ditto/installation-operating.html#configuration
+  # Note: setting the list of ignored request headers via "-Dditto.protocol.blocklist.<n>=..." replaces the whole
+  #  default list of the gateway (which e.g. contains credential and proxy headers) - include all default entries, see
+  #  https://www.eclipse.dev/ditto/operating-security-hardening.html#request-headers-forwarded-with-commands
   systemProps:
-    - "-Dditto.protocol.blocklist.0=raw-request-uri"
-    - "-Dditto.protocol.blocklist.1=cache-control"
-    - "-Dditto.protocol.blocklist.2=connection"
-    - "-Dditto.protocol.blocklist.3=timeout-access"
-    - "-Dditto.protocol.blocklist.4=accept-encoding"
-    - "-Dditto.protocol.blocklist.5=x-forwarded-scheme"
-    - "-Dditto.protocol.blocklist.6=x-forwarded-port"
-    - "-Dditto.protocol.blocklist.7=x-forwarded-for"
-    - "-Dditto.protocol.blocklist.8=forwarded=for"
-    - "-Dditto.protocol.blocklist.9=sec-fetch-mode"
-    - "-Dditto.protocol.blocklist.10=sec-fetch-site"
-    - "-Dditto.protocol.blocklist.11=accept-language"
-    - "-Dditto.protocol.blocklist.12=host"
-    - "-Dditto.protocol.blocklist.13=via"
-    - "-Dditto.protocol.blocklist.14=sec-ch-ua"
-    - "-Dditto.protocol.blocklist.15=sec-ch-ua-mobile"
-    - "-Dditto.protocol.blocklist.16=sec-ch-ua-platform"
-    - "-Dditto.protocol.blocklist.17=sec-fetch-dest"
-    - "-Dditto.protocol.blocklist.18=user-agent"
   # extraEnv to add arbitrary environment variables to gateway container
   extraEnv:
   # - name: LOG_LEVEL_APPLICATION

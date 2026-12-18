@@ -41,7 +41,7 @@ below is mostly about keeping that boundary intact.
 3. `[ ]` [Network isolation](#3-network-isolation-kubernetes) &mdash; in Kubernetes, restrict pod-to-pod traffic with `NetworkPolicy` so only the ingress reaches the gateway, and the Pekko / DevOps / status ports stay internal.
 4. `[ ]` [Authentication](#4-authentication) &mdash; prefer OpenID Connect (JWT) with short token lifetimes for end users; remember the client must refresh WebSocket tokens before expiry.
 5. `[ ]` [DevOps &amp; status endpoints](#5-devops-and-status-endpoints) &mdash; secure with OAuth2 (first choice, else rotated basic-auth secrets), keep them off public ingress, and keep secrets out of retrievable config.
-6. `[ ]` [Error responses](#6-error-responses-and-information-disclosure) &mdash; keep production log and error verbosity appropriate (stack traces are already suppressed in API responses) and strip version/topology headers at the proxy.
+6. `[ ]` [Error responses](#6-error-responses-and-information-disclosure) &mdash; keep production log and error verbosity appropriate (stack traces are already suppressed in API responses), strip version/topology headers at the proxy, and make sure [no credential or identity headers are forwarded](#request-headers-forwarded-with-commands) into events and messages.
 7. `[ ]` [Policy design](#7-policy-design) &mdash; follow least-privilege; use `importable = never` for entries that must never be shared and review `WRITE` on `policy:/`.
 8. `[ ]` [Transport security](#8-transport-security-tls) &mdash; terminate TLS at the ingress and use TLS for MongoDB and connectivity targets.
 9. `[ ]` [Rate limiting](#9-rate-limiting-and-abuse-protection) &mdash; enforce rate limiting at the proxy for `/devops`, `/status`, and the authenticated API (Ditto has no built-in brute-force protection).
@@ -234,6 +234,59 @@ For defence in depth, still:
 * suppress version- and topology-revealing response headers at the proxy (for example strip or
   overwrite `Server` and any `X-`-prefixed version headers) so responses do not advertise the Ditto
   version or internal service names for reconnaissance.
+
+#### Request headers forwarded with commands
+
+Ditto forwards [custom headers](protocol-specification.html#custom-headers) of an API request with the
+command: they end up in the events and live messages it causes, which are delivered to **every subscriber
+allowed to read them** (WebSocket sessions, connections using the Ditto Protocol), and in responses. A
+header added by a browser or by a reverse proxy in front of Ditto is such a custom header, too, unless the
+gateway is configured to ignore it.
+
+The gateway therefore ignores the following request headers by default (configuration
+`ditto.protocol.blocklist` of the gateway):
+
+* **Credentials:** `cookie`, `proxy-authorization` (e.g. the session cookie of an authenticating proxy;
+  `authorization` is never forwarded)
+* **Identity set by a [pre-authenticating proxy](#model-a-reverse-proxy-with-pre-authentication):**
+  `x-ditto-pre-authenticated`
+* **Network address and identity added by reverse proxies, load balancers and CDNs:** `forwarded`,
+  `x-forwarded-for`, `x-forwarded-host`, `x-forwarded-port`, `x-forwarded-proto`, `x-forwarded-scheme`,
+  `x-forwarded-user`, `x-original-forwarded-for`, `x-real-ip`, `true-client-ip`, `cf-connecting-ip`
+* **Client certificate passed on by TLS terminating proxies** (Envoy / Istio, ingress-nginx):
+  `x-forwarded-client-cert`, `ssl-client-cert`, `ssl-client-subject-dn`, `ssl-client-issuer-dn`,
+  `ssl-client-verify`
+* **Tokens and identity added by authenticating proxies:**
+  * oauth2-proxy: `x-forwarded-access-token`, `x-forwarded-email`, `x-forwarded-groups`,
+    `x-forwarded-preferred-username`, `x-auth-request-access-token`, `x-auth-request-email`,
+    `x-auth-request-groups`, `x-auth-request-preferred-username`, `x-auth-request-user`
+  * AWS Application Load Balancer: `x-amzn-oidc-accesstoken`, `x-amzn-oidc-data`, `x-amzn-oidc-identity`
+  * Google Cloud Identity-Aware Proxy: `x-goog-iap-jwt-assertion`, `x-goog-authenticated-user-email`,
+    `x-goog-authenticated-user-id`
+  * Cloudflare Access: `cf-access-jwt-assertion`, `cf-access-authenticated-user-email`
+  * Azure App Service authentication: `x-ms-client-principal`, `x-ms-client-principal-id`,
+    `x-ms-client-principal-idp`, `x-ms-client-principal-name`, `x-ms-token-aad-access-token`,
+    `x-ms-token-aad-expires-on`, `x-ms-token-aad-id-token`, `x-ms-token-aad-refresh-token` (tokens of other
+    identity providers are passed as `x-ms-token-<provider>-*` and must be added)
+* **Browser and transport details:** `user-agent`, `accept-language`, `sec-ch-ua`, `sec-ch-ua-mobile`,
+  `sec-ch-ua-platform`, `sec-fetch-dest`, `sec-fetch-mode`, `sec-fetch-site`, `host`, `via`,
+  `accept-encoding`, `cache-control`, `connection`
+
+If your proxy or identity provider adds other headers carrying credentials or personal data, either remove
+them at the proxy before forwarding the request to the Ditto gateway (preferred), or add them to the
+blocklist of the gateway. In a configuration file, append them to the default list:
+
+```hocon
+ditto.protocol.blocklist += "x-my-idp-user-id"
+```
+
+When configuring the list via system properties (`-Dditto.protocol.blocklist.0=...`, e.g. in the
+`gateway.systemProps` of the Helm chart), the whole list is replaced - include all default entries listed in
+[`ditto-protocol.conf`](https://github.com/eclipse-ditto/ditto/blob/main/internal/utils/config/src/main/resources/ditto-protocol.conf).
+
+To make information about the requester available to subscribers on purpose, inject selected claims of the
+JWT as custom headers with [`inject-claims-into-headers`](installation-operating.html#openid-connect)
+instead of forwarding proxy headers.
 
 ### 7. Policy design
 
