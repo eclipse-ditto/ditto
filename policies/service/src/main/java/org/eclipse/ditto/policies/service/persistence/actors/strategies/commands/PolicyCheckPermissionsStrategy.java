@@ -30,6 +30,7 @@ import org.eclipse.ditto.policies.api.commands.sudo.CheckPolicyPermissionsRespon
 import org.eclipse.ditto.policies.enforcement.PolicyEnforcer;
 import org.eclipse.ditto.policies.enforcement.PolicyEnforcerProvider;
 import org.eclipse.ditto.policies.model.Permissions;
+import org.eclipse.ditto.policies.model.PoliciesResourceType;
 import org.eclipse.ditto.policies.model.Policy;
 import org.eclipse.ditto.policies.model.PolicyId;
 import org.eclipse.ditto.policies.model.ResourceKey;
@@ -72,7 +73,7 @@ final class PolicyCheckPermissionsStrategy extends AbstractPolicyCommandStrategy
                                     policyEnforcerOpt.orElseGet(() -> PolicyEnforcer.of(entity)))
                             .thenApply(policyEnforcer ->
                                     buildResponse(command, entity, policyId, dittoHeaders, nextRevision,
-                                            policyEnforcer.getEnforcer()));
+                                            policyEnforcer));
 
             return ResultFactory.newQueryResult(command, responseStage);
 
@@ -86,12 +87,17 @@ final class PolicyCheckPermissionsStrategy extends AbstractPolicyCommandStrategy
             final PolicyId policyId,
             final DittoHeaders dittoHeaders,
             final long nextRevision,
-            final Enforcer enforcer) {
+            final PolicyEnforcer policyEnforcer) {
 
         final Map<String, Boolean> permissionResults = new HashMap<>();
+        // As for policy commands, only entries applying to the namespace of the policy grant on its policy resources.
+        final Enforcer policyResourceEnforcer = policyEnforcer.forNamespace(policyId.getNamespace()).getEnforcer();
 
         command.getPermissionsMap().forEach((resource, resourcePermission) -> {
             final ResourceKey resourceKey = resourcePermission.getResourceKey();
+            final Enforcer enforcer = PoliciesResourceType.POLICY.equals(resourceKey.getResourceType())
+                    ? policyResourceEnforcer
+                    : policyEnforcer.getEnforcer();
             final boolean hasPermissions = enforcer.hasUnrestrictedPermissions(resourceKey,
                     dittoHeaders.getAuthorizationContext(),
                     Permissions.newInstance(

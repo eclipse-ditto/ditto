@@ -26,7 +26,6 @@ import org.eclipse.ditto.base.model.headers.WithDittoHeaders;
 import org.eclipse.ditto.base.model.headers.entitytag.EntityTag;
 import org.eclipse.ditto.internal.utils.persistentactors.results.Result;
 import org.eclipse.ditto.internal.utils.persistentactors.results.ResultFactory;
-import org.eclipse.ditto.policies.api.PoliciesValidator;
 import org.eclipse.ditto.policies.model.Label;
 import org.eclipse.ditto.policies.model.Policy;
 import org.eclipse.ditto.policies.model.PolicyId;
@@ -61,12 +60,10 @@ final class ModifyPolicyEntryNamespacesStrategy
         final DittoHeaders dittoHeaders = command.getDittoHeaders();
 
         if (nonNullPolicy.getEntryFor(label).isPresent()) {
-            final PoliciesValidator validator =
-                    PoliciesValidator.newInstance(nonNullPolicy.setNamespacesFor(label, namespaces));
-            if (!validator.isValid()) {
-                return ResultFactory.newErrorResult(
-                        policyEntryInvalid(policyId, label, validator.getReason().orElse(null), dittoHeaders),
-                        command);
+            final Optional<Result<PolicyEvent<?>>> invalid = validateModifiedPolicy(policyId, label,
+                    nonNullPolicy.setNamespacesFor(label, namespaces), dittoHeaders, command);
+            if (invalid.isPresent()) {
+                return invalid.get();
             }
             final PolicyEntryNamespacesModified event =
                     PolicyEntryNamespacesModified.of(policyId, label, namespaces, nextRevision,
