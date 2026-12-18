@@ -696,6 +696,19 @@ The following request headers can be used to issue a conditional request:
          * this reduces e.g. required storage in the MongoDB by a lot, if redundant data is sent often
          * this also reduces the event payload (e.g. emitted to subscribers) to only the actually changed parts of the thing
 
+### Resources you may not read completely
+
+The entity-tag of a sub-resource is calculated from all of its fields. If you may not read a sub-resource completely
+(for example `.../features/{featureId}/properties` with READ on a single property, a property you may only write,
+or `/policies/{policyId}/entries` with READ on a single policy entry), Ditto therefore:
+
+* does not include an `ETag` in the response (also for a `PATCH` of a Thing sub-resource),
+* ignores `If-Match` and `If-None-Match` with entity-tags on reads, and rejects them with `412` on writes,
+* ignores `if-equal`, so the default `update` applies (also for requests on the Thing or Policy itself).
+
+The wildcard `*` in `If-Match` and `If-None-Match` is still supported, and the `"rev:<revision>"` entity-tag of
+the Thing or Policy itself is not affected.
+
 Note that the Ditto HTTP API always provides a `strong` entity-tag in the `ETag` header, thus you will never receive a
 `weak` entity-tag (see [RFC-7232 Section 2.1](https://tools.ietf.org/html/rfc7232#section-2.1)). If you convert this
 strong entity-tag to a weak entity-tag and use it in a Conditional Header, Ditto will handle it according to RFC-7232.
