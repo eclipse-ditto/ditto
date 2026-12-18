@@ -26,6 +26,20 @@ sections: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
   accepted if they pass one of the listed alternative Thing definitions
   ([#2598](https://github.com/eclipse-ditto/ditto/pull/2598))
 
+### Removed
+- The default `gateway.systemProps`, which set the gateway's list of ignored request headers
+  (`-Dditto.protocol.blocklist.0` ... `.18`). The list replaced the default `ditto.protocol.blocklist` of the gateway,
+  which now in addition contains credential, pre-authentication and proxy identity headers (e.g. `cookie`,
+  `proxy-authorization`, `x-ditto-pre-authenticated`, `x-forwarded-access-token`), so these would have been forwarded
+  with commands into events and messages. The entries of the removed list are part of the gateway's default list.
+  Installations setting `-Dditto.protocol.blocklist.<n>` in their own `gateway.systemProps` replace the default list
+  as well and should include all its entries
+  ([#2713](https://github.com/eclipse-ditto/ditto/pull/2713))
+
+### Fixed
+- The removed `gateway.systemProps` contained the invalid entry `forwarded=for`, so the `Forwarded` request header was
+  not ignored by the gateway ([#2713](https://github.com/eclipse-ditto/ditto/pull/2713))
+
 ## [4.11.0]
 
 Bumped Ditto `appVersion` to `3.9.11`.

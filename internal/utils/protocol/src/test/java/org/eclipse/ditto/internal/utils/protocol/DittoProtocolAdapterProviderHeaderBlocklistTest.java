@@ -47,6 +47,13 @@ public final class DittoProtocolAdapterProviderHeaderBlocklistTest {
             "x-forwarded-user",
             "x-original-forwarded-for",
             "x-real-ip",
+            "true-client-ip",
+            "cf-connecting-ip",
+            "x-forwarded-client-cert",
+            "ssl-client-cert",
+            "ssl-client-subject-dn",
+            "ssl-client-issuer-dn",
+            "ssl-client-verify",
             "x-forwarded-access-token",
             "x-forwarded-email",
             "x-forwarded-groups",
@@ -55,7 +62,33 @@ public final class DittoProtocolAdapterProviderHeaderBlocklistTest {
             "x-auth-request-email",
             "x-auth-request-groups",
             "x-auth-request-preferred-username",
-            "x-auth-request-user"
+            "x-auth-request-user",
+            "x-amzn-oidc-accesstoken",
+            "x-amzn-oidc-data",
+            "x-amzn-oidc-identity",
+            "x-goog-iap-jwt-assertion",
+            "x-goog-authenticated-user-email",
+            "x-goog-authenticated-user-id",
+            "cf-access-jwt-assertion",
+            "cf-access-authenticated-user-email",
+            "x-ms-client-principal",
+            "x-ms-client-principal-id",
+            "x-ms-client-principal-idp",
+            "x-ms-client-principal-name",
+            "x-ms-token-aad-access-token",
+            "x-ms-token-aad-expires-on",
+            "x-ms-token-aad-id-token",
+            "x-ms-token-aad-refresh-token",
+            "user-agent",
+            "accept-language",
+            "sec-ch-ua",
+            "sec-ch-ua-mobile",
+            "sec-ch-ua-platform",
+            "sec-fetch-dest",
+            "sec-fetch-mode",
+            "sec-fetch-site",
+            "host",
+            "via"
     );
 
     private static ProtocolConfig protocolConfig;
@@ -72,6 +105,22 @@ public final class DittoProtocolAdapterProviderHeaderBlocklistTest {
         assertThat(protocolConfig.getBlockedHeaderKeys())
                 .containsExactlyInAnyOrderElementsOf(
                         DefaultProtocolConfig.of(ConfigFactory.empty()).getBlockedHeaderKeys());
+    }
+
+    @Test
+    public void appendingToBlocklistInConfigFileKeepsDefaultEntries() {
+        final Config dittoServiceBaseConfig =
+                ConfigFactory.load(ProtocolAdapterProvider.class.getClassLoader(), "ditto-service-base");
+        final Config extendedConfig = ConfigFactory.parseString("ditto.protocol.blocklist += \"x-my-idp-user-id\"")
+                .resolveWith(dittoServiceBaseConfig)
+                .withFallback(dittoServiceBaseConfig);
+
+        final ProtocolConfig extendedProtocolConfig = DefaultProtocolConfig.of(extendedConfig.getConfig("ditto"));
+
+        assertThat(extendedProtocolConfig.getBlockedHeaderKeys())
+                .containsAll(protocolConfig.getBlockedHeaderKeys())
+                .contains("x-my-idp-user-id")
+                .hasSize(protocolConfig.getBlockedHeaderKeys().size() + 1);
     }
 
     @Test
