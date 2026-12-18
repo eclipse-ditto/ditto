@@ -3,17 +3,18 @@ title: Release notes 3.8.17
 tags: [release_notes]
 published: true
 keywords: release notes, announcements, changelog
-summary: "Version 3.8.17 of Eclipse Ditto, released on 17.12.2026"
+summary: "Version 3.8.17 of Eclipse Ditto, released on 18.12.2026"
 permalink: release_notes_3817.html
 ---
 
 This is a **security bugfix release** for the 3.8 line, no new features since
 [3.8.16](release_notes_3816.html) were added. It contains **only** the fixes for those security vulnerabilities
 also fixed in [3.9.12](release_notes_3912.html) which affect the 3.8 line — among them a takeover of Things by any
-authenticated user and a stored cross-site scripting vulnerability in the Explorer UI — but no other changes.
+authenticated user, a stored cross-site scripting vulnerability in the Explorer UI and the disclosure of local files
+of the connectivity service through JavaScript payload mapping — but no other changes.
 
-{% include note.html content="**We recommend all users of the 3.8 line to update to this release.** All five
-vulnerabilities fixed in 3.9.12 also affect the 3.8 line and are fixed in this release. See the *Security fixes*
+{% include note.html content="**We recommend all users of the 3.8 line to update to this release.** Seven of the
+eight vulnerabilities fixed in 3.9.12 also affect the 3.8 line and are fixed in this release. See the *Security fixes*
 section below for the exact preconditions and for workarounds if you cannot upgrade immediately, and the *Migration
 notes* for the behavior changes of the fixes." %}
 
@@ -30,9 +31,13 @@ the full details, including the affected code, proofs of concept and the availab
 |----------|------------------------------------------------------------------------------------------------------------------------------|--------------------|-----------------|
 | **High** | [CVE-2026-151683](#security-fix-for-cve-2026-151683--takeover-of-a-thing-through-a-rejected-create-command)                  | things             | yes             |
 | **High** | [CVE-2026-151685](#security-fix-for-cve-2026-151685--stored-cross-site-scripting-in-the-explorer-ui)                         | Explorer UI        | yes             |
+| **High** | [CVE-2026-155500](#security-fix-for-cve-2026-155500--javascript-payload-mapping-reads-files-and-fetches-urls)                | connectivity       | yes             |
 | **High** | [CVE-2026-152212](#security-fix-for-cve-2026-152212--search-sorting-and-paging-cursor-disclose-unreadable-field-values)      | things-search      | yes             |
 | **High** | [CVE-2026-152786](#security-fix-for-cve-2026-152786--retrieving-a-part-of-a-thing-returns-values-the-requester-may-not-read) | things             | yes             |
-| **Low**  | [CVE-2026-152757](#security-fix-for-cve-2026-152757--entity-tags-and-conditional-requests-disclose-unreadable-field-values)  | things             | yes             |
+| **High** | [CVE-2026-155502](#security-fix-for-cve-2026-155502--history-stream-discloses-unreadable-values)                             | things, policies   | yes             |
+| **Low**  | [CVE-2026-152757](#security-fix-for-cve-2026-152757--entity-tags-and-conditional-requests-disclose-unreadable-values)        | things, policies   | yes             |
+
+The vulnerability GHSA-f6pv-ffww-85hw (CVE-2026-155137) fixed in 3.9.12 does not affect the 3.8 line.
 
 #### Security fix for CVE-2026-151683 — Takeover of a Thing through a rejected "create" command
 
@@ -103,6 +108,35 @@ If you cannot upgrade immediately, serve the Explorer UI with a Content-Security
 scripts, e.g. `script-src 'self' https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'self'`, or disable the
 Explorer UI where it isn't needed (Helm `dittoui.enabled: false`).
 
+#### Security fix for CVE-2026-155500 — JavaScript payload mapping reads files and fetches URLs
+
+Advisory [GHSA-9vrp-8pg4-7wmm](https://github.com/eclipse-ditto/ditto/security/advisories/GHSA-9vrp-8pg4-7wmm) /
+CVE [CVE-2026-155500](https://nvd.nist.gov/vuln/detail/CVE-2026-155500)
+
+Severity **high** (CVSS 4.0 score 8.2,
+`CVSS:4.0/AV:N/AC:L/AT:N/PR:H/UI:N/VC:H/VI:N/VA:N/SC:H/SI:N/SA:N`).
+
+The [JavaScript payload mapping](connectivity-mapping.html#javascript-mapping-engine) offers a CommonJS `require()`
+which is restricted to the libraries bundled with Ditto and the configured `commonJsModulePath`. The underlying Rhino
+engine loaded a module **before** it checked that restriction: a mapping script calling `require()` with a `file:` or
+`http:` URL, an absolute path or `..` segments made the connectivity service read local files or send HTTP requests to
+internal services, and the resulting error — returned e.g. when testing a connection — contained the first line of
+the content ([CWE-73](https://cwe.mitre.org/data/definitions/73.html),
+[CWE-918](https://cwe.mitre.org/data/definitions/918.html),
+[CWE-209](https://cwe.mitre.org/data/definitions/209.html)). Files without line breaks, such as
+`/proc/self/environ`, were returned completely — including the environment of the connectivity service, which may
+contain the MongoDB credentials and the key which encrypts connection credentials at rest.
+
+The precondition is the permission to create, modify or test connections (DevOps credentials by default). On the 3.8
+line, all versions since 2.2.0 up to and including 3.8.16 are affected. Module IDs outside the bundled libraries and
+the `commonJsModulePath` (absolute URLs of any scheme, absolute paths, `..` segments, directories) are now treated as
+not existing before anything is opened, and error messages only contain source lines of the mapping script itself.
+
+If you cannot upgrade immediately, restrict who may create, modify or test connections, and review the
+`incomingScript` / `outgoingScript` of existing JavaScript mappings for `require(` calls with absolute URLs or paths.
+If MongoDB credentials or the connection encryption key are passed to the connectivity service as environment
+variables and untrusted users could create or test connections, consider rotating them.
+
 #### Security fix for CVE-2026-152212 — Search sorting and paging cursor disclose unreadable field values
 
 Advisory [GHSA-jq5h-3q3j-82mf](https://github.com/eclipse-ditto/ditto/security/advisories/GHSA-jq5h-3q3j-82mf) /
@@ -162,7 +196,30 @@ If you cannot upgrade immediately, review Policies for `READ` revocations or gra
 arrays and for `READ` grants below values which are not JSON objects, and move fields which must not be readable out
 of arrays.
 
-#### Security fix for CVE-2026-152757 — Entity tags and conditional requests disclose unreadable field values
+#### Security fix for CVE-2026-155502 — History stream discloses unreadable values
+
+Advisory [GHSA-g29x-g22f-q87r](https://github.com/eclipse-ditto/ditto/security/advisories/GHSA-g29x-g22f-q87r) /
+CVE [CVE-2026-155502](https://nvd.nist.gov/vuln/detail/CVE-2026-155502)
+
+Severity **high** (CVSS 4.0 score 7.1,
+`CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:L/VA:N/SC:N/SI:N/SA:N`).
+
+Found by the Eclipse Ditto maintainers: [streaming the history](basic-history.html) of a Thing or Policy
+(`subscribeForPersistedEvents` via WebSocket or connections) only required `READ` on the path chosen by the requester
+— for Policies only `READ` on any part — but the streamed events were not filtered. A subject that may read only a
+part of a Thing or Policy received all its values still in the journal, including fields on which `READ` is revoked
+and former values ([CWE-863](https://cwe.mitre.org/data/definitions/863.html)). The two further issues of the advisory
+(policy import entries and entry references) only affect the 3.9 line.
+
+On the 3.8 line, all versions since 3.2.0 up to and including 3.8.16 are affected. Streaming the history now requires
+unrestricted `READ` on the whole Thing (`thing:/`) or Policy (`policy:/`), independently of the path of the
+subscription.
+
+If you cannot upgrade immediately, do not grant partial `READ` to untrusted subjects on Things and Policies with
+content they must not see, or disable the history API with `DITTO_DEVOPS_FEATURE_HISTORICAL_APIS_ENABLED=false` on all
+Ditto services (this also disables retrieving Things and Policies at a historical revision or timestamp).
+
+#### Security fix for CVE-2026-152757 — Entity tags and conditional requests disclose unreadable values
 
 Advisory [GHSA-wgxh-7f3w-wg72](https://github.com/eclipse-ditto/ditto/security/advisories/GHSA-wgxh-7f3w-wg72) /
 CVE [CVE-2026-152757](https://nvd.nist.gov/vuln/detail/CVE-2026-152757)
@@ -177,11 +234,13 @@ sub-resource only partially, or may write but not read a field, the `ETag` of fi
 outcome of conditional requests and the entity tag in `412` responses depended on values it may not read
 ([CWE-204](https://cwe.mitre.org/data/definitions/204.html),
 [CWE-863](https://cwe.mitre.org/data/definitions/863.html)). By comparing them with hashes of candidate values,
-low-entropy values such as PINs, states or small numbers could be recovered.
+low-entropy values such as PINs, states or small numbers could be recovered. The same applied to the sub-resources of
+Policies (entries, subjects and resources of an entry, imports), whose values are far less practical to guess.
 
 On the 3.8 line, all versions since 0.8.0 up to and including 3.8.16 are affected. For resources the requester may
-not read completely, the things service no longer returns an `ETag`, ignores `If-Match` / `If-None-Match` with entity
-tags on reads and rejects them with `412` on writes, independently of the current value, and ignores `if-equal`.
+not read completely, the things and policies services no longer return an `ETag`, ignore `If-Match` / `If-None-Match`
+with entity tags on reads and reject them with `412` on writes, independently of the current value, and ignore
+`if-equal`.
 
 If you cannot upgrade immediately, avoid partial `READ` and `WRITE` without `READ` on sub-resources holding
 low-entropy secrets for untrusted subjects, or remove the `ETag` response header and the conditional request headers
@@ -197,7 +256,7 @@ this release need no changes of the chart configuration.
 ## Migration notes
 
 There are no migration steps required for the Ditto data model or APIs. However, the security fixes change the
-behavior for requesters who may read Things only partially:
+behavior for requesters who may read Things and Policies only partially:
 
 * **Retrieving parts of Things**
   ([CVE-2026-152786](#security-fix-for-cve-2026-152786--retrieving-a-part-of-a-thing-returns-values-the-requester-may-not-read)):
@@ -210,9 +269,13 @@ behavior for requesters who may read Things only partially:
   sorting by a field leaves out the Things on which the requester may not read that field, and Things whose value of
   a sort field is a JSON object.
 * **Entity tags and conditional requests**
-  ([CVE-2026-152757](#security-fix-for-cve-2026-152757--entity-tags-and-conditional-requests-disclose-unreadable-field-values)):
-  for resources the requester may not read completely, responses contain no `ETag`, `If-Match` / `If-None-Match`
-  with entity tags are ignored on reads and fail with `412` on writes, and `if-equal` is ignored.
+  ([CVE-2026-152757](#security-fix-for-cve-2026-152757--entity-tags-and-conditional-requests-disclose-unreadable-values)):
+  for Thing and Policy resources the requester may not read completely, responses contain no `ETag`, `If-Match` /
+  `If-None-Match` with entity tags are ignored on reads and fail with `412` on writes, and `if-equal` is ignored.
+* **History stream**
+  ([CVE-2026-155502](#security-fix-for-cve-2026-155502--history-stream-discloses-unreadable-values)):
+  streaming the history of a Thing or Policy requires unrestricted `READ` on the whole Thing (`thing:/`) or Policy
+  (`policy:/`), independently of the path of the subscription.
 * **Explorer UI toasts**
   ([CVE-2026-151685](#security-fix-for-cve-2026-151685--stored-cross-site-scripting-in-the-explorer-ui)):
   error and info toasts show their texts as plain text; markup is no longer rendered.
