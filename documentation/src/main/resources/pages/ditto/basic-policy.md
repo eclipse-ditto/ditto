@@ -325,7 +325,8 @@ If an entry should apply to both the base namespace and all nested namespaces, b
 
 For a Policy, the namespace of the Policy itself is matched, also for entries it imports from Policies in other
 namespaces: an imported entry with `"namespaces": ["org.example"]` grants nothing on an importing Policy in the
-namespace `com.acme`. In the same way, importing entries of a Policy, or seeing them in the resolved view of an
+namespace `com.acme`. This applies to revokes as well: a `revoke` on `policy:/…` in such an entry does not restrict
+access to the Policy either. In the same way, importing entries of a Policy, or seeing them in the resolved view of an
 importing Policy, requires `READ` on them from entries which apply to the namespace of the imported Policy.
 
 As one entry applies its `thing:/` and `policy:/` permissions with the same `namespaces`, a subject which needs
