@@ -35,12 +35,14 @@ import org.eclipse.ditto.policies.api.commands.sudo.CheckPolicyPermissionsRespon
 import org.eclipse.ditto.policies.enforcement.PolicyEnforcer;
 import org.eclipse.ditto.policies.enforcement.PolicyEnforcerProvider;
 import org.eclipse.ditto.policies.model.EffectedImports;
+import org.eclipse.ditto.policies.model.EffectedPermissions;
 import org.eclipse.ditto.policies.model.ImportableType;
 import org.eclipse.ditto.policies.model.Label;
 import org.eclipse.ditto.policies.model.Permissions;
 import org.eclipse.ditto.policies.model.PoliciesModelFactory;
 import org.eclipse.ditto.policies.model.Policy;
 import org.eclipse.ditto.policies.model.PolicyId;
+import org.eclipse.ditto.policies.model.Resource;
 import org.eclipse.ditto.policies.model.ResourceKey;
 import org.eclipse.ditto.policies.model.ResourcePermissionFactory;
 import org.eclipse.ditto.policies.model.ResourcePermissions;
@@ -241,5 +243,62 @@ public final class PolicyCheckPermissionsStrategyTest extends AbstractPolicyComm
                 .containsEntry("readWrite", false)
                 .containsEntry("write", false)
                 .containsEntry("read", true);
+    }
+
+    @Test
+    public void policyResourceIsNotGrantedByEntryForOtherNamespaceButThingResourceIs() {
+        final Map<String, Boolean> results = checkWithEntryForNamespaces(List.of("org.example"));
+
+        assertThat(results)
+                .containsEntry("policyWrite", false)
+                .containsEntry("thingRead", true);
+    }
+
+    @Test
+    public void policyResourceIsGrantedByEntryForNamespaceOfPolicy() {
+        final Map<String, Boolean> results = checkWithEntryForNamespaces(List.of("org.example", "org.eclipse.ditto"));
+
+        assertThat(results)
+                .containsEntry("policyWrite", true)
+                .containsEntry("thingRead", true);
+    }
+
+    private Map<String, Boolean> checkWithEntryForNamespaces(final List<String> namespaces) {
+        final PolicyId localPolicyId = PolicyId.of("org.eclipse.ditto", "namespaced-policy");
+        final ResourceKey policyRootResource = ResourceKey.newInstance("policy", "/");
+        final Policy localPolicy = PoliciesModelFactory.newPolicyBuilder(localPolicyId)
+                .set(PoliciesModelFactory.newPolicyEntry(Label.of("namespaced"),
+                        List.of(AUTH_SUBJECT),
+                        List.of(Resource.newInstance(policyRootResource,
+                                        EffectedPermissions.newInstance(Permissions.newInstance("WRITE"),
+                                                Permissions.none())),
+                                Resource.newInstance(THING_ROOT_RESOURCE,
+                                        EffectedPermissions.newInstance(Permissions.newInstance("READ"),
+                                                Permissions.none()))),
+                        namespaces, ImportableType.IMPLICIT, null))
+                .build();
+        final PolicyEnforcerProvider provider = policyId ->
+                CompletableFuture.completedFuture(Optional.of(PolicyEnforcer.of(localPolicy)));
+        final PolicyCheckPermissionsStrategy underTest = new PolicyCheckPermissionsStrategy(
+                DefaultPolicyConfig.of(ConfigFactory.load("policy-test")), provider);
+        final CheckPolicyPermissions command = CheckPolicyPermissions.of(
+                localPolicyId,
+                Map.of(
+                        "policyWrite", ResourcePermissionFactory.newInstance(policyRootResource, List.of("WRITE")),
+                        "thingRead", ResourcePermissionFactory.newInstance(THING_ROOT_RESOURCE, List.of("READ"))
+                ),
+                DITTO_HEADERS
+        );
+
+        final Result<?> result = applyStrategy(underTest, getDefaultContext(), localPolicy, command);
+
+        final Dummy<?> mock = Dummy.mock();
+        result.accept((ResultVisitor) mock, null);
+        final ArgumentCaptor<CompletionStage<WithDittoHeaders>> responseCaptor =
+                ArgumentCaptor.forClass(CompletionStage.class);
+        verify(mock).onStagedQuery(any(), responseCaptor.capture(), isNull());
+        final CheckPolicyPermissionsResponse response =
+                (CheckPolicyPermissionsResponse) responseCaptor.getValue().toCompletableFuture().join();
+        return CheckPolicyPermissionsResponse.toMap(response.getPermissionsResults());
     }
 }

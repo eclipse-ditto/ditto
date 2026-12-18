@@ -55,6 +55,7 @@ import org.eclipse.ditto.internal.utils.config.DefaultScopedConfig;
 import org.eclipse.ditto.internal.utils.persistence.mongo.streaming.MongoReadJournal;
 import org.eclipse.ditto.internal.utils.persistentactors.AbstractPersistenceSupervisor;
 import org.eclipse.ditto.internal.utils.tracing.DittoTracingInitResource;
+import org.eclipse.ditto.json.JsonKey;
 import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.json.assertions.DittoJsonAssertions;
@@ -63,13 +64,16 @@ import org.eclipse.ditto.policies.api.commands.sudo.SudoRetrievePolicy;
 import org.eclipse.ditto.policies.enforcement.PolicyEnforcer;
 import org.eclipse.ditto.policies.enforcement.PolicyEnforcerProvider;
 import org.eclipse.ditto.policies.enforcement.config.NamespacePoliciesConfig;
+import org.eclipse.ditto.policies.model.EffectedImports;
 import org.eclipse.ditto.policies.model.EffectedPermissions;
+import org.eclipse.ditto.policies.model.ImportableType;
 import org.eclipse.ditto.policies.model.Label;
 import org.eclipse.ditto.policies.model.PoliciesModelFactory;
 import org.eclipse.ditto.policies.model.PoliciesResourceType;
 import org.eclipse.ditto.policies.model.Policy;
 import org.eclipse.ditto.policies.model.PolicyEntry;
 import org.eclipse.ditto.policies.model.PolicyId;
+import org.eclipse.ditto.policies.model.PolicyImports;
 import org.eclipse.ditto.policies.model.Resource;
 import org.eclipse.ditto.policies.model.ResourceKey;
 import org.eclipse.ditto.policies.model.Subject;
@@ -155,6 +159,9 @@ public final class PolicyCommandEnforcementTest {
             .set(POLICY_ENTRY)
             .build();
     private static final JsonObject POLICY_FULL_JSON = POLICY.toJson(FieldType.all());
+
+    private static final String OTHER_NAMESPACE = "org.example";
+    private static final PolicyId IMPORTED_POLICY_ID = PolicyId.of(OTHER_NAMESPACE, "imported");
 
     private ActorSystem system;
     private TestProbe pubSubMediatorProbe;
@@ -752,6 +759,233 @@ public final class PolicyCommandEnforcementTest {
         }};
     }
 
+    @Test
+    public void createPolicyWithWriteOnlyInEntryForOtherNamespaceFails() {
+        new TestKit(system) {{
+            final CreatePolicy createPolicy =
+                    CreatePolicy.of(policyWithAuthSubjectEntryForNamespaces(List.of(OTHER_NAMESPACE)), DITTO_HEADERS);
+
+            supervisor.tell(createPolicy, getRef());
+
+            expectMsgClass(PolicyNotCreatableException.class);
+            policyPersistenceActorProbe.expectNoMessage();
+        }};
+    }
+
+    @Test
+    public void retrievePolicyWithReadOnlyInEntryForOtherNamespaceFailsLikeForNonexistentPolicy() {
+        new TestKit(system) {{
+            mockPolicyEnforcerResponse(PolicyEnforcer.of(policyWithAuthSubjectEntryForNamespaces(
+                    List.of(OTHER_NAMESPACE, "my.namespace.*"))));
+
+            supervisor.tell(RetrievePolicy.of(POLICY_ID, DITTO_HEADERS), getRef());
+
+            expectMsgClass(PolicyNotAccessibleException.class);
+            policyPersistenceActorProbe.expectNoMessage();
+        }};
+    }
+
+    @Test
+    public void modifyPolicyWithWriteOnlyInEntryForOtherNamespaceFailsLikeForNonexistentPolicy() {
+        new TestKit(system) {{
+            mockPolicyEnforcerResponse(PolicyEnforcer.of(policyWithAuthSubjectEntryForNamespaces(
+                    List.of(OTHER_NAMESPACE))));
+
+            supervisor.tell(ModifyPolicy.of(POLICY_ID, POLICY, DITTO_HEADERS), getRef());
+
+            expectMsgClass(PolicyNotAccessibleException.class);
+            policyPersistenceActorProbe.expectNoMessage();
+        }};
+    }
+
+    @Test
+    public void modifyPolicyWithWriteInEntryForPolicyNamespaceIsForwarded() {
+        new TestKit(system) {{
+            mockPolicyEnforcerResponse(PolicyEnforcer.of(policyWithAuthSubjectEntryForNamespaces(
+                    List.of(OTHER_NAMESPACE, NAMESPACE))));
+            final ModifyPolicy modifyPolicy = ModifyPolicy.of(POLICY_ID, POLICY, DITTO_HEADERS);
+
+            supervisor.tell(modifyPolicy, getRef());
+
+            policyPersistenceActorProbe.expectMsg(modifyPolicy);
+        }};
+    }
+
+    @Test
+    public void modifyPolicyWithReadInEntryForPolicyNamespaceAndWriteOnlyInEntryForOtherNamespaceIsForbidden() {
+        new TestKit(system) {{
+            mockPolicyEnforcerResponse(PolicyEnforcer.of(Policy.newBuilder(POLICY_ID)
+                    .setRevision(POLICY_REVISION)
+                    .set(adminEntryOfSecondSubject())
+                    .forLabel("reader")
+                    .setSubject(AUTH_SUBJECT)
+                    .setGrantedPermissions(POLICIES_ROOT_RESOURCE_KEY, Permission.READ)
+                    .forLabel("writerForOtherNamespace")
+                    .setSubject(AUTH_SUBJECT)
+                    .setGrantedPermissions(POLICIES_ROOT_RESOURCE_KEY, Permission.WRITE)
+                    .exitLabel()
+                    .setNamespacesFor("writerForOtherNamespace", List.of(OTHER_NAMESPACE))
+                    .build()));
+
+            supervisor.tell(ModifyPolicy.of(POLICY_ID, POLICY, DITTO_HEADERS), getRef());
+
+            expectMsgClass(PolicyNotModifiableException.class);
+            policyPersistenceActorProbe.expectNoMessage();
+        }};
+    }
+
+    @Test
+    public void retrievePolicyIgnoresRevokeInEntryForOtherNamespace() {
+        new TestKit(system) {{
+            final Policy policy = Policy.newBuilder(POLICY_ID)
+                    .setRevision(POLICY_REVISION)
+                    .set(POLICY_ENTRY)
+                    .forLabel("revokerForOtherNamespace")
+                    .setSubject(AUTH_SUBJECT)
+                    .setRevokedPermissions(POLICIES_ROOT_RESOURCE_KEY, Permission.READ)
+                    .exitLabel()
+                    .setNamespacesFor("revokerForOtherNamespace", List.of(OTHER_NAMESPACE))
+                    .build();
+            mockPolicyEnforcerResponse(PolicyEnforcer.of(policy));
+            final RetrievePolicy retrievePolicy = RetrievePolicy.of(POLICY_ID, DITTO_HEADERS);
+
+            supervisor.tell(retrievePolicy, getRef());
+
+            policyPersistenceActorProbe.expectMsg(retrievePolicy);
+        }};
+    }
+
+    @Test
+    public void retrievePolicyWithReadInEntryForPolicyNamespaceReturnsPolicy() {
+        new TestKit(system) {{
+            final Policy policy = policyWithAuthSubjectEntryForNamespaces(List.of(OTHER_NAMESPACE, "my.*"));
+            mockPolicyEnforcerResponse(PolicyEnforcer.of(policy));
+            final RetrievePolicy retrievePolicy = RetrievePolicy.of(POLICY_ID, DITTO_HEADERS);
+
+            supervisor.tell(retrievePolicy, getRef());
+
+            policyPersistenceActorProbe.expectMsg(retrievePolicy);
+            final RetrievePolicyResponse response =
+                    RetrievePolicyResponse.of(POLICY_ID, policy.toJson(FieldType.all()), DITTO_HEADERS);
+            policyPersistenceActorProbe.reply(response);
+
+            assertRetrievePolicyResponse(expectMsgClass(RetrievePolicyResponse.class), response);
+        }};
+    }
+
+    @Test
+    public void retrievePolicyResponseOnlyContainsWhatEntriesForPolicyNamespaceGrant() {
+        new TestKit(system) {{
+            final Policy policy = Policy.newBuilder(POLICY_ID)
+                    .setRevision(POLICY_REVISION)
+                    .set(adminEntryOfSecondSubject())
+                    .forLabel("entriesReader")
+                    .setSubject(AUTH_SUBJECT)
+                    .setGrantedPermissions(POLICIES_ENTRIES_RESOURCE_KEY, Permission.READ)
+                    .forLabel("rootReaderForOtherNamespace")
+                    .setSubject(AUTH_SUBJECT)
+                    .setGrantedPermissions(POLICIES_ROOT_RESOURCE_KEY, Permission.READ)
+                    .exitLabel()
+                    .setNamespacesFor("rootReaderForOtherNamespace", List.of(OTHER_NAMESPACE))
+                    .build();
+            mockPolicyEnforcerResponse(PolicyEnforcer.of(policy));
+            final RetrievePolicy retrievePolicy = RetrievePolicy.of(POLICY_ID, DITTO_HEADERS);
+
+            supervisor.tell(retrievePolicy, getRef());
+
+            policyPersistenceActorProbe.expectMsg(retrievePolicy);
+            policyPersistenceActorProbe.reply(
+                    RetrievePolicyResponse.of(POLICY_ID, policy.toJson(FieldType.all()), DITTO_HEADERS));
+
+            final JsonObject entity = expectMsgClass(RetrievePolicyResponse.class).getEntity().asObject();
+            assertThat(entity.getKeys()).containsExactlyInAnyOrder(JsonKey.of("policyId"), JsonKey.of("entries"));
+        }};
+    }
+
+    @Test
+    public void retrievePolicyWithReadOnlyInImportedEntryForOtherNamespaceFailsLikeForNonexistentPolicy()
+            throws Exception {
+        new TestKit(system) {{
+            mockPolicyEnforcerResponse(importingPolicyEnforcer(List.of(OTHER_NAMESPACE)));
+
+            supervisor.tell(RetrievePolicy.of(POLICY_ID, DITTO_HEADERS), getRef());
+
+            expectMsgClass(PolicyNotAccessibleException.class);
+            policyPersistenceActorProbe.expectNoMessage();
+        }};
+    }
+
+    @Test
+    public void retrievePolicyWithReadInImportedEntryForPolicyNamespaceIsForwarded() throws Exception {
+        new TestKit(system) {{
+            mockPolicyEnforcerResponse(importingPolicyEnforcer(List.of(NAMESPACE)));
+            final RetrievePolicy retrievePolicy = RetrievePolicy.of(POLICY_ID, DITTO_HEADERS);
+
+            supervisor.tell(retrievePolicy, getRef());
+
+            policyPersistenceActorProbe.expectMsg(retrievePolicy);
+        }};
+    }
+
+    @Test
+    public void activateTokenIntegrationWithExecuteOnlyInEntryForOtherNamespaceFailsLikeForNonexistentPolicy() {
+        new TestKit(system) {{
+            final ActivateTokenIntegration activateTokenIntegration = ActivateTokenIntegration.of(POLICY_ID,
+                    Label.of("allowed"),
+                    Collections.singleton(SubjectId.newInstance("issuer:{{policy-entry:label}}:subject")),
+                    Instant.now(), DITTO_HEADERS);
+            mockPolicyEnforcerResponse(PolicyEnforcer.of(policyForActions().toBuilder()
+                    .setNamespacesFor("execute", List.of(OTHER_NAMESPACE))
+                    .build()));
+
+            supervisor.tell(activateTokenIntegration, getRef());
+
+            expectMsgClass(PolicyNotAccessibleException.class);
+            policyPersistenceActorProbe.expectNoMessage();
+        }};
+    }
+
+    private void mockPolicyEnforcerResponse(final PolicyEnforcer policyEnforcer) {
+        when(policyEnforcerProvider.getPolicyEnforcer(POLICY_ID))
+                .thenReturn(CompletableFuture.completedFuture(Optional.of(policyEnforcer)));
+    }
+
+    private static PolicyEntry adminEntryOfSecondSubject() {
+        return PolicyEntry.newInstance("admin", List.of(AUTH_SUBJECT_2),
+                Set.of(Resource.newInstance(POLICIES_ROOT_RESOURCE_KEY,
+                        EffectedPermissions.newInstance(Permission.DEFAULT_POLICY_PERMISSIONS, Set.of()))));
+    }
+
+    private static Policy policyWithAuthSubjectEntryForNamespaces(final List<String> namespaces) {
+        return Policy.newBuilder(POLICY_ID)
+                .setRevision(POLICY_REVISION)
+                .set(adminEntryOfSecondSubject())
+                .set(POLICY_ENTRY)
+                .setNamespacesFor(POLICY_ENTRY.getLabel(), namespaces)
+                .build();
+    }
+
+    private static PolicyEnforcer importingPolicyEnforcer(final List<String> namespacesOfImportedEntry)
+            throws Exception {
+        final Policy imported = Policy.newBuilder(IMPORTED_POLICY_ID)
+                .set(adminEntryOfSecondSubject())
+                .setImportableFor("admin", ImportableType.NEVER)
+                .set(POLICY_ENTRY)
+                .setImportableFor(POLICY_ENTRY.getLabel(), ImportableType.IMPLICIT)
+                .setNamespacesFor(POLICY_ENTRY.getLabel(), namespacesOfImportedEntry)
+                .build();
+        final Policy importing = Policy.newBuilder(POLICY_ID)
+                .setRevision(POLICY_REVISION)
+                .set(adminEntryOfSecondSubject())
+                .setPolicyImports(PolicyImports.newInstance(PoliciesModelFactory.newPolicyImport(IMPORTED_POLICY_ID,
+                        EffectedImports.newInstance(Collections.emptyList()))))
+                .build();
+        return PolicyEnforcer.withResolvedImports(importing, id -> CompletableFuture.completedFuture(
+                        IMPORTED_POLICY_ID.equals(id) ? Optional.of(imported) : Optional.empty()))
+                .toCompletableFuture()
+                .get();
+    }
+
     private static void assertRetrievePolicyResponse(final RetrievePolicyResponse actual,
             final RetrievePolicyResponse expected) {
 
@@ -858,6 +1092,10 @@ public final class PolicyCommandEnforcementTest {
     }
 
     private void mockPolicyEnforcerResponseForActions() {
+        mockPolicyEnforcerResponse(PolicyEnforcer.of(policyForActions()));
+    }
+
+    private static Policy policyForActions() {
         final PolicyEntry adminEntry = PolicyEntry.newInstance("admin",
                 List.of(AUTH_SUBJECT_2),
                 Set.of(Resource.newInstance(POLICIES_ROOT_RESOURCE_KEY,
@@ -873,16 +1111,13 @@ public final class PolicyCommandEnforcementTest {
                 ));
         final PolicyEntry allowedEntry = PolicyEntry.newInstance("allowed", List.of(), Set.of());
         final PolicyEntry forbiddenEntry = PolicyEntry.newInstance("forbidden", List.of(), Set.of());
-        final Policy policy = PoliciesModelFactory.newPolicyBuilder(POLICY_ID)
+        return PoliciesModelFactory.newPolicyBuilder(POLICY_ID)
                 .setRevision(POLICY_REVISION)
                 .set(adminEntry)
                 .set(executeEntry)
                 .set(allowedEntry)
                 .set(forbiddenEntry)
                 .build();
-
-        when(policyEnforcerProvider.getPolicyEnforcer(POLICY_ID))
-                .thenReturn(CompletableFuture.completedFuture(Optional.of(PolicyEnforcer.of(policy))));
     }
 
     private TestProbe createPubSubMediatorProbe() {

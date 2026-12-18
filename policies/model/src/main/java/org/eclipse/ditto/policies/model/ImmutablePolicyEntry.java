@@ -134,7 +134,7 @@ final class ImmutablePolicyEntry implements PolicyEntry {
      * @param label the Label of the PolicyEntry to create.
      * @param subjects the Subjects contained in the PolicyEntry to create.
      * @param resources the Resources of the PolicyEntry to create.
-     * @param namespaces the namespace patterns restricting which thing namespaces this entry applies to, or
+     * @param namespaces the namespace patterns restricting which thing and policy namespaces this entry applies to, or
      * {@code null} if the field is absent (never configured).
      * @param importableType specifies whether and how this entry is allowed to be imported by others.
      * @param allowedAdditions which types of additions are allowed when importing this entry, or {@code null}

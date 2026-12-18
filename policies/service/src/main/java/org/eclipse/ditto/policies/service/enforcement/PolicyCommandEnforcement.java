@@ -101,7 +101,7 @@ public final class PolicyCommandEnforcement
 
     @Override
     public CompletionStage<Signal<?>> authorizeSignal(final Signal<?> signal,
-            final PolicyEnforcer policyEnforcer) {
+            final PolicyEnforcer unfilteredPolicyEnforcer) {
 
         if (signal instanceof Command<?> command &&
                 command.getCategory() == Command.Category.QUERY && !command.getDittoHeaders().isResponseRequired()) {
@@ -109,6 +109,7 @@ public final class PolicyCommandEnforcement
             return CompletableFuture.completedFuture(null);
         }
 
+        final PolicyEnforcer policyEnforcer = forNamespaceOfPolicy(unfilteredPolicyEnforcer, signal);
         final Enforcer enforcer = policyEnforcer.getEnforcer();
         final var policyResourceKey = PoliciesResourceType.policyResource(signal.getResourcePath());
         final var authorizationContext = signal.getDittoHeaders().getAuthorizationContext();
@@ -200,8 +201,9 @@ public final class PolicyCommandEnforcement
 
     @Override
     public CompletionStage<PolicyCommandResponse<?>> filterResponse(final PolicyCommandResponse<?> commandResponse,
-            final PolicyEnforcer policyEnforcer) {
+            final PolicyEnforcer unfilteredPolicyEnforcer) {
 
+        final PolicyEnforcer policyEnforcer = forNamespaceOfPolicy(unfilteredPolicyEnforcer, commandResponse);
         if (commandResponse instanceof RetrievePolicyResponse retrieveResp
                 && isResolvedView(retrieveResp.getDittoHeaders())) {
             return resolveAndRebuildResponse(retrieveResp)
@@ -216,6 +218,18 @@ public final class PolicyCommandEnforcement
             result = commandResponse;
         }
         return CompletableFuture.completedFuture(result);
+    }
+
+    // As for things, an entry restricted by "namespaces" grants nothing on a policy in another namespace, also when
+    // it is imported.
+    private static PolicyEnforcer forNamespaceOfPolicy(final PolicyEnforcer policyEnforcer, final Signal<?> signal) {
+        if (signal instanceof WithEntityId withEntityId) {
+            return policyEnforcer.forNamespace(PolicyId.of(withEntityId.getEntityId()).getNamespace());
+        }
+        LOGGER.warn("Processed signal which does not have an entityId: {}", signal);
+        throw DittoInternalErrorException.newBuilder()
+                .dittoHeaders(signal.getDittoHeaders())
+                .build();
     }
 
     private <T extends PolicyQueryCommandResponse<T>> T applyEnforcerJsonView(

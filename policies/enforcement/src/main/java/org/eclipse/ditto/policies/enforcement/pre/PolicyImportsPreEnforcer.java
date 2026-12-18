@@ -151,9 +151,11 @@ public class PolicyImportsPreEnforcer implements PreEnforcer {
 
     private CompletionStage<PolicyEnforcer> getPolicyEnforcer(final PolicyId policyId,
             final DittoHeaders dittoHeaders) {
+        // Narrowed to the namespace of the imported policy, as for a direct read of it.
         return policyEnforcerProvider.getPolicyEnforcer(policyId)
-                .thenApply(policyEnforcerOpt -> policyEnforcerOpt.orElseThrow(
-                        policyNotAccessible(policyId, dittoHeaders)));
+                .thenApply(policyEnforcerOpt -> policyEnforcerOpt
+                        .map(policyEnforcer -> policyEnforcer.forNamespace(policyId.getNamespace()))
+                        .orElseThrow(policyNotAccessible(policyId, dittoHeaders)));
     }
 
     private static Supplier<PolicyNotAccessibleException> policyNotAccessible(

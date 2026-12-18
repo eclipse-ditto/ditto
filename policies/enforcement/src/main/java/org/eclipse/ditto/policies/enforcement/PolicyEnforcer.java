@@ -94,10 +94,10 @@ public final class PolicyEnforcer {
     // Single-slot memo for the root-only variant, whose value does not depend on the resource key. Volatile
     // rather than a Cache because it is a single reference read on the hot path.
     @Nullable private volatile JsonArray rootOnlyReadGrantedSubjectsHeaderValue;
-    // Single-slot memo like the one above: a pure function of the policy entries applicable to thingNamespace.
+    // Single-slot memo like the one above: a pure function of the policy entries applicable to the namespace.
     @Nullable private volatile Map<AuthorizationSubject, Set<JsonPointer>> readRevokedThingResourcePathsBySubject;
     // set on forNamespace children, whose policy still contains the entries of all namespaces
-    @Nullable private final String thingNamespace;
+    @Nullable private final String namespace;
     // The read-classification bound (<= 0 means unbounded), kept so forNamespace children can inherit it:
     // the things-service hot path calls classifyReadSubjects on the namespace-filtered child, so its cache
     // must be bounded too (unlike the child's namespace cache, which stays empty).
@@ -139,9 +139,9 @@ public final class PolicyEnforcer {
             final Cache<String, PolicyEnforcer> namespaceEnforcerCache,
             final long readClassificationCacheMaxSize,
             @Nullable final Integer authorizationMemoMaxSize,
-            @Nullable final String thingNamespace) {
+            @Nullable final String namespace) {
         this.policy = policy;
-        this.thingNamespace = thingNamespace;
+        this.namespace = namespace;
         this.enforcer = enforcer;
         this.namespaceEnforcerCache = namespaceEnforcerCache;
         this.readClassificationCacheMaxSize = readClassificationCacheMaxSize;
@@ -616,7 +616,7 @@ public final class PolicyEnforcer {
             final Map<AuthorizationSubject, Set<JsonPointer>> pathsBySubject = new LinkedHashMap<>();
             if (null != policy) {
                 for (final PolicyEntry entry : policy.getEntriesSet()) {
-                    if (null == thingNamespace || entry.appliesToNamespace(thingNamespace)) {
+                    if (null == namespace || entry.appliesToNamespace(namespace)) {
                         collectReadRevokedThingResourcePaths(entry, pathsBySubject);
                     }
                 }
@@ -677,32 +677,33 @@ public final class PolicyEnforcer {
 
     /**
      * Returns a new {@code PolicyEnforcer} whose enforcer only considers policy entries applicable to the given
-     * thing namespace. If no entries have namespace restrictions, returns {@code this} unchanged (optimization).
+     * namespace of the thing or policy being enforced. If no entries have namespace restrictions, returns
+     * {@code this} unchanged (optimization).
      * <p>
      * <strong>Note:</strong> The returned enforcer's {@link #getPolicy()} still returns the full unfiltered policy
      * (including entries that do not match the given namespace). Only {@link #getEnforcer()} is filtered. Callers
      * that need to inspect policy entries directly should use the enforcer for permission checks, not the policy.
      *
-     * @param thingNamespace the namespace of the thing being enforced.
+     * @param namespace the namespace of the thing or policy being enforced.
      * @return a {@code PolicyEnforcer} filtered for the given namespace.
      * @since 3.9.0
      */
-    public PolicyEnforcer forNamespace(final String thingNamespace) {
-        checkNotNull(thingNamespace, "thingNamespace");
+    public PolicyEnforcer forNamespace(final String namespace) {
+        checkNotNull(namespace, "namespace");
         // Memoize per namespace: building the filtered enforcer rebuilds the whole TreeBasedPolicyEnforcer,
         // which previously happened on every enforced signal (dominant CPU hotspot). computeForNamespace
         // always returns a non-null value (this instance or a filtered one), satisfying Caffeine's contract.
-        return namespaceEnforcerCache.get(thingNamespace, this::computeForNamespace);
+        return namespaceEnforcerCache.get(namespace, this::computeForNamespace);
     }
 
-    private PolicyEnforcer computeForNamespace(final String thingNamespace) {
+    private PolicyEnforcer computeForNamespace(final String namespace) {
         if (policy == null) {
             return this;
         }
         boolean anyFiltered = false;
         final List<PolicyEntry> filteredEntries = new ArrayList<>();
         for (final PolicyEntry entry : policy) {
-            if (entry.appliesToNamespace(thingNamespace)) {
+            if (entry.appliesToNamespace(namespace)) {
                 filteredEntries.add(entry);
             } else {
                 anyFiltered = true;
@@ -722,7 +723,7 @@ public final class PolicyEnforcer {
         // The child's own namespace cache stays empty (forNamespace is never called on the child), so leave
         // that unbounded.
         return new PolicyEnforcer(policy, filteredEnforcer, Caffeine.newBuilder().build(),
-                readClassificationCacheMaxSize, authorizationMemoMaxSize, thingNamespace);
+                readClassificationCacheMaxSize, authorizationMemoMaxSize, namespace);
     }
 
 }
