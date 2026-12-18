@@ -393,6 +393,61 @@ public final class ThingCommandEnforcementPartialReadResponseTest {
                 false, true);
     }
 
+    @Test
+    public void nullFeatureDefinitionIsReturnedAsNullToReader() {
+        final PolicyEnforcer policyEnforcer = policy("""
+                "thing:/": {"grant": ["READ"], "revoke": []}""");
+
+        final ThingQueryCommandResponse<?> filtered = filter(policyEnforcer, RetrieveFeatureDefinitionResponse.of(
+                THING_ID, "f", ThingsModelFactory.nullFeatureDefinition(), headers()));
+
+        final JsonValue entity = filtered.getEntity(filtered.getImplementedSchemaVersion());
+        assertThat(entity.isNull()).isTrue();
+        assertThat(entity.isArray()).isTrue();
+        assertThat(entity.toString()).isEqualTo("null");
+    }
+
+    @Test
+    public void nullValuesAreReturnedUnchangedToReader() {
+        final PolicyEnforcer policyEnforcer = policy("""
+                "thing:/attributes": {"grant": ["READ"], "revoke": []}""");
+
+        for (final JsonValue nullValue : new JsonValue[]{JsonFactory.nullArray(), JsonFactory.nullObject(),
+                JsonFactory.nullLiteral()}) {
+            final RetrieveAttributeResponse filtered = (RetrieveAttributeResponse) filter(policyEnforcer,
+                    RetrieveAttributeResponse.of(THING_ID, CONFIG, nullValue, headers()));
+
+            assertThat(filtered.getAttributeValue()).as(nullValue.getClass().getSimpleName()).isSameAs(nullValue);
+        }
+    }
+
+    @Test
+    public void nullValuesAreNotAccessibleIfRevoked() {
+        final PolicyEnforcer policyEnforcer = policy("""
+                "thing:/": {"grant": ["READ"], "revoke": []},
+                "thing:/attributes/config": {"grant": [], "revoke": ["READ"]}""");
+
+        for (final JsonValue nullValue : new JsonValue[]{JsonFactory.nullArray(), JsonFactory.nullObject(),
+                JsonFactory.nullLiteral()}) {
+            assertThat(filterError(policyEnforcer, RetrieveAttributeResponse.of(THING_ID, CONFIG, nullValue, headers())))
+                    .as(nullValue.getClass().getSimpleName())
+                    .isInstanceOf(AttributeNotAccessibleException.class);
+        }
+    }
+
+    @Test
+    public void nullValuesAreNotAccessibleWithReadOnlyBelowThem() {
+        final PolicyEnforcer policyEnforcer = policy("""
+                "thing:/attributes/config/x": {"grant": ["READ"], "revoke": []}""");
+
+        for (final JsonValue nullValue : new JsonValue[]{JsonFactory.nullArray(), JsonFactory.nullObject(),
+                JsonFactory.nullLiteral()}) {
+            assertThat(filterError(policyEnforcer, RetrieveAttributeResponse.of(THING_ID, CONFIG, nullValue, headers())))
+                    .as(nullValue.getClass().getSimpleName())
+                    .isInstanceOf(AttributeNotAccessibleException.class);
+        }
+    }
+
     private ThingQueryCommandResponse<?> filter(final PolicyEnforcer policyEnforcer,
             final ThingCommandResponse<?> response) {
 
