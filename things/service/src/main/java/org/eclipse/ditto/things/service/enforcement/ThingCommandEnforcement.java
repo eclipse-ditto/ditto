@@ -374,8 +374,17 @@ final class ThingCommandEnforcement
             if (resourcePath.isEmpty()) {
                 throw notAccessible(response);
             }
-            return buildJsonViewAtPath(resourcePath, entity, response.getDittoHeaders().getAuthorizationContext(),
-                    enforcer).orElseThrow(() -> notAccessible(response));
+            final AuthorizationContext authorizationContext = response.getDittoHeaders().getAuthorizationContext();
+            if (entity.isNull()) {
+                // a JSON null - also a "null" array like the one of a deleted feature definition - has nothing to
+                // filter: it is returned as it is if a null at its path is part of the view on the whole thing (the
+                // view of an array would be built from its elements, turning a "null" array into an empty one)
+                return buildJsonViewAtPath(resourcePath, JsonFactory.nullLiteral(), authorizationContext, enforcer)
+                        .map(view -> entity)
+                        .orElseThrow(() -> notAccessible(response));
+            }
+            return buildJsonViewAtPath(resourcePath, entity, authorizationContext, enforcer)
+                    .orElseThrow(() -> notAccessible(response));
         }
     }
 
