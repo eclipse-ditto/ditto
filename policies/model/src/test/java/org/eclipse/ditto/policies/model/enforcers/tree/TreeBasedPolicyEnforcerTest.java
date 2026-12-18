@@ -26,9 +26,11 @@ import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.policies.model.Permissions;
 import org.eclipse.ditto.policies.model.PoliciesResourceType;
 import org.eclipse.ditto.policies.model.Policy;
+import org.eclipse.ditto.policies.model.PolicyBuilder;
 import org.eclipse.ditto.policies.model.PolicyId;
 import org.eclipse.ditto.policies.model.ResourceKey;
 import org.eclipse.ditto.policies.model.SubjectType;
+import org.eclipse.ditto.policies.model.enforcers.PolicyEnforcers;
 import org.junit.Test;
 
 /**
@@ -256,4 +258,67 @@ public final class TreeBasedPolicyEnforcerTest {
         assertThat(accessiblePaths).doesNotContain(JsonPointer.of("/attributes/hidden"));
     }
 
+    private static final JsonObject THING_WITH_ARRAY = JsonFactory.readFrom("{\"attributes\":{" +
+            "\"users\":[{\"name\":\"alice\",\"password\":\"pw-1\"},\"plain\",[{\"name\":\"bob\",\"password\":\"pw-2\"}]]," +
+            "\"config\":\"secret\"}}").asObject();
+
+    @Test
+    public void buildJsonViewFiltersObjectsInArraysByRevokeBelowTheArray() {
+        final Policy policy = arrayPolicy("+/", "-/attributes/users/password");
+
+        assertThat(rootView(TreeBasedPolicyEnforcer.createInstance(policy), THING_WITH_ARRAY))
+                .isEqualTo(JsonFactory.readFrom("{\"attributes\":{" +
+                        "\"users\":[{\"name\":\"alice\"},\"plain\",[{\"name\":\"bob\"}]],\"config\":\"secret\"}}"));
+    }
+
+    @Test
+    public void buildJsonViewFiltersObjectsInArraysByGrantBelowTheArray() {
+        final Policy policy = arrayPolicy("+/attributes/users/name");
+
+        assertThat(rootView(TreeBasedPolicyEnforcer.createInstance(policy), THING_WITH_ARRAY))
+                .isEqualTo(JsonFactory.readFrom("{\"attributes\":{\"users\":[{\"name\":\"alice\"},[{\"name\":\"bob\"}]]}}"));
+    }
+
+    @Test
+    public void buildJsonViewOfArraysIsTheSameAsOfTheTrieBasedEnforcer() {
+        final String[][] policies = {
+                {"+/"},
+                {"+/", "-/attributes/users/password"},
+                {"+/attributes/users/name"},
+                {"+/attributes/config/pin"},
+                {"+/attributes/users/0"},
+                {"+/", "-/attributes/users", "+/attributes/users/name"},
+                {"+/", "-/attributes", "+/attributes/users/name"},
+                {"+/", "-/attributes/users/name", "-/attributes/users/password"},
+                {"-/", "+/attributes/users/password"}
+        };
+        for (final String[] grantsAndRevokes : policies) {
+            final Policy policy = arrayPolicy(grantsAndRevokes);
+            assertThat(rootView(TreeBasedPolicyEnforcer.createInstance(policy), THING_WITH_ARRAY))
+                    .describedAs(String.join(", ", grantsAndRevokes))
+                    .isEqualTo(rootView(PolicyEnforcers.throughputOptimizedEvaluator(policy), THING_WITH_ARRAY));
+        }
+    }
+
+    private static Policy arrayPolicy(final String... grantsAndRevokes) {
+        PolicyBuilder.LabelScoped builder = Policy.newBuilder(PolicyId.of("namespace", "id"))
+                .forLabel("label")
+                .setSubject("test:subject", SubjectType.GENERATED);
+        for (final String grantOrRevoke : grantsAndRevokes) {
+            final String path = grantOrRevoke.substring(1);
+            builder = grantOrRevoke.startsWith("-")
+                    ? builder.setRevokedPermissions(PoliciesResourceType.thingResource(path), "READ")
+                    : builder.setGrantedPermissions(PoliciesResourceType.thingResource(path), "READ");
+        }
+        return builder.build();
+    }
+
+    private static JsonObject rootView(final org.eclipse.ditto.policies.model.enforcers.Enforcer enforcer,
+            final JsonObject json) {
+
+        return enforcer.buildJsonView(PoliciesResourceType.thingResource(JsonPointer.empty()), json,
+                AuthorizationContext.newInstance(DittoAuthorizationContextType.UNSPECIFIED,
+                        AuthorizationSubject.newInstance("test:subject")),
+                Permissions.newInstance("READ"));
+    }
 }
