@@ -16,6 +16,8 @@ import autoComplete from '@tarekraafat/autocomplete.js';
 import * as ace from 'ace-builds/src-noconflict/ace';
 import { Modal, Toast } from 'bootstrap';
 import DOMPurify from 'dompurify';
+import { addDropDownEntry } from './utils/dropDown.js';
+import { createToastElement, ToastType } from './utils/toast.js';
 
 // Disable Ace worker loading globally — the JSON worker would try to fetch
 // from a CDN, which fails in restricted environments. Workers are only used
@@ -174,20 +176,8 @@ export function addDropDownEntries(target: HTMLUListElement, labels: Array<strin
   })
 }
 
-/**
- * Add a drop down items or header to Bootstrap dropdown
- * @param {HTMLElement} target target element
- * @param {string} label label of items for the drop down
- * @param {string} value (optional) additional data tag for the drop down item
- * @param {boolean} isHeader (optional) true to add a header line
- */
-export function addDropDownEntry(target: HTMLUListElement, label: string, isHeader: boolean = false, value?: string) {
-  const li = document.createElement('li');
-  li.innerHTML = isHeader ?
-    `<h6 class="dropdown-header" data-value='${value}'>${sanitizeHTML(label)}</h6>` :
-    `<a class="dropdown-item" data-value='${value}'>${sanitizeHTML(label)}</a>`;
-  target.appendChild(li);
-}
+// builds dropdown entries via DOM APIs, see there:
+export { addDropDownEntry };
 
 /**
  * Add a tab pane in the UI. tab header and tab contens are added
@@ -242,45 +232,24 @@ export function sanitizeHTML(unsafeString: string) {
 
 /**
  * Show an info toast
- * @param {string} message Message for toast
- * @param {string} header Header for toast
+ * @param {string} message Message for toast, shown as text
+ * @param {string} header Header for toast, shown as text
  */
 export function showInfoToast(message: string, header: string = 'Info') {
-  const domToast = document.createElement('div');
-  domToast.classList.add('toast');
-  domToast.innerHTML = `<div class="toast-header toast-header-info">
-  <i class="bi me-2 bi-info-circle-fill"></i>
-  <strong class="me-auto">${sanitizeHTML(header)}</strong>
-  <small>${status}</small>
-  <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
-  </div>
-  <div class="toast-body">${sanitizeHTML(message)}</div>`;
-
-  dom.toastContainer.appendChild(domToast);
-  domToast.addEventListener("hidden.bs.toast", () => {
-    domToast.remove();
-  });
-  const bsToast = new Toast(domToast);
-  bsToast.show();
+  showToast(createToastElement(ToastType.INFO, message, header));
 }
 
 /**
  * Show an error toast
- * @param {string} message Message for toast
- * @param {string} header Header for toast
- * @param {string} status Status text for toas
+ * @param {string} message Message for toast, shown as text
+ * @param {string} header Header for toast, shown as text
+ * @param {string} status Status text for toast, shown as text
  */
 export function showError(message: string, header: string = 'Error', status: string = '') {
-  const domToast = document.createElement('div');
-  domToast.classList.add('toast');
-  domToast.innerHTML = `<div class="toast-header toast-header-warn alert-danger">
-  <i class="bi me-2 bi-exclamation-triangle-fill"></i>
-  <strong class="me-auto">${sanitizeHTML(header)}</strong>
-  <small>${status}</small>
-  <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
-  </div>
-  <div class="toast-body">${sanitizeHTML(message)}</div>`;
+  showToast(createToastElement(ToastType.ERROR, message, header, status));
+}
 
+function showToast(domToast: HTMLDivElement) {
   dom.toastContainer.appendChild(domToast);
   domToast.addEventListener("hidden.bs.toast", () => {
     domToast.remove();
