@@ -180,8 +180,8 @@ below it; the response is then filtered to what the requester may read. This fil
   granted — e.g. with `READ` granted on `thing:/` and revoked on `thing:/attributes/users/password`, retrieving
   `attributes/users` returned the `password` of all users,
 * **strings, numbers and booleans** were returned completely to requesters who may only read a path below them,
-* fields named like the identity and metadata fields of a Thing (`thingId`, `_namespace`, `_revision`, `_modified`,
-  `_created`) were returned from **any** retrieved part of a Thing to every requester who may read any part of it.
+* fields named `thingId` were returned from **any** retrieved part of a Thing to every requester who may read any
+  part of it.
 
 Retrieving the whole Thing correctly hid all these values. This applies to the HTTP API and the Ditto Protocol, for
 the twin and the live channel.
@@ -262,8 +262,7 @@ behavior for requesters who may read Things and Policies only partially:
   ([CVE-2026-152786](#security-fix-for-cve-2026-152786--retrieving-a-part-of-a-thing-returns-values-the-requester-may-not-read)):
   a requester who may read only parts of a value which is not a JSON object gets the "not accessible" error (`404`)
   instead of the value, or an array containing only the fields of its JSON objects it may read. Fields named
-  `thingId`, `_namespace`, `_revision`, `_modified` or `_created` inside parts of a Thing are only returned if the
-  requester may read them.
+  `thingId` inside parts of a Thing are only returned if the requester may read them.
 * **Sorted search**
   ([CVE-2026-152212](#security-fix-for-cve-2026-152212--search-sorting-and-paging-cursor-disclose-unreadable-field-values)):
   sorting by a field leaves out the Things on which the requester may not read that field, and Things whose value of
