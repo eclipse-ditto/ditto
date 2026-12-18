@@ -382,7 +382,8 @@ public final class ThingCommandEnforcementPartialReadResponseTest {
                 thing.toJson(org.eclipse.ditto.base.model.json.FieldType.all()), headers())).getEntity().asObject();
 
         assertThat(view.getValue("thingId")).contains(JsonValue.of(THING_ID.toString()));
-        assertThat(view.getValue("_revision")).contains(JsonValue.of(3L));
+        // 3.8 only allowlists the thingId
+        assertThat(view.contains("_revision")).isFalse();
         assertThat(view.getValue("features/f/properties/public")).contains(JsonValue.of(1));
         assertThat(view.contains("attributes")).isFalse();
     }

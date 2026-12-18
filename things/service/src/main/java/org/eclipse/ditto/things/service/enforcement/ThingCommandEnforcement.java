@@ -546,8 +546,8 @@ final class ThingCommandEnforcement
 
     /**
      * Restrict view on a JSON object by enforcer.
-     * The allowlisted fields ({@code thingId}, {@code _revision}, ...) are fields of the thing itself: they are only
-     * kept in a view on the whole thing, not in a view on a part of it, which may contain fields of the same names.
+     * The allowlisted field {@code thingId} is a field of the thing itself: it is only
+     * kept in a view on the whole thing, not in a view on a part of it, which may contain a field of the same name.
      *
      * @param responseEntity the JSON object to restrict view on.
      * @param response the command response containing the object.
