@@ -40,6 +40,7 @@ import org.eclipse.ditto.base.model.signals.commands.streaming.StreamingSubscrip
 import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonFieldSelector;
 import org.eclipse.ditto.json.JsonKey;
+import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.json.JsonObjectBuilder;
 import org.eclipse.ditto.json.JsonParseOptions;
@@ -137,7 +138,7 @@ public final class PolicyCommandEnforcement
                     authorizationContext, Permission.READ)) {
                 authorizedCommand = signal;
             } else {
-                throw errorForUnauthorizedPolicySignal(signal, enforcer);
+                throw errorForPolicyCommand(signal);
             }
         } else {
             final String permission = Permission.READ;
