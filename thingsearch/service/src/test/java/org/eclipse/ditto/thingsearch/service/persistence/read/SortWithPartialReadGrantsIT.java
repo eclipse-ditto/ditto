@@ -111,9 +111,13 @@ public final class SortWithPartialReadGrantsIT extends AbstractReadPersistenceIT
     }
 
     @Test
-    public void sortByRevokedFieldFindsNothing() {
-        assertThat(sortedFor(SUBJECT_SECRET_REVOKED, sortByAttribute("secret", SortDirection.ASC))).isEmpty();
-        assertThat(sortedFor(SUBJECT_SECRET_REVOKED, sortByAttribute("secret", SortDirection.DESC))).isEmpty();
+    public void sortByRevokedFieldFindsOnlyThingsWithoutTheField() {
+        // the search index of 3.x only contains grants and revokes for paths present in a thing: the thing without
+        // the revoked field is readable at the closest existing path ("attributes") and sorts as null
+        assertThat(sortedFor(SUBJECT_SECRET_REVOKED, sortByAttribute("secret", SortDirection.ASC)))
+                .containsExactly(THING_NO_SECRET);
+        assertThat(sortedFor(SUBJECT_SECRET_REVOKED, sortByAttribute("secret", SortDirection.DESC)))
+                .containsExactly(THING_NO_SECRET);
     }
 
     @Test
@@ -185,8 +189,10 @@ public final class SortWithPartialReadGrantsIT extends AbstractReadPersistenceIT
     }
 
     @Test
-    public void sortByRevokedFieldInsideObjectFindsNothing() {
-        assertThat(sortedFor(SUBJECT_PIN_REVOKED, sortByAttribute("config/pin", SortDirection.ASC))).isEmpty();
+    public void sortByRevokedFieldInsideObjectFindsOnlyThingsWithoutTheField() {
+        // see sortByRevokedFieldFindsOnlyThingsWithoutTheField
+        assertThat(sortedFor(SUBJECT_PIN_REVOKED, sortByAttribute("config/pin", SortDirection.ASC)))
+                .containsExactly(THING_NO_SECRET);
         assertThat(sortedFor(SUBJECT_FULL, sortByAttribute("config/pin", SortDirection.ASC)))
                 .containsExactly(THING_NO_SECRET, THING_BANANA, THING_APPLE, THING_CHERRY, THING_MANGO);
     }
@@ -196,8 +202,10 @@ public final class SortWithPartialReadGrantsIT extends AbstractReadPersistenceIT
         final SortFieldExpression property = ef.sortByFeatureProperty(FEATURE_ID, "on");
         final SortFieldExpression desiredProperty = ef.sortByFeatureDesiredProperty(FEATURE_ID, "on");
 
+        // the search index of 3.x only contains grants for paths present in a thing: the thing without the feature
+        // is not readable at the closest existing path (the root) and is not part of the result
         assertThat(sortedFor(SUBJECT_FEATURE_PROPERTY, new SortOption(property, SortDirection.ASC), thingIdAsc()))
-                .containsExactly(THING_NO_SECRET, THING_BANANA, THING_APPLE, THING_CHERRY, THING_MANGO);
+                .containsExactly(THING_BANANA, THING_APPLE, THING_CHERRY, THING_MANGO);
         assertThat(sortedFor(SUBJECT_FEATURE_PROPERTY, new SortOption(desiredProperty, SortDirection.ASC)))
                 .isEmpty();
         assertThat(sortedFor(SUBJECT_FULL, new SortOption(desiredProperty, SortDirection.ASC), thingIdAsc()))

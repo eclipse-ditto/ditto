@@ -128,7 +128,8 @@ If not specified, results are sorted ascending by Thing ID: `sort(+thingId)`.
 A sorted result only contains Things whose sort fields you may read:
 
 * A Thing is not part of the result if you lack `READ` permission on one of its sort fields, the same as when you
-  filter on that field. A sort field that is absent in a Thing you may read sorts as `null`.
+  filter on that field. A Thing in which a sort field is absent sorts as `null` if you may read the closest part
+  of it that exists (e.g. `attributes` for an absent attribute), otherwise it is not part of the result.
 * Sorting by fields with object values is not supported: a Thing whose value of a sort field is a JSON object (or
   an array containing one) is not part of the result.
 * Sorting by `thingId` and `namespace` is not restricted.

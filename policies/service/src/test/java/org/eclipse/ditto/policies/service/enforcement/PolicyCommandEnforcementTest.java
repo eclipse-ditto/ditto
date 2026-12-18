@@ -705,14 +705,16 @@ public final class PolicyCommandEnforcementTest {
     }
 
     @Test
-    public void modifyPolicyWithWriteOnlyInEntryForOtherNamespaceFailsLikeForNonexistentPolicy() {
+    public void modifyPolicyWithWriteOnlyInEntryForOtherNamespaceFails() {
         new TestKit(system) {{
             mockPolicyEnforcerResponse(PolicyEnforcer.of(policyWithAuthSubjectEntryForNamespaces(
                     List.of(OTHER_NAMESPACE))));
 
             supervisor.tell(ModifyPolicy.of(POLICY_ID, POLICY, DITTO_HEADERS), getRef());
 
-            expectMsgClass(PolicyNotAccessibleException.class);
+            // 3.9 answers with the regular error of the command; hiding the existence of policies without any
+            // permission of the requester (same error as for a nonexistent policy) is only part of 4.0
+            expectMsgClass(PolicyNotModifiableException.class);
             policyPersistenceActorProbe.expectNoMessage();
         }};
     }
@@ -847,7 +849,7 @@ public final class PolicyCommandEnforcementTest {
     }
 
     @Test
-    public void activateTokenIntegrationWithExecuteOnlyInEntryForOtherNamespaceFailsLikeForNonexistentPolicy() {
+    public void activateTokenIntegrationWithExecuteOnlyInEntryForOtherNamespaceFails() {
         new TestKit(system) {{
             final ActivateTokenIntegration activateTokenIntegration = ActivateTokenIntegration.of(POLICY_ID,
                     Label.of("allowed"),
@@ -859,7 +861,9 @@ public final class PolicyCommandEnforcementTest {
 
             supervisor.tell(activateTokenIntegration, getRef());
 
-            expectMsgClass(PolicyNotAccessibleException.class);
+            // 3.9 answers with the regular error of the command; hiding the existence of policies without any
+            // permission of the requester (same error as for a nonexistent policy) is only part of 4.0
+            expectMsgClass(PolicyActionFailedException.class);
             policyPersistenceActorProbe.expectNoMessage();
         }};
     }
