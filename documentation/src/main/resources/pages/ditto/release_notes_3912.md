@@ -336,7 +336,7 @@ most once every 10 seconds instead of once per entry.
 
 #### Apply the namespaces of policy entries to policy commands
 
-PR [#2714](https://github.com/eclipse-ditto/ditto/pull/2714) fixes the
+Issue [#2712](https://github.com/eclipse-ditto/ditto/issues/2712) / PR [#2714](https://github.com/eclipse-ditto/ditto/pull/2714) fixes the
 [`namespaces`](basic-policy.html#namespaces) of policy entries, which only restricted access to Things.
 Policy commands were evaluated against all entries, so an entry restricted to another namespace — also one imported
 from a Policy in another namespace — granted its `policy:/` permissions on every Policy containing or importing it. Now,
