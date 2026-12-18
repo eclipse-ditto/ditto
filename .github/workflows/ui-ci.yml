@@ -47,3 +47,6 @@ jobs:
       - name: Build UI with node
         run: npm run build
         working-directory: ./ui
+      - name: Run UI tests
+        run: npm test
+        working-directory: ./ui
