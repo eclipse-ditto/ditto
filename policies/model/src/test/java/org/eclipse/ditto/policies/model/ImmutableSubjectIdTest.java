@@ -92,6 +92,26 @@ public final class ImmutableSubjectIdTest extends LengthRestrictionTestBase {
     }
 
     @Test
+    public void subjectCanBeUrl() {
+        final SubjectId underTest = ImmutableSubjectId.of("google:https://example.com/me");
+
+        assertThat(underTest.getIssuer().toString()).hasToString("google");
+        assertThat(underTest.getSubject()).isEqualTo("https://example.com/me");
+        assertThat((CharSequence) underTest)
+                .isEqualTo(SubjectId.newInstance(SubjectIssuer.GOOGLE, "https://example.com/me"));
+    }
+
+    @Test
+    public void issuerWithoutSubjectIsInvalid() {
+        final String[] invalidSubjectIds = {"google:", "https://example.com", "https://example.com:", ":"};
+        for (final String invalidSubjectId : invalidSubjectIds) {
+            assertThatExceptionOfType(SubjectIdInvalidException.class)
+                    .as(invalidSubjectId)
+                    .isThrownBy(() -> ImmutableSubjectId.of(invalidSubjectId));
+        }
+    }
+
+    @Test
     public void newSubjectIdWithPlaceholderInputCreatesSubjectIdWithEmptyIssuerAndPlaceholderInputAsSubject() {
         final String placeholderInput = "a{{ prefix:name }}z";
         final SubjectId underTest = ImmutableSubjectId.of(placeholderInput);

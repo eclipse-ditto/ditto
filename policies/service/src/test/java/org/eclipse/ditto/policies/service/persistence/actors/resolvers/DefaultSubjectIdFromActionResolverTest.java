@@ -72,7 +72,7 @@ public final class DefaultSubjectIdFromActionResolverTest {
     @Test
     public void doNotResolveIfSubjectIsEmpty() {
         final Collection<SubjectId> subjectIds = List.of(SubjectId.newInstance("integration:{{fn:delete()}}"));
-        assertThatExceptionOfType(IllegalArgumentException.class)
+        assertThatExceptionOfType(SubjectIdInvalidException.class)
                 .isThrownBy(() -> DefaultSubjectIdFromActionResolver.resolveSubjectId(ENTRY, subjectIds));
     }
 
