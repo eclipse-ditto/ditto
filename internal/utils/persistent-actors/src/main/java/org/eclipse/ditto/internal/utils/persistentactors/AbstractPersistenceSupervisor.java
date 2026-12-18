@@ -509,10 +509,22 @@ public abstract class AbstractPersistenceSupervisor<E extends EntityId, S extend
         }
     }
 
+    /**
+     * Hook called on the actor's thread once a signal received by the supervisor was processed (enforced and
+     * forwarded to its target actor, or rejected), before stashed signals are unstashed.
+     * The default implementation does nothing.
+     *
+     * @param transformedSignal the processed signal after the signal transformation.
+     */
+    protected void onSignalProcessed(final Signal<?> transformedSignal) {
+        // nothing to do by default
+    }
+
     private FI.UnitApply<ProcessNextTwinMessage> decrementOpCounter(
             final Runnable matchProcessNextTwinMessageBehavior) {
         return processNextTwinMessage -> {
             decrementOpCounter(processNextTwinMessage.signal());
+            onSignalProcessed(processNextTwinMessage.transformedSignal());
             matchProcessNextTwinMessageBehavior.run();
             if (inCoordinatedShutdown && opCounter == 0 && sudoOpCounter == 0) {
                 log.debug("Stopping after waiting for ongoing ops.");
@@ -835,10 +847,12 @@ public abstract class AbstractPersistenceSupervisor<E extends EntityId, S extend
                                     .whenCompleteAsync((response, throwable) ->
                                             handleSignalEnforcementResponse(response, throwable, transformed, sender),
                                             enforcementExecutor
-                                    ),
+                                    )
+                                    .handle((response, throwable) -> transformed),
                                 enforcementExecutor
                         )
-                        .handleAsync((response, throwable) -> new ProcessNextTwinMessage(signal),
+                        .handleAsync((transformed, throwable) -> new ProcessNextTwinMessage(signal,
+                                        null != transformed ? transformed : signal),
                                 enforcementExecutor
                         );
                 incrementOpCounter(signal); // decremented by ProcessNextTwinMessage
@@ -1182,11 +1196,14 @@ public abstract class AbstractPersistenceSupervisor<E extends EntityId, S extend
     }
 
     /**
-     * Signals the actor to process the next message.
+     * Signals the actor to process the next message, piped back to the supervisor once the processing of a signal is
+     * done.
      *
-     * @param signal the previous message.
+     * @param signal the previous message, as received by the supervisor.
+     * @param transformedSignal the signal after the signal transformation, or the received signal if the
+     * transformation failed.
      */
-    private record ProcessNextTwinMessage(Signal<?> signal) {}
+    private record ProcessNextTwinMessage(Signal<?> signal, Signal<?> transformedSignal) {}
 
     private record EnforcedSignalAndTargetActorResponse(@Nullable Signal<?> enforcedSignal,
                                                         @Nullable Object response) {}
