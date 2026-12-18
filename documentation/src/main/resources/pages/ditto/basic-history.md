@@ -97,6 +97,10 @@ Provides:
   * start timestamp (and optional stop timestamp)
 * Retrieving "historical headers" persisted together with a modification (see [configuring historical headers to persist](#configuring-historical-headers-to-persist))
 
+{% include note.html content="Streaming historical events requires unrestricted `READ` permission on the whole entity:
+    `thing:/` for a Thing, `policy:/` for a Policy, without any revoked `READ` below it. The streamed events are not
+    filtered by the policy, so this applies independently of the `path` of the subscription." %}
+
 Target use cases:
 * Inspect the changes of an entity over time
   * E.g. displaying a value on a chart with that way

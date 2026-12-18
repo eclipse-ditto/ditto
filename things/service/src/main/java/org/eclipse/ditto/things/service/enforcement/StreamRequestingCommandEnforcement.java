@@ -18,6 +18,7 @@ import java.util.concurrent.CompletionStage;
 import org.eclipse.ditto.base.model.signals.Signal;
 import org.eclipse.ditto.base.model.signals.commands.CommandResponse;
 import org.eclipse.ditto.base.model.signals.commands.streaming.StreamingSubscriptionCommand;
+import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.policies.api.Permission;
 import org.eclipse.ditto.policies.enforcement.AbstractEnforcementReloaded;
 import org.eclipse.ditto.policies.enforcement.EnforcementReloaded;
@@ -53,7 +54,9 @@ final class StreamRequestingCommandEnforcement
     public CompletionStage<StreamingSubscriptionCommand<?>> authorizeSignal(final StreamingSubscriptionCommand<?> signal,
             final PolicyEnforcer policyEnforcer) {
 
-        final ResourceKey resourceKey = ResourceKey.newInstance(signal.getResourceType(), signal.getResourcePath());
+        // The streamed events are not filtered by the policy, and the requested resource path does not narrow them
+        // either: READ is therefore required on the whole thing, independent of the path of the command.
+        final ResourceKey resourceKey = ResourceKey.newInstance(signal.getResourceType(), JsonPointer.empty());
         if (policyEnforcer.getEnforcer().hasUnrestrictedPermissions(resourceKey,
                 signal.getDittoHeaders().getAuthorizationContext(), Permissions.newInstance(Permission.READ))) {
             return CompletableFuture.completedFuture(

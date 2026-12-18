@@ -30,6 +30,7 @@ import org.eclipse.ditto.base.model.headers.entitytag.EntityTagMatchers;
 import org.eclipse.ditto.base.model.signals.Signal;
 import org.eclipse.ditto.base.model.signals.commands.Command;
 import org.eclipse.ditto.base.model.signals.commands.CommandToExceptionRegistry;
+import org.eclipse.ditto.base.model.signals.commands.streaming.StreamingSubscriptionCommand;
 import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonFieldSelector;
 import org.eclipse.ditto.json.JsonKey;
@@ -93,6 +94,15 @@ public final class PolicyCommandEnforcement
         } else if (signal instanceof PolicyModifyCommand) {
             if (hasUnrestrictedWritePermission(enforcer, policyResourceKey, authorizationContext)) {
                 authorizedCommand = restrictPreconditionHeadersToReadableResource(signal, enforcer);
+            } else {
+                throw errorForPolicyCommand(signal);
+            }
+        } else if (signal instanceof StreamingSubscriptionCommand<?>) {
+            // The streamed events are not filtered by the policy, and the requested resource path does not narrow
+            // them either: READ is therefore required on the whole policy, independent of the path of the command.
+            if (enforcer.hasUnrestrictedPermissions(PoliciesResourceType.policyResource(JsonPointer.empty()),
+                    authorizationContext, Permission.READ)) {
+                authorizedCommand = signal;
             } else {
                 throw errorForPolicyCommand(signal);
             }
