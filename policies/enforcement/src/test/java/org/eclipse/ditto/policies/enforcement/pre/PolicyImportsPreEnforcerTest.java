@@ -355,6 +355,65 @@ class PolicyImportsPreEnforcerTest {
                 .withMessageContaining("does not exist");
     }
 
+    @Test
+    void importWithoutImportedEntriesGivesSameErrorAsMissingPolicyWithoutRead() {
+        // nothing would be imported: no implicit entries, no labels; the caller may read nothing of that policy
+        final PolicyImportsPreEnforcer preEnforcer = preEnforcerFor(importedPolicyWithoutImplicitEntries());
+        final DittoHeaders headers = implicitSubjectHeaders();
+
+        final PolicyNotAccessibleException error = errorOf(preEnforcer, ModifyPolicyImport.of(IMPORTING_POLICY_ID,
+                PolicyImport.newInstance(OTHER_NAMESPACE_IMPORTED_POLICY_ID, null), headers));
+        final PolicyNotAccessibleException missingPolicyError =
+                errorOf(preEnforcer, ModifyPolicyImport.of(IMPORTING_POLICY_ID,
+                        PolicyImport.newInstance(Policies.MISSING_POLICY_ID, null), headers));
+
+        assertThat(error.getMessage()).contains(OTHER_NAMESPACE_IMPORTED_POLICY_ID.toString());
+        assertThat(error.getHttpStatus()).isEqualTo(missingPolicyError.getHttpStatus());
+        assertThat(error.getErrorCode()).isEqualTo(missingPolicyError.getErrorCode());
+        assertThat(error.getDescription()).isEqualTo(missingPolicyError.getDescription());
+        assertThat(error.getMessage().replace(OTHER_NAMESPACE_IMPORTED_POLICY_ID.toString(), "<id>"))
+                .isEqualTo(missingPolicyError.getMessage().replace(Policies.MISSING_POLICY_ID.toString(), "<id>"));
+    }
+
+    @Test
+    void modifyPolicyImportEntriesWithoutLabelsIsRejectedWithoutRead() {
+        final PolicyImportsPreEnforcer preEnforcer = preEnforcerFor(importedPolicyWithoutImplicitEntries());
+        final ModifyPolicyImportEntries command = ModifyPolicyImportEntries.of(IMPORTING_POLICY_ID,
+                OTHER_NAMESPACE_IMPORTED_POLICY_ID, ImportedLabels.none(), implicitSubjectHeaders());
+
+        assertThatExceptionOfType(CompletionException.class)
+                .isThrownBy(() -> preEnforcer.apply(command).toCompletableFuture().join())
+                .withCauseInstanceOf(PolicyNotAccessibleException.class)
+                .withMessageContaining(OTHER_NAMESPACE_IMPORTED_POLICY_ID.toString());
+    }
+
+    @Test
+    void importWithoutImportedEntriesIsAllowedWithReadOnSomeEntry() {
+        final PolicyImportsPreEnforcer preEnforcer = preEnforcerFor(importedPolicyWithoutImplicitEntries());
+        final DittoHeaders headers = PolicyModifyCommandsProvider.getDittoHeaders(Set.of("explicit"));
+        final ModifyPolicyImport modifyPolicyImport = ModifyPolicyImport.of(IMPORTING_POLICY_ID,
+                PolicyImport.newInstance(OTHER_NAMESPACE_IMPORTED_POLICY_ID, null), headers);
+        final ModifyPolicyImportEntries modifyPolicyImportEntries = ModifyPolicyImportEntries.of(IMPORTING_POLICY_ID,
+                OTHER_NAMESPACE_IMPORTED_POLICY_ID, ImportedLabels.none(), headers);
+
+        assertThat(preEnforcer.apply(modifyPolicyImport).toCompletableFuture().join()).isSameAs(modifyPolicyImport);
+        assertThat(preEnforcer.apply(modifyPolicyImportEntries).toCompletableFuture().join())
+                .isSameAs(modifyPolicyImportEntries);
+    }
+
+    @Test
+    void importWithoutImportedEntriesIsRejectedWithReadOnlyForOtherNamespace() {
+        final PolicyImportsPreEnforcer preEnforcer =
+                preEnforcerFor(importedPolicyWithoutImplicitEntries("org.yet.another"));
+        final ModifyPolicyImport command = ModifyPolicyImport.of(IMPORTING_POLICY_ID,
+                PolicyImport.newInstance(OTHER_NAMESPACE_IMPORTED_POLICY_ID, null),
+                PolicyModifyCommandsProvider.getDittoHeaders(Set.of("explicit")));
+
+        assertThatExceptionOfType(CompletionException.class)
+                .isThrownBy(() -> preEnforcer.apply(command).toCompletableFuture().join())
+                .withCauseInstanceOf(PolicyNotAccessibleException.class);
+    }
+
     private static ModifyPolicyEntryReferences referencesCommand(final PolicyId referencedPolicyId,
             final String referencedLabel, final DittoHeaders dittoHeaders) {
         return ModifyPolicyEntryReferences.of(IMPORTING_POLICY_ID, Label.of("DEFAULT"),
@@ -363,7 +422,12 @@ class PolicyImportsPreEnforcerTest {
     }
 
     private PolicyNotAccessibleException errorOf(final PolicyModifyCommand<?> command) {
-        final CompletableFuture<Signal<?>> future = policyImportsPreEnforcer.apply(command).toCompletableFuture();
+        return errorOf(policyImportsPreEnforcer, command);
+    }
+
+    private static PolicyNotAccessibleException errorOf(final PolicyImportsPreEnforcer preEnforcer,
+            final PolicyModifyCommand<?> command) {
+        final CompletableFuture<Signal<?>> future = preEnforcer.apply(command).toCompletableFuture();
         assertThatExceptionOfType(CompletionException.class)
                 .isThrownBy(future::join)
                 .withCauseInstanceOf(PolicyNotAccessibleException.class);
@@ -404,8 +468,35 @@ class PolicyImportsPreEnforcerTest {
                 """.formatted(OTHER_NAMESPACE_IMPORTED_POLICY_ID, namespace));
     }
 
+    private static Policy importedPolicyWithoutImplicitEntries() {
+        return importedPolicyWithoutImplicitEntries(OTHER_NAMESPACE_IMPORTED_POLICY_ID.getNamespace());
+    }
+
+    private static Policy importedPolicyWithoutImplicitEntries(final String namespaceOfExplicitEntry) {
+        return PoliciesModelFactory.newPolicy("""
+                {
+                    "policyId": "%s",
+                    "entries" : {
+                        "EXPLICIT" : {
+                            "subjects": { "ditto:explicit" : { "type": "test" } },
+                            "resources": { "policy:/entries/EXPLICIT": { "grant": [ "READ" ], "revoke": [] } },
+                            "importable": "explicit",
+                            "namespaces": [ "%s" ]
+                        },
+                        "NEVER" : {
+                            "subjects": { "ditto:admin" : { "type": "test" } },
+                            "resources": { "policy:/": { "grant": [ "READ", "WRITE" ], "revoke": [] } },
+                            "importable": "never"
+                        }
+                    }
+                }
+                """.formatted(OTHER_NAMESPACE_IMPORTED_POLICY_ID, namespaceOfExplicitEntry));
+    }
+
     private static PolicyImportsPreEnforcer preEnforcerFor(final Policy importedPolicy) {
         final PolicyEnforcerProvider provider = Mockito.mock(PolicyEnforcerProvider.class);
+        when(provider.getPolicyEnforcer(argThat(id -> !OTHER_NAMESPACE_IMPORTED_POLICY_ID.equals(id))))
+                .thenReturn(CompletableFuture.completedFuture(Optional.empty()));
         when(provider.getPolicyEnforcer(OTHER_NAMESPACE_IMPORTED_POLICY_ID))
                 .thenReturn(CompletableFuture.completedFuture(Optional.of(PolicyEnforcer.of(importedPolicy))));
         return new PolicyImportsPreEnforcer(provider);
