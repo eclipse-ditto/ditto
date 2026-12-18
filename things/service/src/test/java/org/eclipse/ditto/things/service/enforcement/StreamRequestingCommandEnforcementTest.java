@@ -48,7 +48,7 @@ public final class StreamRequestingCommandEnforcementTest {
     private static final SubjectId READER = SubjectId.newInstance(SubjectIssuer.GOOGLE, "reader");
     private static final JsonPointer PUBLIC_ATTRIBUTE = JsonPointer.of("/attributes/public");
 
-    private final StreamRequestingCommandEnforcement underTest = new StreamRequestingCommandEnforcement(false);
+    private final StreamRequestingCommandEnforcement underTest = new StreamRequestingCommandEnforcement();
 
     @Test
     public void streamingIsAllowedWithReadOnWholeThing() {

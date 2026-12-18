@@ -14,12 +14,8 @@ package org.eclipse.ditto.policies.service.enforcement;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
-import static org.mockito.Mockito.when;
 
-import java.util.Collections;
 import java.util.List;
-import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 
 import org.eclipse.ditto.base.model.auth.AuthorizationContext;
 import org.eclipse.ditto.base.model.auth.AuthorizationSubject;
@@ -32,7 +28,6 @@ import org.eclipse.ditto.base.model.signals.commands.streaming.SubscribeForPersi
 import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.policies.api.Permission;
 import org.eclipse.ditto.policies.enforcement.PolicyEnforcer;
-import org.eclipse.ditto.policies.enforcement.config.NamespacePoliciesConfig;
 import org.eclipse.ditto.policies.model.PoliciesResourceType;
 import org.eclipse.ditto.policies.model.Policy;
 import org.eclipse.ditto.policies.model.PolicyId;
@@ -41,7 +36,6 @@ import org.eclipse.ditto.policies.model.SubjectId;
 import org.eclipse.ditto.policies.model.SubjectIssuer;
 import org.eclipse.ditto.policies.model.signals.commands.exceptions.PolicyNotAccessibleException;
 import org.junit.Test;
-import org.mockito.Mockito;
 
 /**
  * Tests the authorization of {@link StreamingSubscriptionCommand}s by {@link PolicyCommandEnforcement}.
@@ -53,8 +47,7 @@ public final class PolicyCommandEnforcementStreamingTest {
     private static final JsonPointer PUBLIC_ENTRY = JsonPointer.of("/entries/PUBLIC");
 
     private final PolicyCommandEnforcement underTest =
-            new PolicyCommandEnforcement(id -> CompletableFuture.completedFuture(Optional.empty()),
-                    emptyNamespacePoliciesConfig());
+            new PolicyCommandEnforcement();
 
     @Test
     public void streamingIsAllowedWithReadOnWholePolicy() {
@@ -102,19 +95,6 @@ public final class PolicyCommandEnforcementStreamingTest {
         }
     }
 
-    @Test
-    public void streamingIsRejectedWithReadOnlyForOtherNamespace() {
-        final PolicyEnforcer policyEnforcer = PolicyEnforcer.of(Policy.newBuilder(POLICY_ID)
-                .forLabel("READER")
-                .setSubject(Subject.newInstance(READER))
-                .setGrantedPermissions(PoliciesResourceType.policyResource("/"), Permission.READ)
-                .setNamespacesFor("READER", List.of("org.other"))
-                .build());
-
-        for (final StreamingSubscriptionCommand<?> command : commandsFor(JsonPointer.empty())) {
-            assertRejected(command, policyEnforcer);
-        }
-    }
 
     private StreamingSubscriptionCommand<?> authorize(final StreamingSubscriptionCommand<?> command,
             final PolicyEnforcer policyEnforcer) {
@@ -140,14 +120,5 @@ public final class PolicyCommandEnforcementStreamingTest {
                 CancelStreamingSubscription.of(POLICY_ID, resourcePath, "sub-1", dittoHeaders));
     }
 
-    private static NamespacePoliciesConfig emptyNamespacePoliciesConfig() {
-        final NamespacePoliciesConfig config = Mockito.mock(NamespacePoliciesConfig.class);
-        when(config.isEmpty()).thenReturn(true);
-        when(config.getNamespacePolicies()).thenReturn(Collections.emptyMap());
-        when(config.getRootPoliciesForNamespace(Mockito.anyString())).thenReturn(Collections.emptyList());
-        when(config.getAllNamespaceRootPolicyIds()).thenReturn(Collections.emptySet());
-        when(config.getNamespacesForRootPolicy(Mockito.any())).thenReturn(Collections.emptySet());
-        return config;
-    }
 
 }

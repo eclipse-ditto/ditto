@@ -319,8 +319,7 @@ public final class ThingCommandEnforcementEntityTagTest {
 
     private ThingCommandEnforcement enforcement() {
         return new ThingCommandEnforcement(system, ActorRef.noSender(),
-                DefaultEnforcementConfig.of(DefaultScopedConfig.dittoScoped(system.settings().config())),
-                false, true);
+                DefaultEnforcementConfig.of(DefaultScopedConfig.dittoScoped(system.settings().config())));
     }
 
     private ThingCommand<?> authorize(final ThingCommand<?> command) {

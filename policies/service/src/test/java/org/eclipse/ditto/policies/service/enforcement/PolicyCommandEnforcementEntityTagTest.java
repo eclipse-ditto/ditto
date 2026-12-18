@@ -16,8 +16,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.util.Collections;
-import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.UnaryOperator;
 
@@ -34,7 +32,6 @@ import org.eclipse.ditto.base.model.signals.Signal;
 import org.eclipse.ditto.json.JsonKey;
 import org.eclipse.ditto.policies.api.Permission;
 import org.eclipse.ditto.policies.enforcement.PolicyEnforcer;
-import org.eclipse.ditto.policies.enforcement.config.NamespacePoliciesConfig;
 import org.eclipse.ditto.policies.model.EffectedPermissions;
 import org.eclipse.ditto.policies.model.Label;
 import org.eclipse.ditto.policies.model.PoliciesModelFactory;
@@ -55,7 +52,6 @@ import org.eclipse.ditto.policies.model.signals.commands.query.RetrievePolicyEnt
 import org.eclipse.ditto.policies.model.signals.commands.query.RetrievePolicyEntryResponse;
 import org.eclipse.ditto.policies.model.signals.commands.query.RetrievePolicyResponse;
 import org.junit.Test;
-import org.mockito.Mockito;
 
 /**
  * Tests that {@link PolicyCommandEnforcement} neither returns entity tags of policy sub-resources which the requester
@@ -106,8 +102,7 @@ public final class PolicyCommandEnforcementEntityTagTest {
     private static final EntityTag REVISION = EntityTag.fromString("\"rev:3\"");
 
     private final PolicyEnforcer policyEnforcer = PolicyEnforcer.of(POLICY);
-    private final PolicyCommandEnforcement enforcement = new PolicyCommandEnforcement(
-            policyId -> CompletableFuture.completedFuture(Optional.empty()), emptyNamespacePoliciesConfig());
+    private final PolicyCommandEnforcement enforcement = new PolicyCommandEnforcement();
 
     @Test
     public void conditionalHeadersOfPartialReaderAreNotForwardedToPersistence() {
@@ -283,10 +278,5 @@ public final class PolicyCommandEnforcementEntityTagTest {
         return headersCustomizer.apply(builder).build();
     }
 
-    private static NamespacePoliciesConfig emptyNamespacePoliciesConfig() {
-        final NamespacePoliciesConfig config = Mockito.mock(NamespacePoliciesConfig.class);
-        Mockito.when(config.isEmpty()).thenReturn(true);
-        return config;
-    }
 
 }

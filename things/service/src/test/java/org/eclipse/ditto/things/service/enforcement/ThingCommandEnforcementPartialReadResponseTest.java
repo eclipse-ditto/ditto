@@ -314,7 +314,7 @@ public final class ThingCommandEnforcementPartialReadResponseTest {
         final RetrieveAttributeResponse liveResponse = RetrieveAttributeResponse.of(THING_ID, CONFIG, SECRET,
                 headers().toBuilder().channel("live").build());
 
-        final Throwable error = catchThrowable(() -> new LiveSignalEnforcement(false)
+        final Throwable error = catchThrowable(() -> new LiveSignalEnforcement()
                 .filterResponse(liveResponse, policyEnforcer).toCompletableFuture().join());
 
         assertThat(unwrap(error)).isInstanceOf(AttributeNotAccessibleException.class);
@@ -327,7 +327,7 @@ public final class ThingCommandEnforcementPartialReadResponseTest {
         final RetrieveAttributeResponse liveResponse = RetrieveAttributeResponse.of(THING_ID, CONFIG, SECRET,
                 headers().toBuilder().channel("live").build());
 
-        final CommandResponse<?> filtered = new LiveSignalEnforcement(false)
+        final CommandResponse<?> filtered = new LiveSignalEnforcement()
                 .filterResponse(liveResponse, policyEnforcer).toCompletableFuture().join();
 
         assertThat(((RetrieveAttributeResponse) filtered).getAttributeValue()).isEqualTo(SECRET);
@@ -341,7 +341,7 @@ public final class ThingCommandEnforcementPartialReadResponseTest {
         final RetrieveAttributeResponse liveResponse = RetrieveAttributeResponse.of(THING_ID, USERS, USERS_VALUE,
                 headers().toBuilder().channel("live").build());
 
-        final CommandResponse<?> filtered = new LiveSignalEnforcement(false)
+        final CommandResponse<?> filtered = new LiveSignalEnforcement()
                 .filterResponse(liveResponse, policyEnforcer).toCompletableFuture().join();
 
         assertThat(((RetrieveAttributeResponse) filtered).getAttributeValue()).isEqualTo(USERS_NAMES_ONLY);
@@ -389,8 +389,7 @@ public final class ThingCommandEnforcementPartialReadResponseTest {
 
     private ThingCommandEnforcement enforcement() {
         return new ThingCommandEnforcement(system, ActorRef.noSender(),
-                DefaultEnforcementConfig.of(DefaultScopedConfig.dittoScoped(system.settings().config())),
-                false, true);
+                DefaultEnforcementConfig.of(DefaultScopedConfig.dittoScoped(system.settings().config())));
     }
 
     private ThingQueryCommandResponse<?> filter(final PolicyEnforcer policyEnforcer,
