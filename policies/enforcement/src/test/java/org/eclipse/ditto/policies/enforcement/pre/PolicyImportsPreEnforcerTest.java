@@ -46,6 +46,7 @@ import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.policies.enforcement.PolicyEnforcer;
 import org.eclipse.ditto.policies.enforcement.PolicyEnforcerProvider;
 import org.eclipse.ditto.policies.model.EffectedImports;
+import org.eclipse.ditto.policies.model.ImportedLabels;
 import org.eclipse.ditto.policies.model.Label;
 import org.eclipse.ditto.policies.model.PoliciesModelFactory;
 import org.eclipse.ditto.policies.model.Policy;
@@ -59,6 +60,7 @@ import org.eclipse.ditto.policies.model.signals.commands.modify.CreatePolicy;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicy;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyEntryReferences;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyImport;
+import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyImportEntries;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyImports;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifySubject;
 import org.eclipse.ditto.policies.model.signals.commands.modify.PolicyModifyCommand;
@@ -69,6 +71,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.ArgumentsProvider;
 import org.junit.jupiter.params.provider.ArgumentsSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 /**
@@ -268,6 +271,121 @@ class PolicyImportsPreEnforcerTest {
         assertThatExceptionOfType(CompletionException.class)
                 .isThrownBy(() -> preEnforcer.apply(command).toCompletableFuture().join())
                 .withCauseInstanceOf(PolicyNotAccessibleException.class);
+    }
+
+    @Test
+    void modifyPolicyImportEntriesIsRejectedWithoutReadOnExplicitEntry() {
+        // "ditto:implicit" may read the implicit entries of the imported policy, but not its explicit entry
+        final ModifyPolicyImportEntries command = ModifyPolicyImportEntries.of(IMPORTING_POLICY_ID,
+                IMPORTED_POLICY_ID, ImportedLabels.newInstance("EXPLICIT"), implicitSubjectHeaders());
+
+        assertThatExceptionOfType(CompletionException.class)
+                .isThrownBy(() -> policyImportsPreEnforcer.apply(command).toCompletableFuture().join())
+                .withCauseInstanceOf(PolicyNotAccessibleException.class)
+                .withMessageContaining(IMPORTED_POLICY_ID.toString());
+    }
+
+    @Test
+    void modifyPolicyImportEntriesIsAllowedWithReadOnExplicitEntry() {
+        final ModifyPolicyImportEntries command = ModifyPolicyImportEntries.of(IMPORTING_POLICY_ID,
+                IMPORTED_POLICY_ID, ImportedLabels.newInstance("EXPLICIT"),
+                PolicyModifyCommandsProvider.getDittoHeaders(Set.of("implicit", "explicit")));
+
+        assertThat(policyImportsPreEnforcer.apply(command).toCompletableFuture().join()).isSameAs(command);
+    }
+
+    @Test
+    void unreadableImportedEntryGivesSameErrorAsMissingPolicy() {
+        final PolicyNotAccessibleException missingPolicyError = errorOf(ModifyPolicyImport.of(IMPORTING_POLICY_ID,
+                PolicyImport.newInstance(Policies.MISSING_POLICY_ID,
+                        EffectedImports.newInstance(List.of(Label.of("EXPLICIT")))),
+                implicitSubjectHeaders()));
+        final PolicyNotAccessibleException unreadableEntryError = errorOf(ModifyPolicyImport.of(IMPORTING_POLICY_ID,
+                PolicyImport.newInstance(IMPORTED_POLICY_ID,
+                        EffectedImports.newInstance(List.of(Label.of("EXPLICIT")))),
+                implicitSubjectHeaders()));
+
+        assertSameErrorExceptForPolicyId(unreadableEntryError, missingPolicyError);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"EXPLICIT", "NEVER", "DEFAULT", "DOES_NOT_EXIST"})
+    void referenceToEntryWithoutReadGivesSameErrorAsMissingPolicy(final String referencedLabel) {
+        // "ditto:implicit" may only read the IMPLICIT entry: whether the referenced entry exists, is not importable
+        // or is not readable must not make a difference
+        final PolicyNotAccessibleException missingPolicyError =
+                errorOf(referencesCommand(Policies.MISSING_POLICY_ID, referencedLabel, implicitSubjectHeaders()));
+        final PolicyNotAccessibleException error =
+                errorOf(referencesCommand(IMPORTED_POLICY_ID, referencedLabel, implicitSubjectHeaders()));
+
+        assertSameErrorExceptForPolicyId(error, missingPolicyError);
+    }
+
+    @Test
+    void referenceToEntryWithoutAnyPermissionGivesSameErrorAsMissingPolicy() {
+        final DittoHeaders headers = DittoHeaders.newBuilder().authorizationContext(AUTH_CONTEXT_SUBJECT_FORBIDDEN)
+                .build();
+        final PolicyNotAccessibleException missingPolicyError =
+                errorOf(referencesCommand(Policies.MISSING_POLICY_ID, "NEVER", headers));
+        final PolicyNotAccessibleException error = errorOf(referencesCommand(IMPORTED_POLICY_ID, "NEVER", headers));
+
+        assertSameErrorExceptForPolicyId(error, missingPolicyError);
+    }
+
+    @Test
+    void referenceToNeverImportableEntryIsRejectedAsInvalidForReader() {
+        // "ditto:admin" may read the whole imported policy, so it may learn that the entry is not importable
+        assertThatExceptionOfType(CompletionException.class)
+                .isThrownBy(() -> policyImportsPreEnforcer.apply(
+                                referencesCommand(IMPORTED_POLICY_ID, "NEVER", adminHeaders()))
+                        .toCompletableFuture()
+                        .join())
+                .withCauseInstanceOf(PolicyImportInvalidException.class)
+                .withMessageContaining("importable='never'");
+    }
+
+    @Test
+    void referenceToMissingEntryIsRejectedAsInvalidForReader() {
+        assertThatExceptionOfType(CompletionException.class)
+                .isThrownBy(() -> policyImportsPreEnforcer.apply(
+                                referencesCommand(IMPORTED_POLICY_ID, "DOES_NOT_EXIST", adminHeaders()))
+                        .toCompletableFuture()
+                        .join())
+                .withCauseInstanceOf(PolicyImportInvalidException.class)
+                .withMessageContaining("does not exist");
+    }
+
+    private static ModifyPolicyEntryReferences referencesCommand(final PolicyId referencedPolicyId,
+            final String referencedLabel, final DittoHeaders dittoHeaders) {
+        return ModifyPolicyEntryReferences.of(IMPORTING_POLICY_ID, Label.of("DEFAULT"),
+                List.of(PoliciesModelFactory.newEntryReference(referencedPolicyId, Label.of(referencedLabel))),
+                dittoHeaders);
+    }
+
+    private PolicyNotAccessibleException errorOf(final PolicyModifyCommand<?> command) {
+        final CompletableFuture<Signal<?>> future = policyImportsPreEnforcer.apply(command).toCompletableFuture();
+        assertThatExceptionOfType(CompletionException.class)
+                .isThrownBy(future::join)
+                .withCauseInstanceOf(PolicyNotAccessibleException.class);
+        return (PolicyNotAccessibleException) future.handle((signal, error) -> error.getCause()).join();
+    }
+
+    private static void assertSameErrorExceptForPolicyId(final PolicyNotAccessibleException actual,
+            final PolicyNotAccessibleException expected) {
+        assertThat(actual.getHttpStatus()).isEqualTo(expected.getHttpStatus());
+        assertThat(actual.getErrorCode()).isEqualTo(expected.getErrorCode());
+        assertThat(actual.getDescription()).isEqualTo(expected.getDescription());
+        assertThat(actual.getMessage().replace(IMPORTED_POLICY_ID.toString(), "<id>"))
+                .isEqualTo(expected.getMessage().replace(Policies.MISSING_POLICY_ID.toString(), "<id>"));
+        assertThat(actual.getDittoHeaders()).isEqualTo(expected.getDittoHeaders());
+    }
+
+    private static DittoHeaders adminHeaders() {
+        return DittoHeaders.newBuilder()
+                .authorizationContext(AuthorizationModelFactory.newAuthContext(
+                        DittoAuthorizationContextType.UNSPECIFIED,
+                        List.of(AuthorizationSubject.newInstance("ditto:admin"))))
+                .build();
     }
 
     private static Policy importedPolicyWithImplicitEntryFor(final String namespace) {
@@ -517,7 +635,10 @@ class PolicyImportsPreEnforcerTest {
                     Arguments.of(outcome, ModifyPolicy.of(policyId, policy, dittoHeaders)),
                     Arguments.of(outcome, ModifyPolicyImports.of(policyId, policy.getPolicyImports(), dittoHeaders)),
                     Arguments.of(outcome, ModifyPolicyImport.of(policyId,
-                            policy.getPolicyImports().getPolicyImport(IMPORTED_POLICY_ID).orElseThrow(), dittoHeaders))
+                            policy.getPolicyImports().getPolicyImport(IMPORTED_POLICY_ID).orElseThrow(), dittoHeaders)),
+                    Arguments.of(outcome, ModifyPolicyImportEntries.of(policyId, IMPORTED_POLICY_ID,
+                            policy.getPolicyImports().getPolicyImport(IMPORTED_POLICY_ID).orElseThrow()
+                                    .getEffectedImports().orElseThrow().getImportedLabels(), dittoHeaders))
             );
         }
 
@@ -640,6 +761,7 @@ class PolicyImportsPreEnforcerTest {
         static final PolicyId IMPORTED_WITH_ADDITIONS_POLICY_ID =
                 IMPORTED_WITH_ADDITIONS.getEntityId().orElseThrow();
         static final PolicyId IMPORT_NOT_FOUND_POLICY_ID = IMPORT_NOT_FOUND.getEntityId().orElseThrow();
+        static final PolicyId MISSING_POLICY_ID = PolicyId.of("test:missing");
 
         static final Collection<PolicyId> KNOWN_IDS =
                 List.of(IMPORTED_POLICY_ID, IMPORTING_POLICY_ID, IMPORT_NOT_FOUND_POLICY_ID,
