@@ -64,6 +64,8 @@ type Environment = {
     disableConnections?: boolean,
     /** Whether to hide the "Operations" tab */
     disableOperations?: boolean,
+    /** The light/dark theme of the UI: "auto" (default) follows the operating system's setting */
+    theme?: 'auto' | 'light' | 'dark',
     /** The authorization settings for the UI */
     authSettings?: AuthSettings,
     /** A comma separated list of namespaces available for selection in the Things search */

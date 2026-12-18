@@ -17,6 +17,7 @@ import AceDiff from 'ace-diff';
 import * as API from '../api.js';
 import * as Environments from '../environments/environments.js';
 import * as Utils from '../utils.js';
+import * as Theme from '../utils/theme.js';
 import thingsDiffHTML from './thingsDiff.html';
 import * as Things from './things.js';
 
@@ -407,6 +408,9 @@ export function ThingsDiff(targetTab) {
         },
         onDiffReady: renderChangeOverview,
       });
+      const diffEditors = diffInstance.getEditors();
+      Theme.registerAceEditor(diffEditors.left);
+      Theme.registerAceEditor(diffEditors.right);
       setupScrollSync();
     }
   }

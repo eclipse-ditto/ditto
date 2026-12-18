@@ -14,8 +14,11 @@
 /* eslint-disable quotes */
 import autoComplete from '@tarekraafat/autocomplete.js';
 import * as ace from 'ace-builds/src-noconflict/ace';
+// bundle the dark ace theme used by dark mode (see utils/theme.ts) - the ace CDN does not serve themes
+import 'ace-builds/src-noconflict/theme-tomorrow_night';
 import { Modal, Toast } from 'bootstrap';
 import DOMPurify from 'dompurify';
+import * as Theme from './utils/theme.js';
 
 // Disable Ace worker loading globally — the JSON worker would try to fetch
 // from a CDN, which fails in restricted environments. Workers are only used
@@ -381,6 +384,7 @@ export function createAceEditor(domId: string, sessionMode, readOnly = false, wr
     result.setReadOnly(true);
     result.renderer.setShowGutter(false);
   }
+  Theme.registerAceEditor(result);
 
   return result;
 }
@@ -411,7 +415,7 @@ export function createAutoComplete(selector: string, src, placeHolder: string) {
       element: (item, data) => {
         item.style = 'display: flex;';
         item.innerHTML = `<span style="flex-grow: 1;" >${sanitizeHTML(data.key === 'label' ? data.match : data.value.label)}</span>
-            <span style="color: 3a8c9a;" class="fw-light fst-italic ms-1">
+            <span style="color: #3a8c9a;" class="fw-light fst-italic ms-1">
               ${data.key === 'group' ? data.match : data.value.group}</span>`;
       },
     },

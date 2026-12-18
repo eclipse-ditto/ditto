@@ -45,13 +45,22 @@
                         <input type="text" class="form-control form-control-sm" spellcheck="false" id="inputSearchNamespaces" disabled></input>
                         <div class="invalid-feedback"></div>
                     </div>
-                    <div class="input-group input-group-sm mt-1 mb-3">
+                    <div class="input-group input-group-sm mt-1">
                         <label class="input-group-text">Ditto Version</label>
                         <select class="form-select form-select-sm" id="selectDittoVersion" disabled>
                             <option selected value="3">3</option>
                             <option value="2">2</option>
                         </select>
-                    </div>    
+                    </div>
+                    <div class="input-group input-group-sm mt-1 mb-3">
+                        <label class="input-group-text" data-bs-toggle="tooltip"
+                            title="Light or dark mode of the UI, 'Auto' follows the setting of the operating system">Theme</label>
+                        <select class="form-select form-select-sm" id="selectTheme" disabled>
+                            <option selected value="auto">Auto (follow operating system)</option>
+                            <option value="light">Light</option>
+                            <option value="dark">Dark</option>
+                        </select>
+                    </div>
                     <label class="form-label">Optional Tabs</label>
                     <div class="form-check form-switch">
                         <input class="form-check-input" type="checkbox" role="switch" id="inputTabPolicies" disabled>

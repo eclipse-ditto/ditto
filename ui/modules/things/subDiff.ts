@@ -14,6 +14,7 @@
 import * as ace from 'ace-builds/src-noconflict/ace';
 import AceDiff from 'ace-diff';
 import * as Utils from '../utils.js';
+import * as Theme from '../utils/theme.js';
 import subDiffHTML from './subDiff.html';
 
 /**
@@ -108,6 +109,9 @@ export function SubDiff(targetTab, title: string) {
           copyLinkEnabled: false,
         },
       });
+      const diffEditors = diffInstance.getEditors();
+      Theme.registerAceEditor(diffEditors.left);
+      Theme.registerAceEditor(diffEditors.right);
       setupScrollSync();
     }
   }
