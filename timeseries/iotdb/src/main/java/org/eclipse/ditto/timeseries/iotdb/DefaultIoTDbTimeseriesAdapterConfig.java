@@ -27,6 +27,7 @@ import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
 
 import org.eclipse.ditto.internal.utils.config.DittoConfigError;
+import org.eclipse.ditto.timeseries.api.RetentionTiers;
 
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigException;
@@ -49,6 +50,8 @@ public final class DefaultIoTDbTimeseriesAdapterConfig implements IoTDbTimeserie
     public static final int DEFAULT_MAX_SESSIONS = 16;
     public static final int DEFAULT_MAX_QUERY_RESULT_SIZE = 1_000_000;
     public static final Duration DEFAULT_QUERY_TIMEOUT = Duration.ofSeconds(60);
+    public static final Duration DEFAULT_RETENTION_SWEEP_INTERVAL = Duration.ofDays(7);
+    public static final Duration MIN_RETENTION_SWEEP_INTERVAL = Duration.ofMinutes(1);
 
     private static final String KEY_HOST = "host";
     private static final String KEY_PORT = "port";
@@ -61,6 +64,7 @@ public final class DefaultIoTDbTimeseriesAdapterConfig implements IoTDbTimeserie
     private static final String KEY_RETENTION_OVERRIDES = "retention-overrides";
     private static final String KEY_MAX_QUERY_RESULT_SIZE = "max-query-result-size";
     private static final String KEY_QUERY_TIMEOUT = "query-timeout";
+    private static final String KEY_RETENTION_SWEEP_INTERVAL = "retention-sweep-interval";
 
     private static final Set<String> UNLIMITED_TOKENS = Set.of("", "unlimited", "off", "none");
 
@@ -79,6 +83,8 @@ public final class DefaultIoTDbTimeseriesAdapterConfig implements IoTDbTimeserie
     private final Map<String, Duration> retentionOverrides;
     private final int maxQueryResultSize;
     private final Duration queryTimeout;
+    private final RetentionTiers retentionTiers;
+    private final Duration retentionSweepInterval;
 
     private DefaultIoTDbTimeseriesAdapterConfig(final String host,
             final int port,
@@ -90,7 +96,9 @@ public final class DefaultIoTDbTimeseriesAdapterConfig implements IoTDbTimeserie
             @Nullable final Duration retention,
             final Map<String, Duration> retentionOverrides,
             final int maxQueryResultSize,
-            final Duration queryTimeout) {
+            final Duration queryTimeout,
+            final RetentionTiers retentionTiers,
+            final Duration retentionSweepInterval) {
 
         this.host = host;
         this.port = port;
@@ -103,10 +111,13 @@ public final class DefaultIoTDbTimeseriesAdapterConfig implements IoTDbTimeserie
         this.retentionOverrides = Map.copyOf(retentionOverrides);
         this.maxQueryResultSize = maxQueryResultSize;
         this.queryTimeout = queryTimeout;
+        this.retentionTiers = retentionTiers;
+        this.retentionSweepInterval = retentionSweepInterval;
     }
 
     /**
-     * Loads the config from the {@code ditto.timeseries.adapter.iotdb} sub-tree, applying defaults for absent keys.
+     * Loads the config from the {@code ditto.timeseries.adapter.iotdb} sub-tree, applying defaults for absent keys,
+     * with per-property retention disabled.
      *
      * @param adapterConfig the {@code iotdb} sub-tree of {@code ditto.timeseries.adapter}.
      * @return the loaded config.
@@ -114,7 +125,23 @@ public final class DefaultIoTDbTimeseriesAdapterConfig implements IoTDbTimeserie
      * @throws DittoConfigError if a value is invalid.
      */
     public static DefaultIoTDbTimeseriesAdapterConfig of(final Config adapterConfig) {
+        return of(adapterConfig, RetentionTiers.disabled());
+    }
+
+    /**
+     * Loads the config from the {@code ditto.timeseries.adapter.iotdb} sub-tree, applying defaults for absent keys.
+     *
+     * @param adapterConfig the {@code iotdb} sub-tree of {@code ditto.timeseries.adapter}.
+     * @param retentionTiers the tiers of per-property retention, configured for every adapter.
+     * @return the loaded config.
+     * @throws NullPointerException if any argument is {@code null}.
+     * @throws DittoConfigError if a value is invalid.
+     */
+    public static DefaultIoTDbTimeseriesAdapterConfig of(final Config adapterConfig,
+            final RetentionTiers retentionTiers) {
+
         checkNotNull(adapterConfig, "adapterConfig");
+        checkNotNull(retentionTiers, "retentionTiers");
 
         final String database = stringOrDefault(adapterConfig, KEY_DATABASE, DEFAULT_DATABASE);
         if (!IDENTIFIER.matcher(database).matches()) {
@@ -140,6 +167,13 @@ public final class DefaultIoTDbTimeseriesAdapterConfig implements IoTDbTimeserie
             throw new DittoConfigError("Configuration <" + KEY_QUERY_TIMEOUT +
                     "> must be a positive duration but was <" + queryTimeout + ">.");
         }
+        final Duration retentionSweepInterval = adapterConfig.hasPath(KEY_RETENTION_SWEEP_INTERVAL)
+                ? adapterConfig.getDuration(KEY_RETENTION_SWEEP_INTERVAL)
+                : DEFAULT_RETENTION_SWEEP_INTERVAL;
+        if (retentionSweepInterval.compareTo(MIN_RETENTION_SWEEP_INTERVAL) < 0) {
+            throw new DittoConfigError("Configuration <" + KEY_RETENTION_SWEEP_INTERVAL + "> must be at least <" +
+                    MIN_RETENTION_SWEEP_INTERVAL + "> but was <" + retentionSweepInterval + ">.");
+        }
 
         return new DefaultIoTDbTimeseriesAdapterConfig(
                 stringOrDefault(adapterConfig, KEY_HOST, DEFAULT_HOST),
@@ -152,7 +186,9 @@ public final class DefaultIoTDbTimeseriesAdapterConfig implements IoTDbTimeserie
                 parseRetention(adapterConfig),
                 parseRetentionOverrides(adapterConfig),
                 maxQueryResultSize,
-                queryTimeout);
+                queryTimeout,
+                retentionTiers,
+                retentionSweepInterval);
     }
 
     private static String stringOrDefault(final Config config, final String key, final String fallback) {
@@ -272,6 +308,16 @@ public final class DefaultIoTDbTimeseriesAdapterConfig implements IoTDbTimeserie
     }
 
     @Override
+    public RetentionTiers getRetentionTiers() {
+        return retentionTiers;
+    }
+
+    @Override
+    public Duration getRetentionSweepInterval() {
+        return retentionSweepInterval;
+    }
+
+    @Override
     public boolean equals(final Object o) {
         if (this == o) {
             return true;
@@ -290,13 +336,15 @@ public final class DefaultIoTDbTimeseriesAdapterConfig implements IoTDbTimeserie
                 Objects.equals(tablePrefix, that.tablePrefix) &&
                 Objects.equals(retention, that.retention) &&
                 Objects.equals(retentionOverrides, that.retentionOverrides) &&
-                Objects.equals(queryTimeout, that.queryTimeout);
+                Objects.equals(queryTimeout, that.queryTimeout) &&
+                Objects.equals(retentionTiers, that.retentionTiers) &&
+                Objects.equals(retentionSweepInterval, that.retentionSweepInterval);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(host, port, username, password, database, tablePrefix, maxSessions, retention,
-                retentionOverrides, maxQueryResultSize, queryTimeout);
+                retentionOverrides, maxQueryResultSize, queryTimeout, retentionTiers, retentionSweepInterval);
     }
 
     @Override
@@ -313,6 +361,8 @@ public final class DefaultIoTDbTimeseriesAdapterConfig implements IoTDbTimeserie
                 ", retentionOverrides=" + retentionOverrides +
                 ", maxQueryResultSize=" + maxQueryResultSize +
                 ", queryTimeout=" + queryTimeout +
+                ", retentionTiers=" + retentionTiers +
+                ", retentionSweepInterval=" + retentionSweepInterval +
                 "]";
     }
 }

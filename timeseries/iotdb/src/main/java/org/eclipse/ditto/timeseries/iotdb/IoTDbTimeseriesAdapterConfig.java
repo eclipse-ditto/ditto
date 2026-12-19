@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 
+import org.eclipse.ditto.timeseries.api.RetentionTiers;
 
 /**
  * Configuration of the {@link IoTDbTimeseriesAdapter}, loaded from {@code ditto.timeseries.adapter.iotdb}.
@@ -78,6 +79,32 @@ public interface IoTDbTimeseriesAdapterConfig {
     default Optional<Duration> getRetention(final CharSequence namespace) {
         final Duration override = getRetentionOverrides().get(String.valueOf(namespace));
         return override != null ? Optional.of(override) : getRetention();
+    }
+
+    /**
+     * @return the tiers of per-property retention; disabled unless {@code ditto.timeseries.retention-tiers} is set.
+     */
+    RetentionTiers getRetentionTiers();
+
+    /**
+     * @return how often points kept shorter than their table's TTL are deleted.
+     */
+    Duration getRetentionSweepInterval();
+
+    /**
+     * Returns the TTL of the namespace's table: its retention, or with retention tiers the longer of that and
+     * {@code max-property-retention}, so that every tier fits.
+     *
+     * @param namespace the Thing namespace.
+     * @return the TTL, or empty for none.
+     */
+    default Optional<Duration> getTableRetention(final CharSequence namespace) {
+        final RetentionTiers tiers = getRetentionTiers();
+        if (!tiers.isEnabled()) {
+            return getRetention(namespace);
+        }
+        return getRetention(namespace).map(retention ->
+                retention.compareTo(tiers.getMaxPropertyRetention()) > 0 ? retention : tiers.getMaxPropertyRetention());
     }
 
     /**
