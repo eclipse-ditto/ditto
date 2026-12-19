@@ -27,6 +27,7 @@ import org.apache.pekko.actor.Props;
 import org.apache.pekko.pattern.Patterns;
 import org.eclipse.ditto.base.service.actors.DittoRootActor;
 import org.eclipse.ditto.base.service.config.DittoServiceConfig;
+import org.eclipse.ditto.internal.utils.cluster.ClusterUtil;
 import org.eclipse.ditto.internal.utils.cluster.DistPubSubAccess;
 import org.eclipse.ditto.internal.utils.cluster.ShardRegionCreator;
 import org.eclipse.ditto.internal.utils.cluster.ShardRegionProxyActorFactory;
@@ -179,6 +180,10 @@ public final class TimeseriesRootActor extends DittoRootActor {
                 DefaultHealthCheckingActorFactory.props(healthCheckingActorOptions, null,
                         TimeseriesAdapterHealthChecker.props(adapter)));
         bindHttpStatusRoute(timeseriesConfig.getHttpConfig(), healthCheckingActor);
+
+        adapter.getExpiryInterval().ifPresent(interval -> ClusterUtil.startSingleton(getContext(),
+                TimeseriesMessagingConstants.CLUSTER_ROLE, TimeseriesExpiryActor.ACTOR_NAME,
+                TimeseriesExpiryActor.props(adapter, interval)));
 
         // Piped back as an internal message so init failures surface in the log without blocking
         // the actor thread.

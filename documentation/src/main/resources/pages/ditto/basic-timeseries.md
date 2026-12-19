@@ -306,11 +306,128 @@ A cross-thing aggregation enumerates, so it is gated more tightly than a single-
 
 By default, data points are stored in MongoDB Time Series collections. Another backend plugs in as an [extension](installation-extending.html): a class implementing `org.eclipse.ditto.timeseries.api.TimeseriesAdapter` with a public `(ActorSystem, Config)` constructor, configured in the timeseries service as `ditto.extensions.timeseries-adapter` and added as a JAR to `/opt/ditto/extensions`.
 
+| Backend | Shipped as | Section |
+|---|---|---|
+| MongoDB Time Series | built in, the default | [MongoDB](#mongodb) |
+| Apache IoTDB 2.x | extension JAR | [Apache IoTDB](#apache-iotdb) |
+
+Each backend has its own section below, with the same parts: how to enable it, its settings, how it stores and expires [per-property retention](#retention-per-property), and what it does not support. Configure only the section of the backend you run; the settings of the others are ignored. An adapter added later gets a section of the same shape.
+
+### MongoDB
+
+#### Enabling MongoDB
+
+Nothing to do: the timeseries service uses it unless `ditto.extensions.timeseries-adapter` names another adapter. The connection comes from the service's MongoDB configuration (in Helm `dbconfig.timeseries`).
+
+#### MongoDB settings
+
+Under `ditto.timeseries.adapter.mongodb`:
+
+| Setting | Environment variable | Helm value (`timeseries.config.adapter.mongodb.`) | Default | Meaning |
+|---|---|---|---|---|
+| `retention` | `TIMESERIES_MONGODB_RETENTION` | `retention` | `90d` | Retention of every namespace without an override; `unlimited` keeps points forever |
+| `retention-overrides` | — | `retentionOverrides` | none | Retention per namespace, e.g. `"com.acme.hifreq" = 7d` |
+| `collection-prefix` | `TIMESERIES_MONGODB_COLLECTION_PREFIX` | `collectionPrefix` | `ts_` | Prefix of the collection of each namespace |
+| `granularity` | `TIMESERIES_MONGODB_GRANULARITY` | `granularity` | `seconds` | Bucket granularity of new collections |
+| `max-query-result-size` | `TIMESERIES_MONGODB_MAX_QUERY_RESULT_SIZE` | `maxQueryResultSize` | `1000000` | Points scanned per path and request |
+| `query-timeout` | `TIMESERIES_MONGODB_QUERY_TIMEOUT` | `queryTimeout` | `60s` | Time budget per query |
+
+#### MongoDB indexes
+
 The MongoDB adapter creates an index on thing, property and time (`ditto_series`) in each collection, with the first write to it after the service starts. On a collection that already holds many points the index is built in the background; until it is ready, reads of one thing look at the points of all things of that namespace in the requested time range.
+
+#### MongoDB retention per property
+
+With tiers, the MongoDB adapter labels every point with its retention (`meta.ret`), keeps each collection as long as `max-property-retention` (or the namespace retention, if longer; not at all if the namespace is unlimited) and expires every shorter label through a partial TTL index. These indexes are built in the background, for every tier and the namespace retention, when a collection is first used after a start, without delaying writes; until one exists, its points are kept as long as the collection, and a TTL index also expires the points recorded before it. If a build fails, a write after a minute retries it and the adapter's health reads `DEGRADED` until a retry succeeds; a namespace that receives no more writes stays `DEGRADED` until the next write or restart. Partial TTL indexes on time series collections need MongoDB 7.0 or newer: with tiers configured, the service stops at startup on an older server. Like the collection's own expiry, a TTL index removes points per bucket, so a point may outlive its retention by up to the bucket span of the collection's granularity.
+
+When tiers are first configured, the first write to an existing namespace starts, in the background, to label the points recorded before with the namespace retention and to create the index for that label and for every stored label the new expiry would keep longer; only then is the collection's expiry changed, so those points keep expiring as before. The same happens when raising `max-property-retention` raises the expiry: points labelled with the old maximum get their own index first. A step that fails leaves the expiry unchanged and is retried by a later write, after a minute at first and twice as long after each failure in a row, up to an hour; until it succeeds, the adapter's health reads `DEGRADED`. Labelling reads the whole collection once, and a retry after successful labelling only changes the expiry; a collection whose expiry already matches is not read again. Until the expiry is raised, points are removed at the old expiry: in a namespace whose retention is shorter than the things service's `max-measurement-age` (35 days by default), a point whose measurement time is already older than that retention can be removed right after it is recorded. Before configuring tiers or raising `max-property-retention`, raise such namespace retentions to at least `max-measurement-age`, or lower `max-measurement-age` until the migration has finished. Configure the same tiers on every timeseries node: points written without a label by nodes still running without tiers during a rolling update are kept as long as the collection.
+
+Changing a namespace's retention while tiers are configured affects the points recorded afterwards, as long as the collection's expiry does not change. These changes do shorten recorded points: lowering `max-property-retention`, lowering a namespace retention that is longer than `max-property-retention`, removing the tiers, or going back to a version without them. Each lowers the collection's expiry, which then applies to every point not expired earlier by a TTL index of its label. Removing the tiers leaves the TTL indexes of shorter labels in place, so points labelled with them keep expiring by them.
+
+### Apache IoTDB
+
+#### Enabling IoTDB
+
+Ditto builds an adapter for [Apache IoTDB](https://iotdb.apache.org/) 2.x as the `ditto-timeseries-iotdb` JAR with the `extension` classifier; it is not part of the timeseries service image. It is tested with IoTDB 2.0.11 and 2.0.12 and uses the table model. To use it:
+
+1. Put the JAR into `/opt/ditto/extensions` of the timeseries image. The Helm chart cannot add files there: build an image on top of `eclipse/ditto-timeseries` that copies the JAR in, or mount it with `timeseries.extraVolumes` and `timeseries.extraVolumeMounts`.
+2. Switch the service to it with this line in a `timeseries-extension.conf`:
+
+   ```hocon
+   include required(classpath("ditto-timeseries-iotdb.conf"))
+   ```
+
+   The service reads `timeseries-extension.conf` both from its classpath and from `/opt/ditto/timeseries-extension.conf`. The Helm chart generates the latter, so with Helm put the line into a `timeseries-extension.conf` at the root of a second JAR in `/opt/ditto/extensions` instead, for example `jar cf ditto-timeseries-iotdb-enable.jar timeseries-extension.conf`.
+3. Set the connection and the other settings below as environment variables, with Helm in `timeseries.extraEnv`:
+
+   ```yaml
+   timeseries:
+     extraEnv:
+       - name: TIMESERIES_IOTDB_HOST
+         value: "iotdb.example.svc"
+       - name: TIMESERIES_IOTDB_PASSWORD
+         valueFrom:
+           secretKeyRef: { name: iotdb, key: password }
+       - name: TIMESERIES_IOTDB_RETENTION
+         value: "90d"
+   ```
+
+The chart has no values of its own for IoTDB: settings under `timeseries.config.adapter.mongodb` do not apply to it.
+
+#### IoTDB settings
+
+Under `ditto.timeseries.adapter.iotdb`:
+
+| Setting | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `host` | `TIMESERIES_IOTDB_HOST` | `localhost` | IoTDB host |
+| `port` | `TIMESERIES_IOTDB_PORT` | `6667` | IoTDB RPC port |
+| `username` | `TIMESERIES_IOTDB_USERNAME` | `root` | IoTDB user |
+| `password` | `TIMESERIES_IOTDB_PASSWORD` | `root` | Password of that user |
+| `database` | `TIMESERIES_IOTDB_DATABASE` | `ditto_ts` | Database, created on start if absent; lowercase letters, digits and `_`, starting with a letter |
+| `table-prefix` | — | `ts_` | Prefix of the table of each namespace. With an empty prefix every table of the database counts as Ditto's, so use a database of its own |
+| `retention` | `TIMESERIES_IOTDB_RETENTION` | `90d` | Retention of every namespace without an override, applied as the table TTL; `unlimited` keeps points forever |
+| `retention-overrides` | — | none | Retention per namespace, e.g. `"com.acme.hifreq" = 7d`; `unlimited` is not allowed here |
+| `retention-sweep-interval` | `TIMESERIES_IOTDB_RETENTION_SWEEP_INTERVAL` | `7d` | How often points of a retention shorter than their table's TTL are deleted, see below; at least `1m` |
+| `max-sessions` | `TIMESERIES_IOTDB_MAX_SESSIONS` | `16` | Size of the session pool |
+| `max-query-result-size` | `TIMESERIES_IOTDB_MAX_QUERY_RESULT_SIZE` | `1000000` | Points read into memory per path; exceeding it on an aggregation is a `400` |
+| `query-timeout` | `TIMESERIES_IOTDB_QUERY_TIMEOUT` | `60s` | Time budget per statement |
+
+A setting without an environment variable is set in a `timeseries-extension.conf`, with Helm in the same JAR as the `include` above. An invalid value is rejected when the service starts, not on first use.
+
+#### IoTDB retention per property
+
+IoTDB expires points per table, and each namespace is one table, so the adapter keeps per-property retention itself.
+
+Tiers are configured as for every backend, under `ditto.timeseries` (in Helm `timeseries.config.retentionTiers` and `timeseries.config.maxPropertyRetention`), see [Retention per property](#retention-per-property). **Before configuring them**, know that:
+
+* Points recorded before carry no retention label and cannot be deleted by label: they are kept for the table's new TTL, `max-property-retention` (`3650d` by default) or their namespace retention if that is longer. When it adds the label column to a table that holds such points, the adapter logs a warning.
+* IoTDB applies a table's TTL to the points already in it. Lowering `max-property-retention`, lowering a namespace retention that is longer than `max-property-retention`, or removing the tiers later shortens every point labelled longer than the new TTL to that TTL.
+* Every timeseries node needs the same tiers and `retention-sweep-interval`. During a rolling update, points written by nodes still running without tiers carry no label.
+
+**How points are kept:**
+
+* Each point is labelled with its retention in the `ret` TAG column of its table, `unlimited` if it has none.
+* The table's TTL is `max-property-retention`, or the namespace retention if that is longer, or none if the namespace is unlimited. IoTDB itself removes points older than that.
+* The table and its TTL are reconciled with the first write to a namespace after a start.
+* Writing a point again with the same time and revision keeps its stored label and overwrites it. A point written again with another revision and a different retention is stored next to the earlier one, and both are read.
+
+**How shorter retentions are deleted:**
+
+* One instance of the timeseries service in the cluster deletes, in every table, the points of each label shorter than the table's TTL once they are older than that label.
+* It runs within a minute of becoming that instance, then every `retention-sweep-interval` (`7d` by default). A point may outlive its retention by up to that interval.
+* A table that failed is tried again after a minute, then after twice as long after each further failure, up to `retention-sweep-interval`; only the tables that failed are repeated.
+* During a rolling update to a version with this cleanup, it starts once the oldest remaining node runs that version.
+* It deletes by the labels configured now and by those stored in each table, so a point labelled with a retention that is no longer configured still expires by it, as long as that is shorter than the table's TTL. It keeps running when tiers are removed.
+* IoTDB marks deleted points and frees their disk space later, in its background compaction; until then, reads skip the marks. A shorter interval deletes more promptly but leaves more marks, so lengthen it if a run shows up in IoTDB's load.
+
+#### IoTDB limitations
+
+The IoTDB adapter answers `tz`, `integral` and `percentile` with a `400`.
 
 ## Retention
 
-Data points expire after a configurable retention period, `90d` by default, with per-namespace overrides. Changing the configured value is applied to an existing namespace the next time that namespace is written to.
+Data points expire after a configurable retention period, `90d` by default, with per-namespace overrides, both set in the settings of the [storage backend](#storage-backend). Changing the configured value is applied to an existing namespace the next time that namespace is written to.
 
 ### Retention per property
 
@@ -332,13 +449,7 @@ max-property-retention = 3650d
 
 A requested retention is rounded up to the next tier, or to `max-property-retention` when it is longer than every tier, so a point is kept at least as long as asked: `45d` is kept for `90d`, `3650d` for `3650d`. A retention longer than `max-property-retention` is capped at it and counted in `timeseries_ingest_retention_capped` (per point sent to storage, so a retried write counts again); a capped retention never ends up shorter than the namespace retention, so when the cap falls below the namespace retention it keeps that instead. A property may ask for less than its namespace: `20d` in a `90d` namespace is kept for `30d`. A shorter retention whose tier would be longer than the namespace keeps the namespace retention. A property without `retention` keeps the retention of its namespace. Changing the annotation affects new points only. Direct writes keep the retention of their namespace. Without tiers, `retention` is ignored.
 
-Whether a backend honours the tiers depends on its adapter. The MongoDB adapter does; with an adapter that does not, the service logs a warning at startup and every point keeps the retention of its namespace.
-
-With tiers, the MongoDB adapter labels every point with its retention (`meta.ret`), keeps each collection as long as `max-property-retention` (or the namespace retention, if longer; not at all if the namespace is unlimited) and expires every shorter label through a partial TTL index. These indexes are built in the background, for every tier and the namespace retention, when a collection is first used after a start, without delaying writes; until one exists, its points are kept as long as the collection, and a TTL index also expires the points recorded before it. If a build fails, a write after a minute retries it and the adapter's health reads `DEGRADED` until a retry succeeds; a namespace that receives no more writes stays `DEGRADED` until the next write or restart. Partial TTL indexes on time series collections need MongoDB 7.0 or newer: with tiers configured, the service stops at startup on an older server. Like the collection's own expiry, a TTL index removes points per bucket, so a point may outlive its retention by up to the bucket span of the collection's granularity.
-
-When tiers are first configured, the first write to an existing namespace starts, in the background, to label the points recorded before with the namespace retention and to create the index for that label and for every stored label the new expiry would keep longer; only then is the collection's expiry changed, so those points keep expiring as before. The same happens when raising `max-property-retention` raises the expiry: points labelled with the old maximum get their own index first. A step that fails leaves the expiry unchanged and is retried by a later write, after a minute at first and twice as long after each failure in a row, up to an hour; until it succeeds, the adapter's health reads `DEGRADED`. Labelling reads the whole collection once, and a retry after successful labelling only changes the expiry; a collection whose expiry already matches is not read again. Until the expiry is raised, points are removed at the old expiry: in a namespace whose retention is shorter than the things service's `max-measurement-age` (35 days by default), a point whose measurement time is already older than that retention can be removed right after it is recorded. Before configuring tiers or raising `max-property-retention`, raise such namespace retentions to at least `max-measurement-age`, or lower `max-measurement-age` until the migration has finished. Configure the same tiers on every timeseries node: points written without a label by nodes still running without tiers during a rolling update are kept as long as the collection.
-
-Changing a namespace's retention while tiers are configured affects the points recorded afterwards, as long as the collection's expiry does not change. These changes do shorten recorded points: lowering `max-property-retention`, lowering a namespace retention that is longer than `max-property-retention`, removing the tiers, or going back to a version without them. Each lowers the collection's expiry, which then applies to every point not expired earlier by a TTL index of its label. Removing the tiers leaves the TTL indexes of shorter labels in place, so points labelled with them keep expiring by them.
+Whether a backend honours the tiers depends on its adapter, and each keeps them its own way: see [MongoDB](#mongodb-retention-per-property) and [Apache IoTDB](#iotdb-retention-per-property). With an adapter that does not, the service logs a warning at startup and every point keeps the retention of its namespace.
 
 {% include note.html content="Deleting a thing does not delete its recorded history. Orphaned points survive until retention expires them, and because no policy governs them any more they are unreadable — they are counted as excluded on cross-thing queries covering that period." %}
 
@@ -350,7 +461,7 @@ Changing a namespace's retention while tiers are configured affects the points r
 | Points per write request | 1 000 | — |
 | Distinct groups per cross-thing query | 1 000 (ceiling 10 000) | `maxGroups` request parameter |
 | Things authorized per cross-thing request | 1 000 | `ditto.timeseries.max-verified-things` |
-| Points scanned per path | 1 000 000 | `ditto.timeseries.adapter.mongodb.max-query-result-size` |
-| Retention | 90 days | `ditto.timeseries.adapter.mongodb.retention` |
+| Points scanned per path | 1 000 000 | `max-query-result-size` of the [storage backend](#storage-backend) |
+| Retention | 90 days | `retention` of the [storage backend](#storage-backend) |
 
 Exceeding the group or thing ceilings **fails the request** rather than silently returning a truncated answer, for the same reason `partial` exists: a truncated aggregate looks exactly like a complete one.
