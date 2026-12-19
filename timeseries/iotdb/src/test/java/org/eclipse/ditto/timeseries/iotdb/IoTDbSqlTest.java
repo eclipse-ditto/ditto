@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 
 import org.eclipse.ditto.timeseries.api.compute.TimeseriesComputeKernel;
 import org.eclipse.ditto.timeseries.iotdb.IoTDbSql.TagType;
@@ -38,6 +39,32 @@ public final class IoTDbSqlTest {
     public void encodingIsInjectiveAcrossCaseAndUnderscores() {
         assertThat(IoTDbSql.encode("a_2f")).isNotEqualTo(IoTDbSql.encode("a/"));
         assertThat(IoTDbSql.encode("Floor")).isNotEqualTo(IoTDbSql.encode("floor"));
+    }
+
+    @Test
+    public void namespaceOfReversesTableName() {
+        assertThat(IoTDbSql.namespaceOf("ts_", IoTDbSql.tableName("ts_", "org.Eclipse-ditto")))
+                .contains("org.Eclipse-ditto");
+        assertThat(IoTDbSql.namespaceOf("", IoTDbSql.tableName("", "a.b"))).contains("a.b");
+        assertThat(IoTDbSql.namespaceOf("ts_", "other_table")).isEmpty();
+        assertThat(IoTDbSql.namespaceOf("ts_", "ts_bad_z")).isEmpty();
+    }
+
+    @Test
+    public void parseRetentionLabelReversesRetentionLabel() {
+        for (final Duration retention : List.of(Duration.ofSeconds(45), Duration.ofMinutes(90), Duration.ofHours(12),
+                Duration.ofDays(30), Duration.ofDays(3650))) {
+            assertThat(IoTDbSql.parseRetentionLabel(IoTDbSql.retentionLabel(retention))).contains(retention);
+        }
+        assertThat(IoTDbSql.parseRetentionLabel(IoTDbSql.UNLIMITED_RETENTION)).isEmpty();
+        assertThat(IoTDbSql.parseRetentionLabel(null)).isEmpty();
+    }
+
+    @Test
+    public void retentionLabelUsesTheLargestWholeUnit() {
+        assertThat(IoTDbSql.retentionLabel(Duration.ofDays(3650))).isEqualTo("3650d");
+        assertThat(IoTDbSql.retentionLabel(Duration.ofHours(36))).isEqualTo("36h");
+        assertThat(IoTDbSql.retentionLabel(null)).isEqualTo(IoTDbSql.UNLIMITED_RETENTION);
     }
 
     @Test

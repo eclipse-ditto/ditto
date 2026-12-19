@@ -16,8 +16,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.time.Duration;
+import java.util.List;
 
 import org.eclipse.ditto.internal.utils.config.DittoConfigError;
+import org.eclipse.ditto.timeseries.api.RetentionTiers;
 import org.junit.Test;
 
 import com.typesafe.config.ConfigFactory;
@@ -50,6 +52,32 @@ public final class DefaultIoTDbTimeseriesAdapterConfigTest {
         assertThat(underTest.getRetentionOverrides()).isEmpty();
         assertThat(underTest.getMaxQueryResultSize()).isEqualTo(1_000_000);
         assertThat(underTest.getQueryTimeout()).isEqualTo(Duration.ofSeconds(60));
+        assertThat(underTest.getRetentionSweepInterval()).isEqualTo(Duration.ofDays(7));
+        assertThat(underTest.getRetentionTiers().isEnabled()).isFalse();
+    }
+
+    @Test
+    public void tableRetentionIsTheNamespaceRetentionWithoutTiers() {
+        final DefaultIoTDbTimeseriesAdapterConfig underTest =
+                DefaultIoTDbTimeseriesAdapterConfig.of(ConfigFactory.parseString("retention = 90d"));
+
+        assertThat(underTest.getTableRetention("any")).contains(Duration.ofDays(90));
+    }
+
+    @Test
+    public void tableRetentionCoversTheLongestTier() {
+        final RetentionTiers tiers = RetentionTiers.of(List.of(Duration.ofDays(30), Duration.ofDays(365)),
+                Duration.ofDays(3650));
+        final DefaultIoTDbTimeseriesAdapterConfig underTest = DefaultIoTDbTimeseriesAdapterConfig.of(
+                ConfigFactory.parseString("retention = 90d\nretention-overrides { \"a.long\" = 5000d }\n" +
+                        "retention-sweep-interval = 5m"), tiers);
+
+        assertThat(underTest.getRetentionTiers()).isEqualTo(tiers);
+        assertThat(underTest.getRetentionSweepInterval()).isEqualTo(Duration.ofMinutes(5));
+        assertThat(underTest.getTableRetention("other")).contains(Duration.ofDays(3650));
+        assertThat(underTest.getTableRetention("a.long")).contains(Duration.ofDays(5000));
+        assertThat(DefaultIoTDbTimeseriesAdapterConfig.of(ConfigFactory.parseString("retention = unlimited"), tiers)
+                .getTableRetention("other")).isEmpty();
     }
 
     @Test
@@ -89,7 +117,8 @@ public final class DefaultIoTDbTimeseriesAdapterConfigTest {
     public void invalidValuesFailFast() {
         for (final String invalid : new String[]{"database = \"ditto-ts\"", "database = \"Ditto\"",
                 "table-prefix = \"ts;\"", "port = 0", "max-sessions = 0", "max-query-result-size = 0",
-                "query-timeout = 0s", "retention = 0s", "retention-overrides { \"a.b\" = unlimited }"}) {
+                "query-timeout = 0s", "retention-sweep-interval = 0s", "retention-sweep-interval = 59s",
+                "retention = 0s", "retention-overrides { \"a.b\" = unlimited }"}) {
             assertThatExceptionOfType(DittoConfigError.class).as(invalid)
                     .isThrownBy(() -> DefaultIoTDbTimeseriesAdapterConfig.of(ConfigFactory.parseString(invalid)));
         }

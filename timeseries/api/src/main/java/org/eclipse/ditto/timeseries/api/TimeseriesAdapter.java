@@ -178,6 +178,39 @@ public interface TimeseriesAdapter extends DittoExtensionPoint {
         return false;
     }
 
+    /**
+     * How often {@link #deleteExpired()} has to run, for an adapter whose backend does not remove points once their
+     * retention has run out. The service then calls it on one instance of the cluster at this interval.
+     *
+     * @return empty by default: the backend expires points itself.
+     */
+    default Optional<Duration> getExpiryInterval() {
+        return Optional.empty();
+    }
+
+    /**
+     * Deletes the points whose retention has run out. Must be safe to repeat, and to run on two nodes at once while
+     * the calling singleton moves between them.
+     *
+     * @return a stage completing when the deletion is done, failed only if the whole deletion should be retried soon;
+     * does nothing by default.
+     */
+    default CompletionStage<Void> deleteExpired() {
+        return CompletableFuture.completedFuture(null);
+    }
+
+    /**
+     * Called after {@link #deleteExpired()} or a call of this method failed, instead of repeating the whole
+     * deletion: an adapter that remembers what failed may repeat only that. Same contract as
+     * {@link #deleteExpired()}.
+     *
+     * @return a stage completing when done, failed if the retry should be retried; repeats
+     * {@link #deleteExpired()} by default.
+     */
+    default CompletionStage<Void> retryFailedDeletions() {
+        return deleteExpired();
+    }
+
     // --- Query ---
 
     /**

@@ -38,8 +38,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.ThreadSafe;
@@ -61,6 +63,7 @@ import org.eclipse.ditto.json.JsonValue;
 import org.eclipse.ditto.things.model.ThingId;
 import org.eclipse.ditto.timeseries.api.Capabilities;
 import org.eclipse.ditto.timeseries.api.HealthStatus;
+import org.eclipse.ditto.timeseries.api.RetentionTiers;
 import org.eclipse.ditto.timeseries.api.TimeseriesAdapter;
 import org.eclipse.ditto.timeseries.api.compute.TimeseriesComputeKernel;
 import org.eclipse.ditto.timeseries.iotdb.IoTDbSql.TagType;
@@ -86,7 +89,9 @@ import com.typesafe.config.Config;
 /**
  * {@link TimeseriesAdapter} backed by the Apache IoTDB 2.x table model.
  * <p>
- * Each Thing namespace is one table, so retention is a per-table TTL. {@code thing_id} and {@code path} are TAG
+ * Each Thing namespace is one table, so retention is a per-table TTL. With retention tiers, every point carries its
+ * retention in the {@code ret} TAG, the table's TTL covers the longest tier, and shorter labels are deleted
+ * periodically, see {@link #deleteExpired()}. {@code thing_id} and {@code path} are TAG
  * columns (one IoTDB device per series); the value lives in a FIELD column per JSON type, next to
  * {@code revision} and {@code unit}. Ingest-time tags are typed FIELD columns added on first sight, see
  * {@link IoTDbSql#tagColumn}.
@@ -156,6 +161,8 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
      * Per-table columns, populated once the table has been created (or found) by this JVM. Failed ensures are
      * evicted so the next write retries.
      */
+    private final Set<String> failedExpiryTables = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean tablesListed = new AtomicBoolean();
     private final ConcurrentHashMap<String, CompletableFuture<Set<String>>> ensuredTables =
             new ConcurrentHashMap<>();
 
@@ -166,7 +173,8 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
      * @param extensionConfig the {@code extension-config} of the extension, unused.
      */
     public IoTDbTimeseriesAdapter(final ActorSystem actorSystem, final Config extensionConfig) {
-        this(DefaultIoTDbTimeseriesAdapterConfig.of(actorSystem.settings().config().getConfig(CONFIG_PATH)));
+        this(DefaultIoTDbTimeseriesAdapterConfig.of(actorSystem.settings().config().getConfig(CONFIG_PATH),
+                RetentionTiers.fromConfig(actorSystem.settings().config())));
     }
 
     /**
@@ -179,6 +187,16 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
     @Override
     public Capabilities capabilities() {
         return CAPABILITIES;
+    }
+
+    @Override
+    public Optional<Duration> getRetention(final String namespace) {
+        return config.getRetention(namespace);
+    }
+
+    @Override
+    public boolean supportsPropertyRetention() {
+        return true;
     }
 
     @Override
@@ -305,7 +323,15 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
 
     @Override
     public CompletionStage<Void> writeBatch(final List<TimeseriesDataPoint> dataPoints) {
+        return writeBatch(dataPoints, Map.of());
+    }
+
+    @Override
+    public CompletionStage<Void> writeBatch(final List<TimeseriesDataPoint> dataPoints,
+            final Map<JsonPointer, Duration> retentions) {
+
         checkNotNull(dataPoints, "dataPoints");
+        checkNotNull(retentions, "retentions");
         if (dataPoints.isEmpty()) {
             return CompletableFuture.completedFuture(null);
         }
@@ -316,12 +342,14 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
         final Map<String, List<Row>> rowsByNamespace = new LinkedHashMap<>();
         for (final TimeseriesDataPoint dataPoint : dataPoints) {
             checkNotNull(dataPoint, "dataPoint in batch");
-            final Row row;
+            final Row parsed;
             try {
-                row = Row.of(dataPoint);
+                parsed = Row.of(dataPoint);
             } catch (final IllegalArgumentException e) {
                 return CompletableFuture.failedFuture(e);
             }
+            @Nullable final String label = retentionLabel(current.config, dataPoint, retentions);
+            final Row row = label == null ? parsed : parsed.withRetention(label);
             rowsByNamespace.computeIfAbsent(dataPoint.getThingId().getNamespace(), ns -> new ArrayList<>()).add(row);
         }
         CompletionStage<Void> chain = CompletableFuture.completedFuture(null);
@@ -329,6 +357,23 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
             chain = chain.thenCompose(ignored -> insert(current, entry.getKey(), entry.getValue()));
         }
         return chain;
+    }
+
+    /**
+     * @return the {@code ret} label of the point: its retention from {@code retentions}, else its namespace's; null
+     * without retention tiers.
+     */
+    @Nullable
+    static String retentionLabel(final IoTDbTimeseriesAdapterConfig config, final TimeseriesDataPoint dataPoint,
+            final Map<JsonPointer, Duration> retentions) {
+
+        if (!config.getRetentionTiers().isEnabled()) {
+            return null;
+        }
+        @Nullable final Duration retention = retentions.containsKey(dataPoint.getPath())
+                ? retentions.get(dataPoint.getPath())
+                : config.getRetention(dataPoint.getThingId().getNamespace()).orElse(null);
+        return IoTDbSql.retentionLabel(retention);
     }
 
     private CompletionStage<Void> insert(final State current, final String namespace, final List<Row> rows) {
@@ -349,8 +394,9 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
             for (final Map.Entry<String, List<Row>> thingRows : rowsByThing.entrySet()) {
                 final String thingKey = table + '\u0000' + thingRows.getKey();
                 synchronized (writeLocks[Math.floorMod(thingKey.hashCode(), WRITE_LOCK_STRIPES)]) {
-                    session.insert(toTablet(table, withRevisionSlots(session, table, thingRows.getValue()),
-                            tagColumns));
+                    final boolean labelled = columns.contains(IoTDbSql.COL_RETENTION);
+                    session.insert(toTablet(table, withRevisionSlots(session, table, thingRows.getValue(), labelled),
+                            tagColumns, labelled));
                 }
             }
             return null;
@@ -363,56 +409,72 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
 
     /**
      * Assigns each row the device it is written to: the series' own device, unless its timestamp is already taken
-     * by another revision, which then goes to the device of its revision. A retried revision keeps its device.
+     * by another revision, which then goes to the device of its revision. A retried revision keeps its device and,
+     * in a labelled table, its stored {@code ret} label, so that writing it again overwrites it.
      */
     private static List<Row> withRevisionSlots(final ITableSession session, final String table,
-            final List<Row> rows) throws IoTDBConnectionException, StatementExecutionException {
+            final List<Row> rows, final boolean labelled) throws IoTDBConnectionException, StatementExecutionException {
 
-        final Map<SeriesInstant, Map<Long, String>> slots = storedRevisionSlots(session, table, rows);
+        final Map<SeriesInstant, Map<Long, StoredRevision>> stored =
+                storedRevisions(session, table, rows, labelled);
         final List<Row> slotted = new ArrayList<>(rows.size());
         for (final Row row : rows) {
-            final Map<Long, String> taken =
-                    slots.computeIfAbsent(new SeriesInstant(row.path(), row.time()), instant -> new HashMap<>());
-            final String slot;
-            if (taken.containsKey(row.revision())) {
-                slot = taken.get(row.revision());
-            } else {
-                slot = taken.isEmpty() ? null : Long.toString(row.revision());
-                taken.put(row.revision(), slot);
-            }
-            slotted.add(row.withRevisionSlot(slot));
+            final Map<Long, StoredRevision> taken =
+                    stored.computeIfAbsent(new SeriesInstant(row.path(), row.time()), instant -> new HashMap<>());
+            final StoredRevision revision = taken.computeIfAbsent(row.revision(), r -> new StoredRevision(
+                    taken.isEmpty() ? null : Long.toString(r), row.retention()));
+            final Row withSlot = row.withRevisionSlot(revision.slot());
+            slotted.add(labelled ? withSlot.withRetention(revision.retention()) : withSlot);
         }
         return slotted;
     }
 
-    private static Map<SeriesInstant, Map<Long, String>> storedRevisionSlots(final ITableSession session,
-            final String table, final List<Row> rows) throws IoTDBConnectionException, StatementExecutionException {
+    private static Map<SeriesInstant, Map<Long, StoredRevision>> storedRevisions(final ITableSession session,
+            final String table, final List<Row> rows, final boolean labelled)
+            throws IoTDBConnectionException, StatementExecutionException {
 
-        final Map<SeriesInstant, Map<Long, String>> slots = new HashMap<>();
-        select(session, storedRevisionsStatement(table, rows), row -> {
+        final Map<SeriesInstant, Map<Long, StoredRevision>> stored = new HashMap<>();
+        select(session, storedRevisionsStatement(table, rows, labelled), row -> {
             final SeriesInstant instant = new SeriesInstant(row.getString(IoTDbSql.COL_PATH),
                     row.getLong(IoTDbSql.COL_TIME));
             final long revision = row.isNull(IoTDbSql.COL_REVISION) ? 0L : row.getLong(IoTDbSql.COL_REVISION);
-            slots.computeIfAbsent(instant, i -> new HashMap<>())
-                    .put(revision, nullableString(row, IoTDbSql.COL_REVISION_SLOT));
+            stored.computeIfAbsent(instant, i -> new HashMap<>()).put(revision, new StoredRevision(
+                    nullableString(row, IoTDbSql.COL_REVISION_SLOT),
+                    labelled ? nullableString(row, IoTDbSql.COL_RETENTION) : null));
             return instant;
         });
-        return slots;
+        return stored;
     }
 
     static String storedRevisionsStatement(final String table, final List<Row> rows) {
+        return storedRevisionsStatement(table, rows, false);
+    }
+
+    static String storedRevisionsStatement(final String table, final List<Row> rows, final boolean labelled) {
         final String times = rows.stream().map(Row::time).distinct().sorted().map(String::valueOf)
                 .collect(Collectors.joining(", "));
         return "SELECT " + IoTDbSql.quote(IoTDbSql.COL_PATH) + ", " + IoTDbSql.COL_TIME + ", " +
                 IoTDbSql.quote(IoTDbSql.COL_REVISION) + ", " + IoTDbSql.quote(IoTDbSql.COL_REVISION_SLOT) +
+                (labelled ? ", " + IoTDbSql.quote(IoTDbSql.COL_RETENTION) : "") +
                 " FROM " + IoTDbSql.quote(table) + " WHERE " + IoTDbSql.quote(IoTDbSql.COL_THING_ID) + " = " +
                 IoTDbSql.literal(rows.get(0).thingId()) + " AND " + IoTDbSql.COL_TIME + " IN (" + times + ")";
     }
 
     static Tablet toTablet(final String table, final List<Row> rows, final Map<String, TagType> tagColumns) {
+        return toTablet(table, rows, tagColumns, false);
+    }
+
+    static Tablet toTablet(final String table, final List<Row> rows, final Map<String, TagType> tagColumns,
+            final boolean withRetention) {
+
         final List<String> names = new ArrayList<>(BASE_COLUMNS);
         final List<TSDataType> types = new ArrayList<>(BASE_TYPES);
         final List<ColumnCategory> categories = new ArrayList<>(BASE_CATEGORIES);
+        if (withRetention) {
+            names.add(IoTDbSql.COL_RETENTION);
+            types.add(TSDataType.STRING);
+            categories.add(ColumnCategory.TAG);
+        }
         tagColumns.forEach((column, type) -> {
             names.add(column);
             types.add(dataTypeOf(type));
@@ -430,6 +492,9 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
             }
             if (row.revisionSlot() != null) {
                 tablet.addValue(i, IoTDbSql.COL_REVISION_SLOT, row.revisionSlot());
+            }
+            if (withRetention && row.retention() != null) {
+                tablet.addValue(i, IoTDbSql.COL_RETENTION, row.retention());
             }
             if (row.value() != null) {
                 addTyped(tablet, i, valueColumn(row.value().type()), row.value());
@@ -473,7 +538,14 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
         final String table = tableName(current, namespace);
         return ensuredTables.computeIfAbsent(table, t -> {
             final CompletableFuture<Set<String>> ensure = run(current, session -> {
-                final String ttl = IoTDbSql.ttl(current.config.getRetention(namespace).orElse(null));
+                final boolean tiered = current.config.getRetentionTiers().isEnabled();
+                final boolean holdsUnlabelledPoints = tiered &&
+                        describe(session, t).filter(existing -> !existing.contains(IoTDbSql.COL_RETENTION))
+                                .isPresent() &&
+                        select(session, "SELECT time FROM " + IoTDbSql.quote(t) + " LIMIT 1", row -> Boolean.TRUE)
+                                .filter(rows -> !rows.isEmpty())
+                                .isPresent();
+                final String ttl = IoTDbSql.ttl(current.config.getTableRetention(namespace).orElse(null));
                 session.executeNonQueryStatement(createTableStatement(t, ttl));
                 try {
                     session.executeNonQueryStatement(
@@ -489,6 +561,16 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
                     session.executeNonQueryStatement("ALTER TABLE " + IoTDbSql.quote(t) + " ADD COLUMN IF NOT EXISTS " +
                             IoTDbSql.quote(IoTDbSql.COL_REVISION_SLOT) + " STRING TAG");
                     columns.add(IoTDbSql.COL_REVISION_SLOT);
+                }
+                if (tiered && !columns.contains(IoTDbSql.COL_RETENTION)) {
+                    session.executeNonQueryStatement("ALTER TABLE " + IoTDbSql.quote(t) + " ADD COLUMN IF NOT EXISTS " +
+                            IoTDbSql.quote(IoTDbSql.COL_RETENTION) + " STRING TAG");
+                    columns.add(IoTDbSql.COL_RETENTION);
+                    if (holdsUnlabelledPoints) {
+                        LOGGER.warn("Timeseries table <{}> holds points written before retention tiers were enabled. " +
+                                        "They carry no retention and are kept for the table TTL <{}> instead of the " +
+                                        "retention of namespace <{}>.", t, ttl, namespace);
+                    }
                 }
                 return columns;
             });
@@ -522,6 +604,155 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
         final Optional<List<String>> columns = select(session, "DESC " + IoTDbSql.quote(table),
                 row -> row.getString("ColumnName"));
         return columns.map(LinkedHashSet::new);
+    }
+
+    // --- Retention tiers ---
+
+    /**
+     * Always present: points labelled under an earlier configuration, or before tiers were disabled, still need
+     * deleting.
+     */
+    @Override
+    public Optional<Duration> getExpiryInterval() {
+        return Optional.of(config.getRetentionSweepInterval());
+    }
+
+    /**
+     * Deletes, in every table of this adapter that has the {@code ret} column, the points of each retention label
+     * shorter than the table's TTL once they are older than that label: the labels configured now, and those found
+     * stored in the table. One table failing does not stop the others, but fails the returned stage. A delete may
+     * take up to {@code retention-sweep-interval}, longer than {@code query-timeout}.
+     *
+     * @return a stage completing once every table was swept; failed if the adapter is not connected or a table
+     * could not be swept.
+     */
+    @Override
+    public CompletionStage<Void> deleteExpired() {
+        tablesListed.set(false);
+        final State current = state.get();
+        if (current.health != HealthStatus.UP) {
+            return notConnected(current);
+        }
+        return run(current, session -> select(session, "SHOW TABLES", row -> row.getString("TableName"))
+                .orElse(List.of()))
+                .thenCompose(tables -> {
+                    tablesListed.set(true);
+                    return deleteExpired(current, tables);
+                });
+    }
+
+    @Override
+    public CompletionStage<Void> retryFailedDeletions() {
+        if (!tablesListed.get()) {
+            return deleteExpired();
+        }
+        final State current = state.get();
+        if (current.health != HealthStatus.UP) {
+            return notConnected(current);
+        }
+        return deleteExpired(current, List.copyOf(failedExpiryTables));
+    }
+
+    private static <T> CompletableFuture<T> notConnected(final State current) {
+        return CompletableFuture.failedFuture(new IllegalStateException(
+                "IoTDbTimeseriesAdapter is not connected; health: " + current.health));
+    }
+
+    private CompletableFuture<Void> deleteExpired(final State current, final List<String> tables) {
+        final Instant now = Instant.now();
+        final List<String> failed = Collections.synchronizedList(new ArrayList<>());
+        CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+        for (final String table : tables) {
+            final Optional<String> namespace = IoTDbSql.namespaceOf(current.config.getTablePrefix(), table);
+            if (namespace.isPresent()) {
+                chain = chain.thenCompose(ignored -> deleteExpired(current, table, namespace.get(), now)
+                        .exceptionally(error -> {
+                            if (!isMissingTable(error)) {
+                                failed.add(table);
+                                if (state.get() == current) {
+                                    LOGGER.warn("Deleting expired points of timeseries table <{}> failed: {}",
+                                            table, unwrap(error).toString());
+                                }
+                            }
+                            return null;
+                        }));
+            }
+        }
+        return chain.thenCompose(ignored -> {
+            synchronized (failedExpiryTables) {
+                failedExpiryTables.clear();
+                failedExpiryTables.addAll(failed);
+            }
+            return failed.isEmpty()
+                    ? CompletableFuture.<Void>completedFuture(null)
+                    : CompletableFuture.<Void>failedFuture(new IllegalStateException(
+                            "Deleting expired points failed for timeseries tables " + failed));
+        });
+    }
+
+    private static CompletableFuture<Void> deleteExpired(final State current, final String table,
+            final String namespace, final Instant now) {
+
+        return run(current, session -> describe(session, table)
+                .filter(columns -> columns.contains(IoTDbSql.COL_RETENTION))
+                .isPresent())
+                .thenCompose(labelled -> {
+                    if (!labelled) {
+                        return CompletableFuture.<Void>completedFuture(null);
+                    }
+                    return storedRetentionLabels(current, table).thenCompose(stored -> {
+                        CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+                        for (final String delete : deleteExpiredStatements(current.config, table, namespace, stored,
+                                now)) {
+                            chain = chain.thenCompose(ignored -> submit(current, session -> {
+                                session.executeNonQueryStatement(delete);
+                                return (Void) null;
+                            }).orTimeout(current.config.getRetentionSweepInterval().toMillis(),
+                                    TimeUnit.MILLISECONDS));
+                        }
+                        return chain;
+                    });
+                });
+    }
+
+    /**
+     * Completes with the labels stored in the table, or with none if reading them fails: the configured labels are
+     * deleted regardless.
+     */
+    private static CompletableFuture<List<String>> storedRetentionLabels(final State current, final String table) {
+        return run(current, session -> select(session, "SELECT DISTINCT " + IoTDbSql.quote(IoTDbSql.COL_RETENTION) +
+                " FROM " + IoTDbSql.quote(table), row -> row.getString(IoTDbSql.COL_RETENTION)).orElse(List.of()))
+                .exceptionally(error -> {
+                    LOGGER.warn("Reading the retention labels stored in timeseries table <{}> failed; deleting by " +
+                            "the configured ones only: {}", table, unwrap(error).toString());
+                    return List.of();
+                });
+    }
+
+    /**
+     * @return a delete for each label shorter than the table's TTL, in ascending retention: the configured tiers,
+     * {@code max-property-retention} and namespace retention, if tiers are configured, and {@code stored}. Stored
+     * labels that are not a retention this adapter writes, and {@code unlimited}, are left alone.
+     */
+    static List<String> deleteExpiredStatements(final IoTDbTimeseriesAdapterConfig config, final String table,
+            final String namespace, final Collection<String> stored, final Instant now) {
+
+        final RetentionTiers tiers = config.getRetentionTiers();
+        final List<Duration> configured = new ArrayList<>();
+        if (tiers.isEnabled()) {
+            configured.addAll(tiers.getTiers());
+            configured.add(tiers.getMaxPropertyRetention());
+            config.getRetention(namespace).ifPresent(configured::add);
+        }
+        @Nullable final Duration tableRetention = config.getTableRetention(namespace).orElse(null);
+        return Stream.concat(configured.stream(),
+                        stored.stream().map(IoTDbSql::parseRetentionLabel).flatMap(Optional::stream))
+                .distinct()
+                .sorted()
+                .filter(retention -> tableRetention == null || retention.compareTo(tableRetention) < 0)
+                .map(retention -> IoTDbSql.deleteExpiredStatement(table, IoTDbSql.retentionLabel(retention),
+                        now.minus(retention)))
+                .toList();
     }
 
     // --- Single-Thing query ---
@@ -1051,6 +1282,10 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
      * query timeout has passed.
      */
     private static <T> CompletableFuture<T> run(final State current, final SessionCall<T> call) {
+        return submit(current, call).orTimeout(timeoutMillis(current), TimeUnit.MILLISECONDS);
+    }
+
+    private static <T> CompletableFuture<T> submit(final State current, final SessionCall<T> call) {
         final CompletableFuture<T> future;
         try {
             future = CompletableFuture.supplyAsync(() -> {
@@ -1063,7 +1298,7 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
         } catch (final RejectedExecutionException e) {
             return CompletableFuture.failedFuture(new IllegalStateException("IoTDbTimeseriesAdapter is shut down.", e));
         }
-        return future.orTimeout(timeoutMillis(current), TimeUnit.MILLISECONDS);
+        return future;
     }
 
     private static <T> Optional<List<T>> select(final ITableSession session, final String sql,
@@ -1205,7 +1440,7 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
      * One data point as written: the series, the typed value and the typed tag columns.
      */
     record Row(long time, String thingId, String path, @Nullable Typed value, long revision, @Nullable String unit,
-               Map<String, Typed> tags, @Nullable String revisionSlot) {
+               Map<String, Typed> tags, @Nullable String revisionSlot, @Nullable String retention) {
 
         static Row of(final TimeseriesDataPoint dataPoint) {
             final Map<String, Typed> tags = new TreeMap<>();
@@ -1213,15 +1448,21 @@ public final class IoTDbTimeseriesAdapter implements TimeseriesAdapter {
                     .ifPresent(typed -> tags.put(IoTDbSql.tagColumn(key, typed.type()), typed)));
             return new Row(dataPoint.getTimestamp().toEpochMilli(), dataPoint.getThingId().toString(),
                     dataPoint.getPath().toString(), IoTDbValues.typed(dataPoint.getValue()).orElse(null),
-                    dataPoint.getRevision(), dataPoint.getUnit().orElse(null), tags, null);
+                    dataPoint.getRevision(), dataPoint.getUnit().orElse(null), tags, null, null);
         }
 
         Row withRevisionSlot(@Nullable final String slot) {
-            return new Row(time, thingId, path, value, revision, unit, tags, slot);
+            return new Row(time, thingId, path, value, revision, unit, tags, slot, retention);
+        }
+
+        Row withRetention(@Nullable final String label) {
+            return new Row(time, thingId, path, value, revision, unit, tags, revisionSlot, label);
         }
     }
 
     private record SeriesInstant(String path, long time) {}
+
+    private record StoredRevision(@Nullable String slot, @Nullable String retention) {}
 
     private static Object[] newWriteLocks() {
         final Object[] locks = new Object[WRITE_LOCK_STRIPES];

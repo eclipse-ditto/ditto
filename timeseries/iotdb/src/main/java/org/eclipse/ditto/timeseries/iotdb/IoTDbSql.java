@@ -18,9 +18,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
+
+import org.eclipse.ditto.timeseries.api.RetentionTiers;
 
 /**
  * Naming and quoting rules for the IoTDB table-model schema of the timeseries adapter.
@@ -41,6 +45,10 @@ final class IoTDbSql {
     static final String COL_REVISION = "revision";
     static final String COL_UNIT = "unit";
     static final String COL_REVISION_SLOT = "rev_slot";
+    static final String COL_RETENTION = "ret";
+    static final String UNLIMITED_RETENTION = "unlimited";
+
+    private static final Pattern RETENTION_LABEL = Pattern.compile("([1-9][0-9]{0,9})([dhms])");
 
     static final String TAG_COLUMN_PREFIX = "tg_";
 
@@ -92,6 +100,57 @@ final class IoTDbSql {
      */
     static String tableName(final String prefix, final String namespace) {
         return prefix + encode(namespace);
+    }
+
+    /**
+     * @param prefix the configured table prefix.
+     * @param table a table name.
+     * @return the namespace whose data points the table holds, or empty if it is no table of {@link #tableName}.
+     */
+    static Optional<String> namespaceOf(final String prefix, final String table) {
+        if (!table.startsWith(prefix)) {
+            return Optional.empty();
+        }
+        return decode(table.substring(prefix.length()))
+                .filter(namespace -> tableName(prefix, namespace).equals(table));
+    }
+
+    /**
+     * @param retention a retention, or {@code null} for none.
+     * @return the value of the {@link #COL_RETENTION} TAG of points kept that long.
+     */
+    static String retentionLabel(@Nullable final Duration retention) {
+        return retention == null ? UNLIMITED_RETENTION : RetentionTiers.format(retention);
+    }
+
+    /**
+     * @return the retention a stored {@code ret} label stands for; empty for {@code unlimited}, null and any label
+     * {@link #retentionLabel} would not have written.
+     */
+    static Optional<Duration> parseRetentionLabel(@Nullable final String label) {
+        if (label == null) {
+            return Optional.empty();
+        }
+        final Matcher matcher = RETENTION_LABEL.matcher(label);
+        if (!matcher.matches()) {
+            return Optional.empty();
+        }
+        final long amount = Long.parseLong(matcher.group(1));
+        final Duration retention = switch (matcher.group(2)) {
+            case "d" -> Duration.ofDays(amount);
+            case "h" -> Duration.ofHours(amount);
+            case "m" -> Duration.ofMinutes(amount);
+            default -> Duration.ofSeconds(amount);
+        };
+        return RetentionTiers.format(retention).equals(label) ? Optional.of(retention) : Optional.empty();
+    }
+
+    /**
+     * @return the statement deleting the points labelled {@code label} that are older than {@code cutoff}.
+     */
+    static String deleteExpiredStatement(final String table, final String label, final Instant cutoff) {
+        return "DELETE FROM " + quote(table) + " WHERE " + COL_TIME + " < " + literal(cutoff) + " AND " +
+                quote(COL_RETENTION) + " = " + literal(label);
     }
 
     /**
