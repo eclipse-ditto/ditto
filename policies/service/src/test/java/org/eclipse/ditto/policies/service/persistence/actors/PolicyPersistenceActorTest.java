@@ -34,6 +34,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.NoSuchElementException;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -69,6 +70,7 @@ import org.eclipse.ditto.internal.utils.persistentactors.AbstractPersistenceActo
 import org.eclipse.ditto.internal.utils.persistentactors.AbstractPersistenceSupervisor;
 import org.eclipse.ditto.internal.utils.pubsub.DistributedPub;
 import org.eclipse.ditto.internal.utils.tracing.DittoTracingInitResource;
+import org.eclipse.ditto.policies.api.Permission;
 import org.eclipse.ditto.policies.api.PoliciesMessagingConstants;
 import org.eclipse.ditto.policies.api.PolicyTag;
 import org.eclipse.ditto.policies.api.commands.sudo.SudoRetrievePolicy;
@@ -97,6 +99,10 @@ import org.eclipse.ditto.policies.model.assertions.DittoPolicyAssertions;
 import org.eclipse.ditto.policies.model.signals.announcements.PolicyAnnouncement;
 import org.eclipse.ditto.policies.model.signals.announcements.SubjectDeletionAnnouncement;
 import org.eclipse.ditto.policies.model.signals.commands.PolicyCommand;
+import org.eclipse.ditto.policies.model.signals.commands.actions.ActivateTokenIntegration;
+import org.eclipse.ditto.policies.model.signals.commands.actions.ActivateTokenIntegrationResponse;
+import org.eclipse.ditto.policies.model.signals.commands.actions.DeactivateTokenIntegration;
+import org.eclipse.ditto.policies.model.signals.commands.actions.DeactivateTokenIntegrationResponse;
 import org.eclipse.ditto.policies.model.signals.commands.exceptions.PolicyEntryModificationInvalidException;
 import org.eclipse.ditto.policies.model.signals.commands.exceptions.PolicyEntryNotAccessibleException;
 import org.eclipse.ditto.policies.model.signals.commands.exceptions.PolicyModificationInvalidException;
@@ -769,6 +775,56 @@ public final class PolicyPersistenceActorTest extends PersistenceActorTestBase {
                         .build();
                 underTest.tell(retrieveSubject, getRef());
                 expectMsgEquals(expectedResponse);
+            }
+        };
+    }
+
+    @Test
+    public void tokenIntegrationWithUrlAsAudienceCanBeRecovered() {
+        new TestKit(actorSystem) {
+            {
+                final Label label = Label.of("user");
+                final Policy policy = createPolicyWithRandomId().toBuilder()
+                        .setSubjectFor(label, POLICY_SUBJECT)
+                        .setGrantedPermissionsFor(label, PoliciesResourceType.thingResource("/"), Permission.READ)
+                        .build();
+                final PolicyId policyId = policy.getEntityId().orElseThrow();
+                final SubjectId unresolvedSubjectId =
+                        SubjectId.newInstance("integration:{{policy-entry:label}}:https://api.example.com");
+                final SubjectId subjectId = SubjectId.newInstance("integration:user:https://api.example.com");
+                final RetrieveSubject retrieveSubject =
+                        RetrieveSubject.of(policyId, label, subjectId, dittoHeadersV2);
+
+                final ActorRef underTest = createPersistenceActorFor(policy);
+                underTest.tell(CreatePolicy.of(policy, dittoHeadersV2), getRef());
+                expectMsgClass(CreatePolicyResponse.class);
+
+                // WHEN: the token integration is activated and the actor is restarted
+                underTest.tell(ActivateTokenIntegration.of(policyId, label, Set.of(unresolvedSubjectId),
+                        Instant.now().plus(Duration.ofHours(1)), dittoHeadersV2), getRef());
+                expectMsgClass(ActivateTokenIntegrationResponse.class);
+                watch(underTest);
+                terminate(this, underTest);
+                expectTerminated(underTest);
+                final ActorRef recoveredAfterActivation = createPersistenceActorFor(policy);
+
+                // THEN: the policy is recovered with the activated subject
+                recoveredAfterActivation.tell(retrieveSubject, getRef());
+                assertThat((CharSequence) expectMsgClass(RetrieveSubjectResponse.class).getSubject().getId())
+                        .isEqualTo(subjectId);
+
+                // WHEN: the token integration is deactivated and the actor is restarted
+                recoveredAfterActivation.tell(DeactivateTokenIntegration.of(policyId, label,
+                        Set.of(unresolvedSubjectId), dittoHeadersV2), getRef());
+                expectMsgClass(DeactivateTokenIntegrationResponse.class);
+                watch(recoveredAfterActivation);
+                terminate(this, recoveredAfterActivation);
+                expectTerminated(recoveredAfterActivation);
+                final ActorRef recoveredAfterDeactivation = createPersistenceActorFor(policy);
+
+                // THEN: the policy is recovered without the subject
+                recoveredAfterDeactivation.tell(retrieveSubject, getRef());
+                expectMsgClass(SubjectNotAccessibleException.class);
             }
         };
     }

@@ -66,6 +66,22 @@ public final class ModifySubjectStrategyTest extends AbstractPolicyCommandStrate
     }
 
     @Test
+    public void modifySubjectWithUrlAsSubjectId() {
+        final CommandStrategy.Context<PolicyId> context = getDefaultContext();
+
+        final Subject subject = Subject.newInstance(SubjectId.newInstance("google:https://example.com/me"),
+                SubjectType.GENERATED);
+        final DittoHeaders dittoHeaders = DittoHeaders.empty();
+        final ModifySubject command =
+                ModifySubject.of(context.getState(), TestConstants.Policy.LABEL, subject, dittoHeaders);
+
+        assertModificationResult(underTest, TestConstants.Policy.POLICY, command,
+                SubjectCreated.class,
+                ModifySubjectResponse.created(context.getState(), TestConstants.Policy.LABEL, subject,
+                        appendETagToDittoHeaders(subject, dittoHeaders)));
+    }
+
+    @Test
     public void modifySubjectOfPolicyWithExpiryTimestamp() {
         final CommandStrategy.Context<PolicyId> context = getDefaultContext();
 

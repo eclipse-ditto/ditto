@@ -27,12 +27,15 @@ import org.eclipse.ditto.base.model.signals.commands.CommandJsonDeserializer;
 import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonField;
 import org.eclipse.ditto.json.JsonFieldDefinition;
+import org.eclipse.ditto.json.JsonKey;
 import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.json.JsonObjectBuilder;
 import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.json.JsonValue;
 import org.eclipse.ditto.policies.model.Label;
 import org.eclipse.ditto.policies.model.PoliciesModelFactory;
+import org.eclipse.ditto.policies.model.Policy;
+import org.eclipse.ditto.policies.model.PolicyEntry;
 import org.eclipse.ditto.policies.model.PolicyId;
 import org.eclipse.ditto.policies.model.SubjectId;
 import org.eclipse.ditto.policies.model.signals.commands.PolicyCommand;
@@ -163,8 +166,10 @@ public final class DeleteSubject extends AbstractCommand<DeleteSubject> implemen
 
     @Override
     public JsonPointer getResourcePath() {
-        final String path = "/entries/" + label + "/subjects/" + subjectId;
-        return JsonPointer.of(path);
+        return Policy.JsonFields.ENTRIES.getPointer()
+                .addLeaf(JsonKey.of(label))
+                .append(PolicyEntry.JsonFields.SUBJECTS.getPointer())
+                .addLeaf(JsonKey.of(subjectId));
     }
 
     @Override

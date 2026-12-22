@@ -112,6 +112,16 @@ public final class ImmutableSubjectIdTest extends LengthRestrictionTestBase {
     }
 
     @Test
+    public void subjectWithoutIssuerIsInvalid() {
+        final String[] invalidSubjectIds = {":abc", ":https://example.com"};
+        for (final String invalidSubjectId : invalidSubjectIds) {
+            assertThatExceptionOfType(SubjectIdInvalidException.class)
+                    .as(invalidSubjectId)
+                    .isThrownBy(() -> ImmutableSubjectId.of(invalidSubjectId));
+        }
+    }
+
+    @Test
     public void newSubjectIdWithPlaceholderInputCreatesSubjectIdWithEmptyIssuerAndPlaceholderInputAsSubject() {
         final String placeholderInput = "a{{ prefix:name }}z";
         final SubjectId underTest = ImmutableSubjectId.of(placeholderInput);

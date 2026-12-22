@@ -91,7 +91,7 @@ final class ImmutableSubjectId implements SubjectId {
 
         final String subjectIdAsString = subjectIssuerWithId.toString();
         final int delimiterIndex = getIssuerDelimiterIndex(subjectIdAsString);
-        if (delimiterIndex < 0 || delimiterIndex == subjectIdAsString.length() - 1) {
+        if (delimiterIndex <= 0 || delimiterIndex == subjectIdAsString.length() - 1) {
             throw SubjectIdInvalidException.newBuilder(subjectIssuerWithId).build();
         }
 
