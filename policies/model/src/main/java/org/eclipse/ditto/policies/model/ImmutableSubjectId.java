@@ -77,6 +77,7 @@ final class ImmutableSubjectId implements SubjectId {
      * @return a new SubjectId.
      * @throws NullPointerException if {@code subjectIssuerWithId} is {@code null}.
      * @throws IllegalArgumentException if {@code subjectIssuerWithId} is empty.
+     * @throws SubjectIdInvalidException if {@code subjectIssuerWithId} does not contain an issuer and a subject.
      */
     public static SubjectId of(final CharSequence subjectIssuerWithId) {
         argumentNotEmpty(subjectIssuerWithId, "subjectIssuerWithId");
@@ -89,19 +90,32 @@ final class ImmutableSubjectId implements SubjectId {
         }
 
         final String subjectIdAsString = subjectIssuerWithId.toString();
-        if (!subjectIdAsString.contains(ISSUER_DELIMITER)) {
+        final int delimiterIndex = getIssuerDelimiterIndex(subjectIdAsString);
+        if (delimiterIndex <= 0 || delimiterIndex == subjectIdAsString.length() - 1) {
             throw SubjectIdInvalidException.newBuilder(subjectIssuerWithId).build();
         }
 
-        final int ignoredDelimiterIndex = subjectIdAsString.indexOf(IGNORED_DELIMITER);
-        final int lastDelimiter = ignoredDelimiterIndex >= 0
-                ? subjectIdAsString.indexOf(ISSUER_DELIMITER, ignoredDelimiterIndex + IGNORED_DELIMITER.length())
-                : subjectIdAsString.indexOf(ISSUER_DELIMITER);
         final SubjectIssuer issuer =
-                PoliciesModelFactory.newSubjectIssuer(subjectIdAsString.substring(0, lastDelimiter));
-        final String subject = subjectIdAsString.substring(lastDelimiter + 1);
+                PoliciesModelFactory.newSubjectIssuer(subjectIdAsString.substring(0, delimiterIndex));
+        final String subject = subjectIdAsString.substring(delimiterIndex + 1);
 
         return of(issuer, subject);
+    }
+
+    private static int getIssuerDelimiterIndex(final String subjectId) {
+        final int firstDelimiter = subjectId.indexOf(ISSUER_DELIMITER);
+        final int ignoredDelimiter = subjectId.indexOf(IGNORED_DELIMITER);
+        if (ignoredDelimiter < 0) {
+            return firstDelimiter;
+        }
+
+        final int delimiterAfterUrl =
+                subjectId.indexOf(ISSUER_DELIMITER, ignoredDelimiter + IGNORED_DELIMITER.length());
+        if (delimiterAfterUrl < 0 && firstDelimiter < ignoredDelimiter) {
+            // the subject is a URL, not the issuer, e.g. "google:https://example.com"
+            return firstDelimiter;
+        }
+        return delimiterAfterUrl;
     }
 
     @Override

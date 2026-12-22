@@ -119,7 +119,7 @@ public final class PolicyCommandEnforcement
 
         final PolicyEnforcer policyEnforcer = forNamespaceOfPolicy(unfilteredPolicyEnforcer, signal);
         final Enforcer enforcer = policyEnforcer.getEnforcer();
-        final var policyResourceKey = PoliciesResourceType.policyResource(signal.getResourcePath());
+        final var policyResourceKey = asPolicyResourceKey(signal.getResourcePath());
         final var authorizationContext = signal.getDittoHeaders().getAuthorizationContext();
         final Signal<?> authorizedCommand;
         if (signal instanceof CreatePolicy createPolicy) {
@@ -374,7 +374,7 @@ public final class PolicyCommandEnforcement
     private static boolean isCompletelyReadable(final JsonPointer resourcePath, final DittoHeaders dittoHeaders,
             final Enforcer enforcer) {
 
-        return enforcer.hasUnrestrictedPermissions(PoliciesResourceType.policyResource(resourcePath),
+        return enforcer.hasUnrestrictedPermissions(asPolicyResourceKey(resourcePath),
                 dittoHeaders.getAuthorizationContext(), Permission.READ);
     }
 
@@ -657,7 +657,7 @@ public final class PolicyCommandEnforcement
             final PolicyQueryCommandResponse<?> response,
             final Enforcer enforcer) {
 
-        final var resourceKey = ResourceKey.newInstance(PolicyCommand.RESOURCE_TYPE, response.getResourcePath());
+        final var resourceKey = asPolicyResourceKey(response.getResourcePath());
         final var authorizationContext = response.getDittoHeaders().getAuthorizationContext();
 
         return enforcer.buildJsonView(resourceKey, responseEntity, authorizationContext,
@@ -748,6 +748,20 @@ public final class PolicyCommandEnforcement
             registry = PolicyCommandToAccessExceptionRegistry.getInstance();
         }
         return registry;
+    }
+
+    /**
+     * Converts the resource path of a signal into a resource key for authorization checks. A subject ID is a single key
+     * of the resource path, but the resources of a policy are parsed from strings and thus split at each slash. To
+     * match them, a subject ID containing a slash has to be split as well. Paths with consecutive slashes can't be
+     * parsed, so no resource of a policy can address them.
+     *
+     * @param resourcePath the resource path of the signal.
+     * @return the resource key.
+     */
+    private static ResourceKey asPolicyResourceKey(final JsonPointer resourcePath) {
+        final String path = resourcePath.toString();
+        return PoliciesResourceType.policyResource(path.contains("//") ? resourcePath : JsonPointer.of(path));
     }
 
     /**

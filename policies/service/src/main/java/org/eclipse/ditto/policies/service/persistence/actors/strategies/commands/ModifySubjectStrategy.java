@@ -26,6 +26,7 @@ import org.eclipse.ditto.base.model.headers.entitytag.EntityTag;
 import org.eclipse.ditto.internal.utils.persistentactors.results.Result;
 import org.eclipse.ditto.internal.utils.persistentactors.results.ResultFactory;
 import org.eclipse.ditto.json.JsonField;
+import org.eclipse.ditto.json.JsonKey;
 import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.policies.api.PoliciesValidator;
 import org.eclipse.ditto.policies.model.Label;
@@ -70,7 +71,7 @@ final class ModifySubjectStrategy extends AbstractPolicyCommandStrategy<ModifySu
             final JsonPointer resourcesPointer = Policy.JsonFields.ENTRIES.getPointer()
                     .append(JsonPointer.of(label))
                     .append(PolicyEntry.JsonFields.SUBJECTS.getPointer())
-                    .append(JsonPointer.of(subject.getId()));
+                    .addLeaf(JsonKey.of(subject.getId()));
             PolicyCommandSizeValidator.getInstance()
                     .ensureValidSize(nonNullPolicy, JsonField.newInstance(resourcesPointer, subject.toJson()),
                             () -> commandHeaders);

@@ -90,12 +90,14 @@ import org.eclipse.ditto.policies.model.signals.commands.exceptions.PolicyNotCre
 import org.eclipse.ditto.policies.model.signals.commands.exceptions.PolicyNotModifiableException;
 import org.eclipse.ditto.policies.model.signals.commands.exceptions.PolicyPreconditionNotModifiedException;
 import org.eclipse.ditto.policies.model.signals.commands.exceptions.PolicyUnavailableException;
+import org.eclipse.ditto.policies.model.signals.commands.exceptions.SubjectNotModifiableException;
 import org.eclipse.ditto.policies.model.signals.commands.modify.CreatePolicy;
 import org.eclipse.ditto.policies.model.signals.commands.modify.CreatePolicyResponse;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicy;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyEntries;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyEntriesResponse;
 import org.eclipse.ditto.policies.model.signals.commands.modify.ModifyPolicyResponse;
+import org.eclipse.ditto.policies.model.signals.commands.modify.ModifySubject;
 import org.eclipse.ditto.policies.model.signals.commands.query.RetrievePolicy;
 import org.eclipse.ditto.policies.model.signals.commands.query.RetrievePolicyEntries;
 import org.eclipse.ditto.policies.model.signals.commands.query.RetrievePolicyEntriesResponse;
@@ -262,6 +264,24 @@ public final class PolicyCommandEnforcementTest {
             supervisor.tell(ModifyPolicy.of(POLICY_ID, POLICY, DITTO_HEADERS), getRef());
 
             expectMsgClass(PolicyNotAccessibleException.class);
+            policyPersistenceActorProbe.expectNoMessage();
+        }};
+    }
+
+    @Test
+    public void modifySubjectWithSlashInIdFailsIfWriteIsRevokedForSubject() {
+        new TestKit(system) {{
+            final Subject subject = Subject.newInstance(SubjectId.newInstance("google:some/path"));
+            final Policy policy = POLICY.toBuilder()
+                    .setRevokedPermissionsFor(POLICY_ENTRY.getLabel(),
+                            PoliciesResourceType.policyResource("/entries/user/subjects/" + subject.getId()),
+                            Permission.WRITE)
+                    .build();
+            mockPolicyEnforcerResponse(PolicyEnforcer.of(policy));
+
+            supervisor.tell(ModifySubject.of(POLICY_ID, Label.of("user"), subject, DITTO_HEADERS), getRef());
+
+            expectMsgClass(SubjectNotModifiableException.class);
             policyPersistenceActorProbe.expectNoMessage();
         }};
     }
