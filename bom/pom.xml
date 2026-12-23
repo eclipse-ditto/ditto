@@ -40,7 +40,7 @@
         <json-schema-validator.version>3.0.7</json-schema-validator.version>
         <typesafe-config.version>1.4.9</typesafe-config.version>
         <ssl-config-core.version>0.7.1</ssl-config-core.version>
-        <kafka-client.version>4.3.1</kafka-client.version>
+        <kafka-client.version>4.3.2</kafka-client.version>
         <hivemq-mqtt-client.version>1.4.0</hivemq-mqtt-client.version>
         <sshd.version>2.19.0</sshd.version>
         <eddsa.version>0.3.0</eddsa.version>
