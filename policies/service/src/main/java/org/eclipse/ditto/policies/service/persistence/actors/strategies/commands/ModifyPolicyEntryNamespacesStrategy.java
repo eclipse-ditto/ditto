@@ -60,6 +60,11 @@ final class ModifyPolicyEntryNamespacesStrategy
         final DittoHeaders dittoHeaders = command.getDittoHeaders();
 
         if (nonNullPolicy.getEntryFor(label).isPresent()) {
+            final Optional<Result<PolicyEvent<?>>> invalid = validateModifiedPolicy(policyId, label,
+                    nonNullPolicy.setNamespacesFor(label, namespaces), dittoHeaders, command);
+            if (invalid.isPresent()) {
+                return invalid.get();
+            }
             final PolicyEntryNamespacesModified event =
                     PolicyEntryNamespacesModified.of(policyId, label, namespaces, nextRevision,
                             getEventTimestamp(), dittoHeaders, metadata);

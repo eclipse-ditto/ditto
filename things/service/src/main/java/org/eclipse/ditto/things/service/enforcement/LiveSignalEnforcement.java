@@ -36,6 +36,7 @@ import org.eclipse.ditto.base.model.signals.events.Event;
 import org.eclipse.ditto.internal.utils.pubsub.StreamingType;
 import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonObject;
+import org.eclipse.ditto.json.JsonValue;
 import org.eclipse.ditto.messages.model.MessageFormatInvalidException;
 import org.eclipse.ditto.messages.model.MessageSendNotAllowedException;
 import org.eclipse.ditto.messages.model.signals.commands.MessageCommand;
@@ -52,6 +53,7 @@ import org.eclipse.ditto.things.model.ThingId;
 import org.eclipse.ditto.things.model.signals.commands.ThingCommand;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.EventSendNotAllowedException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotAccessibleException;
+import org.eclipse.ditto.things.model.signals.commands.query.ThingQueryCommandResponse;
 import org.eclipse.ditto.things.model.signals.events.ThingEvent;
 import org.eclipse.ditto.things.service.utils.LiveSignalAccessPaths;
 
@@ -157,10 +159,16 @@ final class LiveSignalEnforcement
 
         if (commandResponse instanceof WithEntity<?> withEntity) {
             try {
-                if (withEntity.getEntity().isObject()) {
-                    final JsonObject filteredView =
-                            ThingCommandEnforcement.getJsonViewForCommandResponse(withEntity.getEntity().asObject(),
-                                    commandResponse, policyEnforcer.getEnforcer());
+                final JsonValue entity = withEntity.getEntity();
+                if (commandResponse instanceof ThingQueryCommandResponse<?> thingQueryCommandResponse) {
+                    final JsonValue filteredView = ThingCommandEnforcement.getJsonViewForThingQueryCommandResponse(
+                            entity, thingQueryCommandResponse, policyEnforcer.getEnforcer());
+                    result = ThingCommandEnforcement.isFilterableObject(entity) || !filteredView.equals(entity)
+                            ? (CommandResponse<?>) withEntity.setEntity(filteredView)
+                            : commandResponse;
+                } else if (ThingCommandEnforcement.isFilterableObject(entity)) {
+                    final JsonObject filteredView = ThingCommandEnforcement.getJsonViewForCommandResponse(
+                            entity.asObject(), commandResponse, policyEnforcer.getEnforcer());
                     result = (CommandResponse<?>) withEntity.setEntity(filteredView);
                 } else {
                     result = commandResponse;

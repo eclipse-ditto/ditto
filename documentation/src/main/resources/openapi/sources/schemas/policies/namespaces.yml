@@ -10,7 +10,7 @@
 # SPDX-License-Identifier: EPL-2.0
 type: array
 description: |-
-  Restricts this policy entry to things whose namespace matches at least one pattern.
+  Restricts this policy entry to things and policies whose namespace matches at least one pattern.
   If omitted or empty, the entry applies to all namespaces.
   * `com.acme` matches only that exact namespace
   * `com.acme.*` matches namespaces below `com.acme`, but not `com.acme` itself

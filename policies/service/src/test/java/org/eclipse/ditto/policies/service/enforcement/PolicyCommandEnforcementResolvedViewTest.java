@@ -88,6 +88,7 @@ public final class PolicyCommandEnforcementResolvedViewTest {
     private static final PolicyId INTERMEDIATE_ID = PolicyId.of("test.nsleak", "intermediate");
     private static final PolicyId NS_ROOT_ID = PolicyId.of("test.nsleak", "ns-root");
     private static final String IMPORTING_NAMESPACE = "test.nsleak";
+    private static final PolicyId OTHER_NAMESPACE_SOURCE_ID = PolicyId.of("test.source", "source");
 
     private static final DittoHeaders RESOLVED_VIEW_HEADERS = DittoHeaders.newBuilder()
             .authorizationContext(AuthorizationContext.newInstance(DittoAuthorizationContextType.UNSPECIFIED,
@@ -491,6 +492,41 @@ public final class PolicyCommandEnforcementResolvedViewTest {
         assertThat(filteredEntries.getValue(JsonKey.of("VIEWER")))
                 .as("own entries of the importing policy are not restricted by the source")
                 .contains(importing.getEntryFor("VIEWER").orElseThrow().toJson());
+    }
+
+    @Test
+    public void resolvedViewDropsImportedEntryReadableOnlyThroughSourceEntryForNamespaceOfImportingPolicy()
+            throws Exception {
+
+        final JsonObject filteredEntries = runResolvedViewWithSourceInOtherNamespace(IMPORTING_NAMESPACE);
+
+        assertThat(filteredEntries.contains(JsonPointer.of("imported-" + OTHER_NAMESPACE_SOURCE_ID + "-SECRET")))
+                .as("VIEWER may not read the source, as its only grant there is not for the namespace of the source")
+                .isFalse();
+        assertThat(filteredEntries.contains(JsonPointer.of("VIEWER"))).isTrue();
+    }
+
+    @Test
+    public void resolvedViewKeepsImportedEntryReadableThroughSourceEntryForNamespaceOfSource() throws Exception {
+        final JsonObject filteredEntries =
+                runResolvedViewWithSourceInOtherNamespace(OTHER_NAMESPACE_SOURCE_ID.getNamespace());
+
+        assertThat(filteredEntries.contains(JsonPointer.of("imported-" + OTHER_NAMESPACE_SOURCE_ID + "-SECRET")))
+                .isTrue();
+    }
+
+    private static JsonObject runResolvedViewWithSourceInOtherNamespace(final String namespaceOfViewerAccess)
+            throws Exception {
+
+        final Policy importing = importingPolicy(false).toBuilder()
+                .setPolicyImports(importOf(OTHER_NAMESPACE_SOURCE_ID))
+                .build();
+        final Policy source = sourcePolicyWithViewerAccess(OTHER_NAMESPACE_SOURCE_ID,
+                Resource.newInstance(POLICY_ROOT, EffectedPermissions.newInstance(
+                        Permissions.newInstance(Permission.READ), Permissions.none())))
+                .setNamespacesFor("VIEWER_ACCESS", List.of(namespaceOfViewerAccess));
+
+        return runResolvedView(importing, policyResolver(importing, source), emptyNamespacePoliciesConfig());
     }
 
     /**

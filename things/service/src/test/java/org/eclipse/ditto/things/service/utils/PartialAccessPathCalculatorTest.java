@@ -395,6 +395,24 @@ public final class PartialAccessPathCalculatorTest {
     }
 
     @Test
+    public void structureHashDiffersWhenFieldsOfObjectsInArraysDiffer() {
+        final JsonObject a = JsonObject.of("{\"attributes\":{\"users\":[{\"name\":\"alice\"}]}}");
+        final JsonObject b = JsonObject.of("{\"attributes\":{\"users\":[{\"name\":\"alice\",\"password\":\"x\"}]}}");
+        final JsonObject c = JsonObject.of("{\"attributes\":{\"users\":[[{\"name\":\"alice\",\"password\":\"x\"}]]}}");
+        final JsonObject d = JsonObject.of("{\"attributes\":{\"users\":\"alice\"}}");
+        assertThat(java.util.stream.Stream.of(a, b, c, d).map(PartialAccessPathCalculator::structureHash).distinct())
+                .hasSize(4);
+    }
+
+    @Test
+    public void structureHashIgnoresValuesInArrays() {
+        final JsonObject a = JsonObject.of("{\"users\":[{\"name\":\"alice\"},1,\"x\"]}");
+        final JsonObject b = JsonObject.of("{\"users\":[{\"name\":\"bob\"},2,true]}");
+        assertThat(PartialAccessPathCalculator.structureHash(a))
+                .isEqualTo(PartialAccessPathCalculator.structureHash(b));
+    }
+
+    @Test
     public void hasSubjectsWithRestrictedAccessFalseForFullAccess() {
         assertThat(PartialAccessPathCalculator.hasSubjectsWithRestrictedAccess(
                 PolicyEnforcer.of(createPolicyWithFullAccess()))).isFalse();

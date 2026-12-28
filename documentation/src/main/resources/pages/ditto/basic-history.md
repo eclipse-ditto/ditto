@@ -82,6 +82,10 @@ Use cases:
 * Inspect how an entity changed over time
 * Display historical values on a chart
 
+{% include note.html content="Streaming historical events requires unrestricted `READ` permission on the whole entity:
+    `thing:/` for a Thing, `policy:/` for a Policy, without any revoked `READ` below it. The streamed events are not
+    filtered by the policy, so this applies independently of the `path` of the subscription." %}
+
 ### Streaming via SSE
 
 The [SSE (Server Sent Event) API](httpapi-sse.html) is the simplest way to stream historical events. It is available **for Things only**.

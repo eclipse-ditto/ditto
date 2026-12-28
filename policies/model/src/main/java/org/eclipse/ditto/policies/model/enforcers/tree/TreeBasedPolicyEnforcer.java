@@ -35,6 +35,7 @@ import javax.annotation.concurrent.Immutable;
 
 import org.eclipse.ditto.base.model.auth.AuthorizationContext;
 import org.eclipse.ditto.base.model.auth.AuthorizationSubject;
+import org.eclipse.ditto.json.JsonCollectors;
 import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonField;
 import org.eclipse.ditto.json.JsonKey;
@@ -563,16 +564,19 @@ public final class TreeBasedPolicyEnforcer implements Enforcer {
         final JsonObjectBuilder builder = JsonFactory.newObjectBuilder();
         candidates.stream()
                 .filter(pointerAndValue -> pointerStartsWith(pointerAndValue.pointer, resourcePath))
-                .filter(pointerAndValue -> isAccessible(pointerAndValue.pointer, accessTrie))
                 .forEach(pointerAndValue -> {
+                    final JsonValue view = getViewOfLeafOrNull(pointerAndValue, accessTrie);
+                    if (null == view) {
+                        return;
+                    }
                     if (emptyResourcePath) {
-                        builder.set(pointerAndValue.pointer, pointerAndValue.value);
+                        builder.set(pointerAndValue.pointer, view);
                     } else {
                         final JsonPointer subPointer = pointerAndValue.pointer.getSubPointer(levelCount).orElseThrow(() -> {
                             final String msgPattern = "JsonPointer did not contain a sub-pointer for level <{0}>!";
                             return new IllegalStateException(MessageFormat.format(msgPattern, levelCount));
                         });
-                        builder.set(resourcePath.append(subPointer), pointerAndValue.value);
+                        builder.set(resourcePath.append(subPointer), view);
                     }
                 });
 
@@ -581,6 +585,58 @@ public final class TreeBasedPolicyEnforcer implements Enforcer {
                 .filter(JsonValue::isObject)
                 .map(JsonValue::asObject)
                 .orElseGet(JsonFactory::newObject);
+    }
+
+    /**
+     * Returns the view of a flattened leaf value. Array indexes are not part of resource paths: resources below an
+     * array apply to the fields of every JSON object in the array, as in the trie-based policy enforcer.
+     *
+     * @return the view, or {@code null} if nothing of the value is accessible.
+     */
+    @Nullable
+    private static JsonValue getViewOfLeafOrNull(final PointerAndValue pointerAndValue, final PathTrie accessTrie) {
+        if (pointerAndValue.value.isArray() && hasResourcesBelow(pointerAndValue.pointer, accessTrie)) {
+            return getViewOfValueOrNull(pointerAndValue.pointer, pointerAndValue.value, accessTrie);
+        }
+        return isAccessible(pointerAndValue.pointer, accessTrie) ? pointerAndValue.value : null;
+    }
+
+    @Nullable
+    private static JsonValue getViewOfValueOrNull(final JsonPointer pointer, final JsonValue value,
+            final PathTrie accessTrie) {
+
+        final JsonValue view;
+        if (value.isObject() && !value.isNull()) {
+            final JsonObjectBuilder objectBuilder = JsonFactory.newObjectBuilder();
+            for (final JsonField field : value.asObject()) {
+                final JsonValue fieldView =
+                        getViewOfValueOrNull(pointer.addLeaf(field.getKey()), field.getValue(), accessTrie);
+                if (null != fieldView) {
+                    objectBuilder.set(field.getKey(), fieldView);
+                }
+            }
+            view = objectBuilder.build();
+        } else if (value.isArray()) {
+            view = value.asArray().stream()
+                    .map(element -> getViewOfValueOrNull(pointer, element, accessTrie))
+                    .filter(Objects::nonNull)
+                    .collect(JsonCollectors.valuesToArray());
+        } else {
+            return isAccessible(pointer, accessTrie) ? value : null;
+        }
+        final boolean emptyView = view.isObject() ? view.asObject().isEmpty() : view.asArray().isEmpty();
+        return !emptyView || isAccessible(pointer, accessTrie) ? view : null;
+    }
+
+    private static boolean hasResourcesBelow(final JsonPointer pointer, final PathTrie accessTrie) {
+        PathTrie node = accessTrie;
+        for (final JsonKey key : pointer) {
+            node = node.children.get(key.toString());
+            if (node == null) {
+                return false;
+            }
+        }
+        return !node.children.isEmpty();
     }
 
     private static JsonPointer getPrefixPointerOrThrow(final JsonPointer pointer, final int level) {

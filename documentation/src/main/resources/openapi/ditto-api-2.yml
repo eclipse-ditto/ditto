@@ -6408,7 +6408,7 @@ paths:
         Returns the namespace patterns of the policy entry identified by the
         `policyId` path parameter and the `label` path parameter.
 
-        Namespace patterns restrict which thing namespaces this entry applies to.
+        Namespace patterns restrict which thing and policy namespaces this entry applies to.
         An empty list (or absent field) means the entry applies to all namespaces.
         * `com.acme` matches only that exact namespace
         * `com.acme.*` matches namespaces below `com.acme`, but not `com.acme` itself
@@ -6468,7 +6468,7 @@ paths:
         Modify the namespace patterns of the policy entry identified by the
         `policyId` path parameter and the `label` path parameter.
 
-        Namespace patterns restrict which thing namespaces this entry applies to.
+        Namespace patterns restrict which thing and policy namespaces this entry applies to.
         Setting an empty array makes the entry apply to all namespaces (backward compatible default).
       tags:
         - Policies
@@ -6512,6 +6512,8 @@ paths:
             * the caller has insufficient permissions.
               You need `WRITE` permission on the `policy:/entries/{label}/namespaces` resource,
               without any revoke in a deeper path of the policy resource.
+            * the policy would no longer contain a subject with `WRITE` permission on the root `policy:/` resource
+              in an entry which applies to the namespace of the policy.
           content:
             application/json:
               schema:
@@ -10770,7 +10772,7 @@ components:
         namespaces:
           type: array
           description: |-
-            Restricts this policy entry to things whose namespace matches at least one pattern.
+            Restricts this policy entry to things and policies whose namespace matches at least one pattern.
             If omitted or empty, the entry applies to all namespaces.
             * `com.acme` matches only that exact namespace
             * `com.acme.*` matches namespaces below `com.acme`, but not `com.acme` itself

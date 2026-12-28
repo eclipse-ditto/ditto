@@ -159,6 +159,8 @@ public final class PartialAccessPathCalculator {
      * treat scalars, arrays, and empty objects as leaves. Iteration follows {@link JsonObject} field
      * order, which is deterministic for a given structure. If the two ever diverge, hits would return a
      * stale structure result; the equivalence test in {@code PartialAccessPathCalculatorTest} guards this.
+     * In addition, the structure of the JSON objects in arrays is part of the hash, as READ revoked on fields below
+     * an array applies to the fields of every JSON object in the array (see {@link RevokedAccessPathCalculator}).
      *
      * @param thingJson the Thing JSON to hash.
      * @return a structure-only 64-bit hash.
@@ -174,6 +176,8 @@ public final class PartialAccessPathCalculator {
     private static final int TOKEN_DESCEND = 0x01;
     private static final int TOKEN_ASCEND = 0x02;
     private static final int TOKEN_LEAF = 0x03;
+    private static final int TOKEN_ARRAY_BEGIN = 0x04;
+    private static final int TOKEN_ARRAY_END = 0x05;
 
     private static long hashObject(final JsonObject object, long hash) {
         for (final JsonField field : object) {
@@ -185,9 +189,27 @@ public final class PartialAccessPathCalculator {
                 hash = fnv(hash, TOKEN_ASCEND);
             } else {
                 hash = fnv(hash, TOKEN_LEAF);
+                if (value.isArray()) {
+                    hash = hashArrayObjects(value.asArray(), hash);
+                }
             }
         }
         return hash;
+    }
+
+    // folds in the structure of the JSON objects in an array, also in nested arrays, ignoring all other elements
+    private static long hashArrayObjects(final JsonArray array, long hash) {
+        hash = fnv(hash, TOKEN_ARRAY_BEGIN);
+        for (final JsonValue element : array) {
+            if (element.isObject() && !element.isNull() && !element.asObject().isEmpty()) {
+                hash = fnv(hash, TOKEN_DESCEND);
+                hash = hashObject(element.asObject(), hash);
+                hash = fnv(hash, TOKEN_ASCEND);
+            } else if (element.isArray()) {
+                hash = hashArrayObjects(element.asArray(), hash);
+            }
+        }
+        return fnv(hash, TOKEN_ARRAY_END);
     }
 
     private static long hashChars(final String string, long hash) {

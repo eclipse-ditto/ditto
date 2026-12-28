@@ -78,6 +78,11 @@ final class DeletePolicyEntryAllowedAdditionsStrategy
             return ResultFactory.newQueryResult(command, response);
         }
 
+        final Optional<Result<PolicyEvent<?>>> invalid = validateModifiedPolicy(policyId, label,
+                nonNullPolicy.toBuilder().removeAllowedAdditionsFor(label).build(), dittoHeaders, command);
+        if (invalid.isPresent()) {
+            return invalid.get();
+        }
         final PolicyEntryAllowedAdditionsDeleted event =
                 PolicyEntryAllowedAdditionsDeleted.of(policyId, label, nextRevision,
                         getEventTimestamp(), dittoHeaders, metadata);

@@ -41,7 +41,6 @@ import org.mozilla.javascript.RhinoException;
 import org.mozilla.javascript.Scriptable;
 import org.mozilla.javascript.commonjs.module.RequireBuilder;
 import org.mozilla.javascript.commonjs.module.provider.SoftCachingModuleScriptProvider;
-import org.mozilla.javascript.commonjs.module.provider.UrlModuleSourceProvider;
 
 import com.typesafe.config.Config;
 
@@ -142,12 +141,7 @@ final class JavaScriptMessageMapperRhino extends AbstractMessageMapper {
                 return scope;
             });
         } catch (final RhinoException e) {
-            final boolean sourceExists = e.lineSource() != null && !e.lineSource().isEmpty();
-            final String lineSource = sourceExists ? (", source:\n" + e.lineSource()) : "";
-            final boolean stackExists = e.getScriptStackTrace() != null && !e.getScriptStackTrace().isEmpty();
-            final String scriptStackTrace = stackExists ? (", stack:\n" + e.getScriptStackTrace()) : "";
-            throw MessageMapperConfigurationFailedException.newBuilder(e.getMessage() +
-                    " - in line/column #" + e.lineNumber() + "/" + e.columnNumber() + lineSource + scriptStackTrace)
+            throw MessageMapperConfigurationFailedException.newBuilder(describeRhinoException(e))
                     .cause(e)
                     .build();
         }
@@ -166,6 +160,27 @@ final class JavaScriptMessageMapperRhino extends AbstractMessageMapper {
     @Override
     public List<ExternalMessage> map(final Adaptable adaptable) {
         return outgoingMapping.apply(adaptable);
+    }
+
+    /**
+     * Describes the passed {@link RhinoException} for an error message returned to the API user.
+     * The source line of the error is only included if it is part of the mapping scripts configured by the user, never
+     * if it is part of a module or library loaded by the mapper.
+     *
+     * @param e the exception thrown by Rhino.
+     * @return the description.
+     */
+    static String describeRhinoException(final RhinoException e) {
+        final String lineSource = e.lineSource();
+        final boolean includeLineSource = null != lineSource && !lineSource.isEmpty() &&
+                (JavaScriptMessageMapperConfigurationProperties.INCOMING_SCRIPT.equals(e.sourceName()) ||
+                        JavaScriptMessageMapperConfigurationProperties.OUTGOING_SCRIPT.equals(e.sourceName()));
+        final String lineSourceDescription = includeLineSource ? (", source:\n" + lineSource) : "";
+        final String stackTrace = e.getScriptStackTrace();
+        final boolean stackExists = null != stackTrace && !stackTrace.isEmpty();
+        final String scriptStackTrace = stackExists ? (", stack:\n" + stackTrace) : "";
+        return e.getMessage() + " - in line/column #" + e.lineNumber() + "/" + e.columnNumber() +
+                lineSourceDescription + scriptStackTrace;
     }
 
     private void initLibraries(final Context cx, final Scriptable scope, @Nullable final Path commonJsModulePath) {
@@ -188,8 +203,9 @@ final class JavaScriptMessageMapperRhino extends AbstractMessageMapper {
         if (null != commonJsModulePath) {
             paths.add(commonJsModulePath.toUri());
         }
+        // only modules below the configured paths may be loaded - checked before a module is opened:
         new RequireBuilder().setModuleScriptProvider(
-                        new SoftCachingModuleScriptProvider(new UrlModuleSourceProvider(paths, null)))
+                        new SoftCachingModuleScriptProvider(new SandboxedModuleSourceProvider(paths)))
                 .setSandboxed(true)
                 .createRequire(cx, scope)
                 .install(scope);

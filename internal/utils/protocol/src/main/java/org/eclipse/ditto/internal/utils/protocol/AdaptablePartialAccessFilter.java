@@ -202,9 +202,17 @@ final class AdaptablePartialAccessFilter {
         final boolean wholePathAccessible = partial.hasUnrestrictedAccess() ||
                 partial.getAccessiblePaths().stream().anyMatch(path -> isDescendantOrSelf(eventPath, path));
         if (!json.isObject() || json.isNull()) {
-            final boolean revokedBelow = access.getRevokedPaths().stream()
-                    .anyMatch(revoked -> isDescendantOrSelf(revoked, eventPath));
-            return wholePathAccessible && !revokedBelow ? json : JsonFactory.newObject();
+            if (!wholePathAccessible) {
+                return JsonFactory.newObject();
+            }
+            final Set<JsonPointer> revokedBelow = rebaseOnEventPath(eventPath, access.getRevokedPaths());
+            if (revokedBelow.isEmpty()) {
+                return json;
+            }
+            // only the fields of JSON objects in an array can be revoked below the value, as in the policy's view
+            return json.isArray() && !revokedBelow.contains(JsonPointer.empty())
+                    ? JsonPartialAccessFilter.removePathsFromArrayElements(json.asArray(), revokedBelow)
+                    : JsonFactory.newObject();
         }
         final Set<JsonPointer> keptFields = eventPath.isEmpty() ? keptThingFields(access) : Set.of();
         JsonObject result = json.asObject();

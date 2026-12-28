@@ -23,9 +23,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 import javax.annotation.Nullable;
 
+import org.eclipse.ditto.base.model.exceptions.DittoRuntimeException;
 import org.eclipse.ditto.connectivity.model.ConnectionId;
 import org.eclipse.ditto.connectivity.model.LogCategory;
 import org.eclipse.ditto.connectivity.model.LogEntry;
@@ -35,7 +38,6 @@ import org.eclipse.ditto.connectivity.service.messaging.monitoring.ConnectionMon
 import org.eclipse.ditto.internal.utils.pekko.logging.DittoLoggerFactory;
 import org.eclipse.ditto.internal.utils.pekko.logging.ThreadSafeDittoLogger;
 import org.eclipse.ditto.json.JsonFieldDefinition;
-import org.komamitsu.fluency.BufferFullException;
 import org.komamitsu.fluency.EventTime;
 import org.komamitsu.fluency.Fluency;
 
@@ -48,6 +50,10 @@ final class FluentPublishingConnectionLogger
 
     private static final ThreadSafeDittoLogger LOGGER =
             DittoLoggerFactory.getThreadSafeLogger(FluentPublishingConnectionLogger.class);
+
+    private static final Duration PUBLISH_FAILURE_LOG_INTERVAL = Duration.ofSeconds(10);
+    private static final FailureLogLimiter PUBLISH_FAILURE_LOG_LIMITER =
+            new FailureLogLimiter(PUBLISH_FAILURE_LOG_INTERVAL, System.nanoTime());
 
     private static final String TAG_CONNECTION_ID = "connectionId";
 
@@ -124,11 +130,27 @@ final class FluentPublishingConnectionLogger
         emitLogEntry(infoProvider, message, messageArguments, LogLevel.SUCCESS);
     }
 
+    @Override
+    public void failure(final ConnectionMonitor.InfoProvider infoProvider,
+            @Nullable final DittoRuntimeException dittoRuntimeException) {
+        // check the level before the message arguments are built from the exception
+        if (isPublished(LogLevel.FAILURE)) {
+            super.failure(infoProvider, dittoRuntimeException);
+        }
+    }
 
     @Override
     public void failure(final ConnectionMonitor.InfoProvider infoProvider, final String message,
             final Object... messageArguments) {
         emitLogEntry(infoProvider, message, messageArguments, LogLevel.FAILURE);
+    }
+
+    @Override
+    public void exception(final ConnectionMonitor.InfoProvider infoProvider, @Nullable final Throwable exception) {
+        // check the level before the message arguments are built from the exception
+        if (isPublished(LogLevel.FAILURE)) {
+            super.exception(infoProvider, exception);
+        }
     }
 
     @Override
@@ -139,56 +161,80 @@ final class FluentPublishingConnectionLogger
 
     @Override
     public void logEntry(final LogEntry logEntry) {
-        emitLogEntry(logEntry);
+        if (isPublished(logEntry.getLogLevel())) {
+            publish(() -> logEntry);
+        }
     }
 
     private void emitLogEntry(final ConnectionMonitor.InfoProvider infoProvider, final String message,
             final Object[] messageArguments, final LogLevel logLevel) {
-        final String formattedMessage = formatMessage(infoProvider, message, messageArguments);
-        emitLogEntry(getLogEntry(infoProvider, formattedMessage, logLevel));
+        // check the level first: formatting the message may include the headers and payload
+        if (isPublished(logLevel)) {
+            publish(() -> getLogEntry(infoProvider, formatMessage(infoProvider, message, messageArguments),
+                    logLevel));
+        }
     }
 
-    private void emitLogEntry(final LogEntry logEntry) {
-        final String correlationId = InfoProviderFactory.FALLBACK_CORRELATION_ID
-                .equals(logEntry.getCorrelationId()) ? null : logEntry.getCorrelationId();
-        if (logLevels.contains(logEntry.getLogLevel())) {
-            try {
-                final Instant timestamp = logEntry.getTimestamp();
-                final EventTime eventTime = EventTime.fromEpoch(timestamp.getEpochSecond(), timestamp.getNano());
+    private boolean isPublished(final LogLevel logLevel) {
+        final boolean published = logLevels.contains(logLevel);
+        if (!published && LOGGER.isDebugEnabled()) {
+            LOGGER.debug("Not emitting log entry with logLevel <{}> as the configured logLevels contained: <{}>",
+                    logLevel, logLevels);
+        }
+        return published;
+    }
 
-                final Map<String, Object> logMap = new LinkedHashMap<>();
-                logMap.put(TAG_CONNECTION_ID, connectionId.toString());
-                logMap.put(TAG_LEVEL, logEntry.getLogLevel().toString());
-                logMap.put(TAG_CATEGORY, logEntry.getLogCategory().toString());
-                logMap.put(TAG_TYPE, logEntry.getLogType().toString());
-                if (null != correlationId) {
-                    logMap.put(TAG_CORRELATION_ID, correlationId);
-                }
-                logEntry.getAddress().ifPresent(address -> logMap.put(TAG_ADDRESS, address));
-                logEntry.getEntityId().ifPresent(entityId -> {
-                    logMap.put(TAG_ENTITY_TYPE, entityId.getEntityType().toString());
-                    logMap.put(TAG_ENTITY_ID, entityId.toString());
-                });
-                logMap.put(TAG_MESSAGE, logEntry.getMessage());
-                if (null != instanceIdentifier) {
-                    logMap.put(TAG_INSTANCE_ID, instanceIdentifier);
-                }
-                logMap.putAll(additionalLogContext);
+    /**
+     * Builds the log entry and emits it to fluentd/fluentbit. Never throws: a log entry which can't be built or
+     * emitted must not fail the processing of the message it is logged for.
+     *
+     * @param logEntrySupplier supplies the log entry to emit.
+     */
+    private void publish(final Supplier<LogEntry> logEntrySupplier) {
+        try {
+            final LogEntry logEntry = logEntrySupplier.get();
+            final Instant timestamp = logEntry.getTimestamp();
+            final EventTime eventTime = EventTime.fromEpoch(timestamp.getEpochSecond(), timestamp.getNano());
 
-                fluencyForwarder.emit(fluentTag, eventTime, logMap);
-            } catch (final BufferFullException e) {
-                LOGGER.withCorrelationId(correlationId)
-                        .error("Got BufferFullException when trying to emit further connection log entries to fluentd: {}",
-                                e.getMessage());
-            } catch (final IOException e) {
-                LOGGER.withCorrelationId(correlationId)
-                        .error("Got IOException when trying to emit further connection log entries to fluentd: <{}>: {}",
-                                e.getClass().getSimpleName(), e.getMessage());
+            final Map<String, Object> logMap = new LinkedHashMap<>();
+            logMap.put(TAG_CONNECTION_ID, connectionId.toString());
+            logMap.put(TAG_LEVEL, logEntry.getLogLevel().toString());
+            logMap.put(TAG_CATEGORY, logEntry.getLogCategory().toString());
+            logMap.put(TAG_TYPE, logEntry.getLogType().toString());
+            if (!InfoProviderFactory.FALLBACK_CORRELATION_ID.equals(logEntry.getCorrelationId())) {
+                logMap.put(TAG_CORRELATION_ID, logEntry.getCorrelationId());
             }
+            logEntry.getAddress().ifPresent(address -> logMap.put(TAG_ADDRESS, address));
+            logEntry.getEntityId().ifPresent(entityId -> {
+                logMap.put(TAG_ENTITY_TYPE, entityId.getEntityType().toString());
+                logMap.put(TAG_ENTITY_ID, entityId.toString());
+            });
+            logMap.put(TAG_MESSAGE, logEntry.getMessage());
+            if (null != instanceIdentifier) {
+                logMap.put(TAG_INSTANCE_ID, instanceIdentifier);
+            }
+            logMap.putAll(additionalLogContext);
+
+            fluencyForwarder.emit(fluentTag, eventTime, logMap);
+        } catch (final IOException | RuntimeException e) {
+            logPublishFailure(e);
+        }
+    }
+
+    private static void logPublishFailure(final Exception exception) {
+        final long notLoggedFailures = PUBLISH_FAILURE_LOG_LIMITER.tryAcquire(System.nanoTime());
+        if (notLoggedFailures < 0) {
+            return;
+        }
+        final String message = "Could not emit connection log entry to fluentd: <{}>: {} - <{}> further failures " +
+                "were not logged since the last logged one, failures are logged at most every <{}> seconds";
+        if (exception instanceof IOException) {
+            // e.g. BufferFullException while fluentd is unreachable: the stack trace does not help
+            LOGGER.error(message, exception.getClass().getSimpleName(), exception.getMessage(), notLoggedFailures,
+                    PUBLISH_FAILURE_LOG_INTERVAL.toSeconds());
         } else {
-            LOGGER.withCorrelationId(correlationId)
-                    .debug("Not emitting log entry with logLevel <{}> as the configured logLevels contained: <{}>",
-                            logEntry.getLogLevel(), logLevels);
+            LOGGER.error(message, exception.getClass().getSimpleName(), exception.getMessage(), notLoggedFailures,
+                    PUBLISH_FAILURE_LOG_INTERVAL.toSeconds(), exception);
         }
     }
 
@@ -226,6 +272,40 @@ final class FluentPublishingConnectionLogger
                 ", additionalLogContext=" + additionalLogContext +
                 ", instanceIdentifier=" + instanceIdentifier +
                 "]";
+    }
+
+    /**
+     * Limits how often failures to emit log entries are logged. While fluentd/fluentbit is unreachable, emitting fails
+     * for every log entry, which would otherwise log one error for each of them.
+     */
+    static final class FailureLogLimiter {
+
+        private final long intervalNanos;
+        private final AtomicLong nextLogNanos;
+        private final AtomicLong notLoggedFailures;
+
+        FailureLogLimiter(final Duration interval, final long nowNanos) {
+            intervalNanos = interval.toNanos();
+            nextLogNanos = new AtomicLong(nowNanos);
+            notLoggedFailures = new AtomicLong();
+        }
+
+        /**
+         * Determines whether a failure occurring at {@code nowNanos} should be logged.
+         *
+         * @param nowNanos the current value of {@link System#nanoTime()}.
+         * @return the number of failures which were not logged since the last logged one if this failure should be
+         * logged, or {@code -1} if it should not be logged.
+         */
+        long tryAcquire(final long nowNanos) {
+            final long next = nextLogNanos.get();
+            if (nowNanos - next >= 0 && nextLogNanos.compareAndSet(next, nowNanos + intervalNanos)) {
+                return notLoggedFailures.getAndSet(0);
+            }
+            notLoggedFailures.incrementAndGet();
+            return -1;
+        }
+
     }
 
     /**

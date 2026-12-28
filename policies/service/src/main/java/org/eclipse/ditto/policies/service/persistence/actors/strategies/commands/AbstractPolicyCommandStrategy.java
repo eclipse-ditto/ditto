@@ -35,6 +35,7 @@ import org.eclipse.ditto.internal.utils.headers.conditional.ConditionalHeadersVa
 import org.eclipse.ditto.internal.utils.persistentactors.etags.AbstractConditionHeaderCheckingCommandStrategy;
 import org.eclipse.ditto.internal.utils.persistentactors.results.Result;
 import org.eclipse.ditto.internal.utils.persistentactors.results.ResultFactory;
+import org.eclipse.ditto.policies.api.PoliciesValidator;
 import org.eclipse.ditto.policies.api.commands.sudo.PolicySudoCommand;
 import org.eclipse.ditto.policies.model.AllowedAddition;
 import org.eclipse.ditto.policies.model.EntryReference;
@@ -586,6 +587,26 @@ abstract class AbstractPolicyCommandStrategy<C extends Command<C>, E extends Pol
 
     static DittoRuntimeException policyNotFound(final PolicyId policyId, final DittoHeaders dittoHeaders) {
         return PolicyNotAccessibleException.newBuilder(policyId).dittoHeaders(dittoHeaders).build();
+    }
+
+    /**
+     * Validates that the modified policy keeps a subject with WRITE permission on {@code policy:/}, also through the
+     * references resolved from its entries.
+     *
+     * @return an Optional containing an error result if the modified policy would not be valid, empty otherwise.
+     */
+    static <T extends PolicyEvent<?>> Optional<Result<T>> validateModifiedPolicy(final PolicyId policyId,
+            final Label label,
+            final Policy modifiedPolicy,
+            final DittoHeaders dittoHeaders,
+            final Command<?> command) {
+
+        final PoliciesValidator validator = PoliciesValidator.newInstance(modifiedPolicy);
+        if (validator.isValid()) {
+            return Optional.empty();
+        }
+        return Optional.of(ResultFactory.newErrorResult(
+                policyEntryInvalid(policyId, label, validator.getReason().orElse(null), dittoHeaders), command));
     }
 
     static DittoRuntimeException policyInvalid(final PolicyId policyId, @Nullable final String message,

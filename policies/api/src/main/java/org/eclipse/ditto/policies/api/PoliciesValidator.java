@@ -77,7 +77,7 @@ public final class PoliciesValidator implements Validator {
         final Iterable<PolicyEntry> entriesToValidate;
         if (policyEntries instanceof Policy policy) {
             containsPolicyImport = !policy.getPolicyImports().isEmpty();
-            entriesToValidate = resolveLocalReferencesIfAny(policy);
+            entriesToValidate = applyingToNamespaceOf(policy, resolveLocalReferencesIfAny(policy));
         } else {
             containsPolicyImport = false;
             entriesToValidate = policyEntries;
@@ -97,6 +97,17 @@ public final class PoliciesValidator implements Validator {
         // contribute nothing to the resolved view; that's the correct semantics here, since the
         // validator only short-circuits when imports are present anyway.
         return PolicyImporter.resolveReferences(policy, policy.getEntriesSet());
+    }
+
+    // An entry restricted by "namespaces" to other namespaces grants nothing on the policy.
+    private static Iterable<PolicyEntry> applyingToNamespaceOf(final Policy policy,
+            final Iterable<PolicyEntry> entries) {
+
+        return policy.getNamespace()
+                .<Iterable<PolicyEntry>>map(namespace -> StreamSupport.stream(entries.spliterator(), false)
+                        .filter(entry -> entry.appliesToNamespace(namespace))
+                        .toList())
+                .orElse(entries);
     }
 
     @Override

@@ -16,9 +16,15 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import javax.annotation.Nullable;
+
+import org.eclipse.ditto.json.JsonArray;
+import org.eclipse.ditto.json.JsonArrayBuilder;
+import org.eclipse.ditto.json.JsonCollectors;
 import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonField;
 import org.eclipse.ditto.json.JsonKey;
@@ -30,6 +36,9 @@ import org.eclipse.ditto.json.JsonValue;
 /**
  * Shared utility for filtering JSON objects based on partial access paths.
  * Used by both Gateway (SSE) and Connectivity (Kafka/WebSocket) services.
+ * <p>
+ * As in the JSON view of the policy enforcer, array indexes are not part of the paths: a path below an array applies
+ * to the fields of every JSON object in the array.
  */
 final class JsonPartialAccessFilter {
 
@@ -172,7 +181,8 @@ final class JsonPartialAccessFilter {
     /**
      * Removes the given paths from a JSON object. A path in {@code keptPaths} is kept even if it is removed or lies
      * below a removed path. Objects which become empty by a removal are removed as well, objects which were empty
-     * before are kept.
+     * before are kept. A path below an array is removed from every JSON object in the array; the objects remain in the
+     * array, also if they become empty.
      *
      * @param jsonObject the JSON object to remove the paths from.
      * @param removedPaths the paths to remove, relative to {@code jsonObject}; the empty path removes everything.
@@ -198,6 +208,41 @@ final class JsonPartialAccessFilter {
         return result;
     }
 
+    /**
+     * Removes the given paths from every JSON object in an array, also in nested arrays.
+     *
+     * @param jsonArray the array.
+     * @param removedPaths the paths to remove, relative to the objects in the array; must not contain the empty path.
+     * @return the array without the removed paths, the same instance if nothing was removed.
+     */
+    public static JsonArray removePathsFromArrayElements(final JsonArray jsonArray,
+            final Set<JsonPointer> removedPaths) {
+
+        JsonArray result = jsonArray;
+        for (final JsonPointer removedPath : removedPaths) {
+            result = removePathFromArrayElements(result, removedPath);
+        }
+        return result;
+    }
+
+    private static JsonArray removePathFromArrayElements(final JsonArray jsonArray, final JsonPointer path) {
+        boolean changed = false;
+        final JsonArrayBuilder builder = JsonFactory.newArrayBuilder();
+        for (final JsonValue element : jsonArray) {
+            final JsonValue filteredElement;
+            if (element.isArray()) {
+                filteredElement = removePathFromArrayElements(element.asArray(), path);
+            } else if (element.isObject() && !element.isNull()) {
+                filteredElement = removePathPruningEmptiedParents(element.asObject(), path);
+            } else {
+                filteredElement = element;
+            }
+            changed |= filteredElement != element;
+            builder.add(filteredElement);
+        }
+        return changed ? builder.build() : jsonArray;
+    }
+
     private static JsonObject removePathPruningEmptiedParents(final JsonObject jsonObject, final JsonPointer path) {
         final JsonKey key = path.getRoot().orElseThrow();
         final Optional<JsonValue> child = jsonObject.getValue(key);
@@ -208,6 +253,11 @@ final class JsonPartialAccessFilter {
             return jsonObject.remove(key);
         }
         final JsonValue childValue = child.get();
+        if (childValue.isArray()) {
+            final JsonArray childArray = childValue.asArray();
+            final JsonArray filteredArray = removePathFromArrayElements(childArray, path.nextLevel());
+            return filteredArray == childArray ? jsonObject : jsonObject.setValue(key, filteredArray);
+        }
         if (!childValue.isObject() || childValue.isNull()) {
             return jsonObject;
         }
@@ -226,7 +276,9 @@ final class JsonPartialAccessFilter {
      * A field is included when any of the following holds:
      * <ul>
      *   <li>The field path is an exact match in the accessible set.</li>
-     *   <li>The field has an accessible descendant (partial match — recurse).</li>
+     *   <li>The field has an accessible descendant (partial match — recurse) in a JSON object, also in JSON objects
+     *       in an array. Other values (strings, numbers, booleans, {@code null}) cannot be partially accessible and
+     *       are not included.</li>
      *   <li>A proper ancestor of the field path is an exact match — in which case the entire
      *       subtree rooted at this field is included as-is (no further filtering needed). This
      *       mirrors Ditto policy semantics: a READ grant on an ancestor grants read on every
@@ -259,19 +311,39 @@ final class JsonPartialAccessFilter {
                 builder.set(field);
             } else if (pathTrie.hasAccessibleDescendant(fieldPath)) {
                 // Partial match: some descendants are accessible, recurse to filter them.
-                if (field.getValue().isObject()) {
-                    final JsonObject filteredNested = filterJsonRecursive(
-                            field.getValue().asObject(), fieldPath, pathTrie);
-                    if (!filteredNested.isEmpty()) {
-                        builder.set(field.getKey(), filteredNested);
-                    }
-                } else {
-                    builder.set(field);
+                final JsonValue filteredValue = filterValueBelowAccessibleDescendants(field.getValue(), fieldPath,
+                        pathTrie);
+                if (filteredValue != null) {
+                    builder.set(field.getKey(), filteredValue);
                 }
             }
         }
 
         return builder.build();
+    }
+
+    /**
+     * Filters a value of which only descendants are accessible: the accessible fields of a JSON object, or of the
+     * JSON objects in an array. Other values cannot be accessed partially.
+     *
+     * @return the filtered value, or {@code null} if nothing of it is accessible.
+     */
+    @Nullable
+    private static JsonValue filterValueBelowAccessibleDescendants(final JsonValue value, final JsonPointer path,
+            final PathTrie pathTrie) {
+
+        if (value.isObject() && !value.isNull()) {
+            final JsonObject filteredObject = filterJsonRecursive(value.asObject(), path, pathTrie);
+            return filteredObject.isEmpty() ? null : filteredObject;
+        }
+        if (value.isArray()) {
+            final JsonArray filteredArray = value.asArray().stream()
+                    .map(element -> filterValueBelowAccessibleDescendants(element, path, pathTrie))
+                    .filter(Objects::nonNull)
+                    .collect(JsonCollectors.valuesToArray());
+            return filteredArray.isEmpty() ? null : filteredArray;
+        }
+        return null;
     }
 }
 

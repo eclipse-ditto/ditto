@@ -207,6 +207,12 @@ A Policy can contain access control definitions for several resources:
       part only.
     * In case you omit a subject at top-level but grant permission at a sub-entity, the subject can access the lower
       part only (and the Thing ID).
+    * Permissions on sub-entities apply to the fields of JSON objects. Array indexes are not part of the path: a
+      permission on e.g. `thing:/attributes/users/name` applies to the `name` field of every JSON object in the
+      `users` array, and a permission on an array element such as `thing:/attributes/tags/0` applies to nothing.
+      A string, number, boolean or `null` value can only be read completely: read permission granted only on a path
+      *below* such a value - e.g. on `thing:/attributes/location/city` while `location` is a string in a Thing - does
+      not allow reading the value. The same applies to such values in arrays.
 
 
 ### Policy
@@ -322,6 +328,16 @@ Supported namespace patterns are:
 
 If an entry should apply to both the base namespace and all nested namespaces, both patterns must be specified:
 `["com.acme", "com.acme.*"]`.
+
+For a Policy, the namespace of the Policy itself is matched, also for entries it imports from Policies in other
+namespaces: an imported entry with `"namespaces": ["org.example"]` grants nothing on an importing Policy in the
+namespace `com.acme`. This applies to revokes as well: a `revoke` on `policy:/…` in such an entry does not restrict
+access to the Policy either. In the same way, importing entries of a Policy, or seeing them in the resolved view of an
+importing Policy, requires `READ` on them from entries which apply to the namespace of the imported Policy.
+
+As one entry applies its `thing:/` and `policy:/` permissions with the same `namespaces`, a subject which needs
+permissions on a Policy in another namespace than the Things it may access (for example `policy:/` READ to create
+Things referencing that Policy) needs a separate entry for them, whose `namespaces` match the namespace of the Policy.
 
 This is useful for multi-tenant setups where one policy should protect Things from several tenants, but a specific
 entry should only grant access for one tenant subtree.
@@ -561,7 +577,9 @@ An entry can also reference multiple entries, including local entries within the
 
 A subject creating or modifying a policy with policy imports must have the following permissions:
  * permission on the _importing policy_ to `WRITE` the modified policy import or policy imports
- * permission on the _imported policy_ to `READ` entries that are implicitly or explicitly referenced in the policy imports
+ * permission on the _imported policy_ to `READ` entries that are implicitly or explicitly referenced in the policy imports;
+   if an import references no entries at all (the imported policy has no `implicit` entries and the import names no
+   entries), `READ` permission on at least one entry of the imported policy is required
 
 The entries of the importing policy and the entries of the imported policy are merged at runtime and evaluated as if the entries were defined in one single policy. The same rules for the evaluation of grant/revoke permissions apply to imported entries in the same way as for entries defined in the importing policy itself. This also means that changes to an imported policy are reflected in all policies that import it. For direct access to the entities protected by a policy (things, policies, ...) via e.g. HTTP this happens instantaneously. When searching things it may take some time to sync the changes as the search index is [eventually consistent](basic-search.html#consistency). This is particularly the case if the changed policy is imported by a large number of other policies.
 
@@ -845,7 +863,9 @@ the root resources.
   %}
 
 In case of fine-grained access on Things, keep an eye on your actual Thing structure to make sure that all paths will be
-granted or revoked the permissions your use case is supposed to support.
+granted or revoked the permissions your use case is supposed to support. In particular, permissions on paths below a
+string, number, boolean or `null` value, and permissions on array elements (e.g. `thing:/attributes/tags/0`), do not
+grant access to that value.
 
 
 ## Example

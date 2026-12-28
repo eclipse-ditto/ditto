@@ -72,6 +72,7 @@ import org.eclipse.ditto.things.model.ThingId;
 import org.eclipse.ditto.things.model.signals.commands.ThingCommandResponse;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingUnavailableException;
 import org.eclipse.ditto.things.model.signals.commands.modify.CreateThing;
+import org.eclipse.ditto.things.model.signals.commands.modify.ThingModifyCommand;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveThing;
 import org.eclipse.ditto.things.model.signals.commands.query.RetrieveThingResponse;
 import org.eclipse.ditto.things.model.signals.commands.query.ThingQueryCommand;
@@ -111,6 +112,18 @@ public final class ThingSupervisorActor extends AbstractPersistenceSupervisor<Th
     private final SupervisorLiveChannelDispatching liveChannelDispatching;
     private final SupervisorSmartChannelDispatching smartChannelDispatching;
 
+    /**
+     * The policy created by the enforcer for the CreateThing currently being processed, used to roll back that policy
+     * if the creation of the Thing fails. Reset whenever processing of a twin signal starts. As the enforcer reports a
+     * created policy asynchronously (it can arrive after the supervisor's enforcement ask timed out, while the next
+     * twin signal is processed), a rollback additionally checks that the policy was created for the very same
+     * CreateThing (by its correlation ID).
+     * <p>
+     * The correlation ID is set by the client. A later CreateThing that reuses the correlation ID of an earlier,
+     * timed-out CreateThing of the same Thing and then fails therefore still rolls back the late reported policy. That
+     * policy was created for a CreateThing that never reached the persistence actor, so it is not used by the Thing.
+     * </p>
+     */
     @Nullable
     private ThingPolicyCreated policyCreatedEvent;
 
@@ -374,7 +387,13 @@ public final class ThingSupervisorActor extends AbstractPersistenceSupervisor<Th
     private void handleRollbackCreatedPolicy(final RollbackCreatedPolicy rollback) {
         final String correlationId = rollback.initialCommand().getDittoHeaders().getCorrelationId()
                 .orElse("unexpected:" + UUID.randomUUID());
-        if (policyCreatedEvent != null) {
+        if (policyCreatedEvent != null && !wasCreatedFor(policyCreatedEvent, rollback.initialCommand())) {
+            // e.g. a late ThingPolicyCreated of an earlier CreateThing whose enforcement timed out in this supervisor:
+            log.withCorrelationId(rollback.initialCommand())
+                    .warning("Not rolling back policy <{}> as it was not created for the failed CreateThing.",
+                            policyCreatedEvent.policyId());
+            rollback.completeInitialResponse();
+        } else if (policyCreatedEvent != null) {
             log.withCorrelationId(rollback.initialCommand())
                     .warning("Rolling back created policy as consequence of received RollbackCreatedPolicy " +
                             "message: {}", rollback);
@@ -404,6 +423,17 @@ public final class ThingSupervisorActor extends AbstractPersistenceSupervisor<Th
             rollback.completeInitialResponse();
         }
         policyCreatedEvent = null;
+    }
+
+    /**
+     * Determines whether the policy reported by {@code thingPolicyCreated} was created when enforcing the passed
+     * {@code initialCommand}, based on the correlation ID the enforcer copies from the CreateThing.
+     */
+    private static boolean wasCreatedFor(final ThingPolicyCreated thingPolicyCreated, final Signal<?> initialCommand) {
+        return initialCommand instanceof CreateThing createThing &&
+                thingPolicyCreated.thingId().equals(createThing.getEntityId()) &&
+                thingPolicyCreated.dittoHeaders().getCorrelationId()
+                        .equals(createThing.getDittoHeaders().getCorrelationId());
     }
 
     private void enrichSignalWithPreDefinedExtraFields(final EnrichSignalWithPreDefinedExtraFields command) {
@@ -458,6 +488,25 @@ public final class ThingSupervisorActor extends AbstractPersistenceSupervisor<Th
     protected DittoRuntimeExceptionBuilder<?> getUnavailableExceptionBuilder(@Nullable final ThingId entityId) {
         return ThingUnavailableException.newBuilder(
                 Objects.requireNonNullElseGet(entityId, () -> ThingId.of("UNKNOWN:ID")));
+    }
+
+    @Override
+    protected void becomeTwinSignalProcessingAwaiting() {
+        // a policy created for a previous (already completed) CreateThing must never be rolled back:
+        policyCreatedEvent = null;
+        super.becomeTwinSignalProcessingAwaiting();
+    }
+
+    @Override
+    protected void onSignalProcessed(final Signal<?> transformedSignal) {
+        // While a CreateThing or an authorization-changing command was processed, the enforcer may have retrieved and
+        // cached the policy ID the Thing had before; drop it, so that the next signal reads the persisted policy ID:
+        if (null != enforcerChild && !Signal.isChannelLive(transformedSignal) &&
+                (transformedSignal instanceof CreateThing ||
+                        transformedSignal instanceof ThingModifyCommand<?> thingModifyCommand &&
+                                thingModifyCommand.changesAuthorization())) {
+            enforcerChild.tell(ThingEnforcerActor.InvalidatePolicyIdCache.INSTANCE, getSelf());
+        }
     }
 
     @Override

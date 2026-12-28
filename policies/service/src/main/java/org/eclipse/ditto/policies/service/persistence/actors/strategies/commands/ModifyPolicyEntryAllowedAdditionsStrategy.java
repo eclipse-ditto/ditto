@@ -61,6 +61,11 @@ final class ModifyPolicyEntryAllowedAdditionsStrategy
         final DittoHeaders dittoHeaders = command.getDittoHeaders();
 
         if (nonNullPolicy.getEntryFor(label).isPresent()) {
+            final Optional<Result<PolicyEvent<?>>> invalid = validateModifiedPolicy(policyId, label,
+                    nonNullPolicy.setAllowedAdditionsFor(label, additions), dittoHeaders, command);
+            if (invalid.isPresent()) {
+                return invalid.get();
+            }
             final PolicyEntryAllowedAdditionsModified event =
                     PolicyEntryAllowedAdditionsModified.of(policyId, label, additions, nextRevision,
                             getEventTimestamp(), dittoHeaders, metadata);

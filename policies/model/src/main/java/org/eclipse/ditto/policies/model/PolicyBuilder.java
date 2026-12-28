@@ -966,7 +966,7 @@ public interface PolicyBuilder {
      * Sets the namespace patterns for the entry specified by {@code label} to this builder.
      *
      * @param label the label identifying the PolicyEntry to modify.
-     * @param namespaces the namespace patterns restricting which thing namespaces this entry applies to.
+     * @param namespaces the namespace patterns restricting which thing and policy namespaces this entry applies to.
      * @return this builder to allow method chaining.
      * @throws NullPointerException if any argument is {@code null}.
      * @throws IllegalArgumentException if {@code label} is empty.

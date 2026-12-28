@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.Executor;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -26,6 +27,8 @@ import org.eclipse.ditto.internal.utils.cache.Cache;
 import org.eclipse.ditto.internal.utils.cache.CacheFactory;
 import org.eclipse.ditto.internal.utils.cache.config.CacheConfig;
 import org.eclipse.ditto.internal.utils.cache.entry.Entry;
+import org.eclipse.ditto.internal.utils.pekko.logging.DittoLoggerFactory;
+import org.eclipse.ditto.internal.utils.pekko.logging.ThreadSafeDittoLogger;
 import org.eclipse.ditto.policies.enforcement.config.NamespacePoliciesConfig;
 import org.eclipse.ditto.policies.model.Policy;
 import org.eclipse.ditto.policies.model.PolicyId;
@@ -35,6 +38,9 @@ import com.github.benmanes.caffeine.cache.AsyncCacheLoader;
 import scala.concurrent.ExecutionContextExecutor;
 
 final class PolicyEnforcerCache implements Cache<PolicyId, Entry<PolicyEnforcer>> {
+
+    private static final ThreadSafeDittoLogger LOGGER =
+            DittoLoggerFactory.getThreadSafeLogger(PolicyEnforcerCache.class);
 
     private final Cache<PolicyId, Entry<PolicyEnforcer>> delegate;
     // Reverse index: importedPolicyId -> set of policies that import it.
@@ -52,29 +58,23 @@ final class PolicyEnforcerCache implements Cache<PolicyId, Entry<PolicyEnforcer>
         policyIdToImportingMap = new ConcurrentHashMap<>();
         importingPolicyIdToImportedMap = new ConcurrentHashMap<>();
         this.namespacePoliciesConfig = namespacePoliciesConfig;
+        if (!(policyEnforcerCacheLoader instanceof PolicyEnforcerCacheLoader)) {
+            LOGGER.warn("Policy enforcer cache loader <{}> does not report the policies loaded during import " +
+                    "resolution - changes of policies imported via transitiveImports chains deeper than one level " +
+                    "will not invalidate cached enforcers.", policyEnforcerCacheLoader.getClass().getName());
+        }
         this.delegate = CacheFactory.createCache(
-                (policyId, executor) -> policyEnforcerCacheLoader.asyncLoad(policyId, executor)
-                        .thenApplyAsync(policyEnforcerEntry -> {
+                (policyId, executor) -> loadWithResolvedPolicyIds(policyEnforcerCacheLoader, policyId, executor)
+                        .thenApplyAsync(loadedPolicyEnforcer -> {
                                     // Register import mappings eagerly (before the cache entry becomes
                                     // visible to readers) to avoid a window where the entry is cached
                                     // but invalidation of an imported policy cannot cascade to it.
+                                    final Entry<PolicyEnforcer> policyEnforcerEntry = loadedPolicyEnforcer.entry();
                                     if (policyEnforcerEntry != null) {
                                         policyEnforcerEntry.get()
                                                 .flatMap(PolicyEnforcer::getPolicy)
-                                                .map(Policy::getPolicyImports)
-                                                .ifPresent(imports -> {
-                                                    deregisterImportMappings(policyId);
-                                                    if (!imports.isEmpty()) {
-                                                        imports.stream().forEach(policyImport -> {
-                                                            registerImportMapping(
-                                                                    policyImport.getImportedPolicyId(), policyId);
-                                                            policyImport.getTransitiveImports()
-                                                                    .forEach(transitivePolicyId ->
-                                                                            registerImportMapping(
-                                                                                    transitivePolicyId, policyId));
-                                                        });
-                                                    }
-                                                });
+                                                .ifPresent(policy -> registerImportMappings(policyId, policy,
+                                                        loadedPolicyEnforcer.resolvedPolicyIds()));
                                     }
                                     return policyEnforcerEntry;
                                 },
@@ -84,6 +84,42 @@ final class PolicyEnforcerCache implements Cache<PolicyId, Entry<PolicyEnforcer>
                 "policy_enforcer_cache",
                 cacheDispatcher
         );
+    }
+
+    private static CompletableFuture<PolicyEnforcerCacheLoader.LoadedPolicyEnforcer> loadWithResolvedPolicyIds(
+            final AsyncCacheLoader<PolicyId, Entry<PolicyEnforcer>> policyEnforcerCacheLoader,
+            final PolicyId policyId,
+            final Executor executor) throws Exception {
+
+        if (policyEnforcerCacheLoader instanceof PolicyEnforcerCacheLoader loader) {
+            return loader.asyncLoadWithResolvedPolicyIds(policyId, executor);
+        }
+        // other loaders (only used in tests) don't report the policies loaded during import resolution: only the
+        // declared imports and transitiveImports of the loaded policy are registered then
+        return policyEnforcerCacheLoader.asyncLoad(policyId, executor)
+                .thenApply(entry -> new PolicyEnforcerCacheLoader.LoadedPolicyEnforcer(entry, Set.of()));
+    }
+
+    /**
+     * Registers the loaded policy as importer of all policies its enforcer depends on, replacing earlier
+     * registrations: its direct imports, the {@code transitiveImports} declared on them and all other policies
+     * loaded while resolving its imports - e.g. D for the chain A -> B -> C -> D, which A depends on via the
+     * {@code transitiveImports} declared by B.
+     * The namespace root policies applied to the policy (and the policies they import) are not registered: the root
+     * policies are cached themselves, and their invalidation invalidates their namespace dependents.
+     */
+    private void registerImportMappings(final PolicyId policyId, final Policy policy,
+            final Set<PolicyId> resolvedPolicyIds) {
+
+        deregisterImportMappings(policyId);
+        policy.getPolicyImports().stream().forEach(policyImport -> {
+            registerImportMapping(policyImport.getImportedPolicyId(), policyId);
+            policyImport.getTransitiveImports()
+                    .forEach(transitivePolicyId -> registerImportMapping(transitivePolicyId, policyId));
+        });
+        resolvedPolicyIds.stream()
+                .filter(resolvedPolicyId -> !resolvedPolicyId.equals(policyId))
+                .forEach(resolvedPolicyId -> registerImportMapping(resolvedPolicyId, policyId));
     }
 
     /**
@@ -145,7 +181,8 @@ final class PolicyEnforcerCache implements Cache<PolicyId, Entry<PolicyEnforcer>
         // Invalidate the changed policy itself
         final boolean directlyCached = delegate.invalidate(policyId);
 
-        // Invalidate all policies that explicitly import the changed policy, and for each such
+        // Invalidate all policies whose enforcer depends on the changed policy - which import it directly, via
+        // transitiveImports or in a deeper transitiveImports chain (see registerImportMappings) - and for each such
         // importer that is itself a namespace root, also invalidate its namespace dependents.
         // This covers the transitive case: imported-policy changes → root-policy (importer) is
         // invalidated → child policies in matching namespaces are also invalidated.
@@ -221,6 +258,17 @@ final class PolicyEnforcerCache implements Cache<PolicyId, Entry<PolicyEnforcer>
                 .map(invalidateFunction)
                 .reduce((a, b) -> a || b)
                 .orElse(false);
+    }
+
+    /**
+     * Returns the IDs of the cached policies registered as depending on the passed policy, for tests.
+     *
+     * @param policyId the ID of the imported policy.
+     * @return the IDs of the importing policies.
+     */
+    Set<PolicyId> getImportingPolicyIds(final PolicyId policyId) {
+        final Set<PolicyId> importingPolicyIds = policyIdToImportingMap.get(policyId);
+        return null == importingPolicyIds ? Set.of() : Set.copyOf(importingPolicyIds);
     }
 
     @Override

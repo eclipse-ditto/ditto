@@ -15,10 +15,18 @@ package org.eclipse.ditto.connectivity.service.mapping.javascript;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.assertj.core.api.Assertions;
 import org.eclipse.ditto.connectivity.api.ExternalMessage;
@@ -35,6 +43,7 @@ import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import com.sun.net.httpserver.HttpServer;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 
@@ -63,6 +72,8 @@ public final class JavaScriptMessageMapperRhinoSandboxingTest {
                 throw new Error('Java exception object is visible to the script');
             }
             """;
+
+    private static final String SECRET_LINE = "SECRET-LINE token=lab-canary-7731";
 
     private static ActorSystem actorSystem;
 
@@ -175,6 +186,91 @@ public final class JavaScriptMessageMapperRhinoSandboxingTest {
 
         Assertions.assertThatExceptionOfType(MessageMappingFailedException.class)
                 .isThrownBy(() -> mapper.map(createMessage()));
+    }
+
+    @Test
+    public void ensureRequireDoesNotReadFilesOutsideModulePaths() throws IOException {
+        final Path secretFile = createSecretFile();
+
+        assertRequireIsRejectedWithoutDisclosure(secretFile.toUri().toString());
+        assertRequireIsRejectedWithoutDisclosure(secretFile.toAbsolutePath().toString());
+    }
+
+    @Test
+    public void ensureRequireDoesNotReadFilesOutsideModulePathsViaParentSegments() throws IOException {
+        final Path secretFile = createSecretFile();
+        final String parents = "../".repeat(Path.of("").toAbsolutePath().getNameCount() + 10);
+        final String secretPath = secretFile.toAbsolutePath().toString().substring(1);
+
+        assertRequireIsRejectedWithoutDisclosure("protobuf/" + parents + secretPath);
+        assertRequireIsRejectedWithoutDisclosure("protobuf/" + parents.replace("..", "%2e%2e") + secretPath);
+    }
+
+    @Test
+    public void ensureRequireDoesNotEvaluateModuleDirectoryListing() {
+        for (final String moduleId : List.of(".", "")) {
+            Assertions.assertThatExceptionOfType(MessageMapperConfigurationFailedException.class)
+                    .as("require('%s')", moduleId)
+                    .isThrownBy(() -> createMapperForScript("require('" + moduleId + "');", false))
+                    .withMessageContaining("not found")
+                    // neither names of files in the module directory nor its absolute path are revealed
+                    .withMessageNotContaining("protobuf")
+                    .withMessageNotContaining("unpacked-test-webjars");
+        }
+    }
+
+    @Test
+    public void ensureRequireDoesNotReadFilesOutsideModulePathsInMappingFunction() throws IOException {
+        final Path secretFile = createSecretFile();
+        final MessageMapper mapper = createMapper("require('" + secretFile.toUri() + "');");
+
+        Assertions.assertThatExceptionOfType(MessageMappingFailedException.class)
+                .isThrownBy(() -> mapper.map(createMessage()))
+                .satisfies(e -> assertThat(e.getDescription().orElse("") + e.getMessage())
+                        .doesNotContain(SECRET_LINE));
+    }
+
+    @Test
+    public void ensureRequireDoesNotSendHttpRequests() throws IOException {
+        final List<String> receivedRequests = new CopyOnWriteArrayList<>();
+        final HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            receivedRequests.add(exchange.getRequestURI().toString());
+            final byte[] body = (SECRET_LINE + "\nsecond line").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            assertRequireIsRejectedWithoutDisclosure(
+                    "http://127.0.0.1:" + server.getAddress().getPort() + "/internal");
+            assertThat(receivedRequests).isEmpty();
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void ensureSourceLineOfUserScriptIsStillReported() {
+        Assertions.assertThatExceptionOfType(MessageMapperConfigurationFailedException.class)
+                .isThrownBy(() -> createMapperForScript("var x = ;", false))
+                .withMessageContaining("source:")
+                .withMessageContaining("var x = ;");
+    }
+
+    private static void assertRequireIsRejectedWithoutDisclosure(final String moduleId) {
+        Assertions.assertThatExceptionOfType(MessageMapperConfigurationFailedException.class)
+                .isThrownBy(() -> createMapperForScript("require('" + moduleId + "');", false))
+                .withMessageContaining("not found")
+                .withMessageNotContaining(SECRET_LINE);
+    }
+
+    private static Path createSecretFile() throws IOException {
+        final Path secretFile = Files.createTempFile("ditto-require-sandbox", ".js");
+        secretFile.toFile().deleteOnExit();
+        Files.writeString(secretFile, SECRET_LINE + "\nsecond line");
+        return secretFile;
     }
 
     private static MessageMapper createMapper(final String maliciousStuff) {

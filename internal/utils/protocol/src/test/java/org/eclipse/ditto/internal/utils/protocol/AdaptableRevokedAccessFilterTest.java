@@ -54,6 +54,8 @@ public final class AdaptableRevokedAccessFilterTest {
             .set("pub", "p")
             .set("secret", "s")
             .build();
+    private static final JsonObject USERS_ATTRIBUTES = JsonObject.of(
+            "{\"users\":[{\"name\":\"alice\",\"password\":\"pw-1\"},\"plain\"],\"pub\":\"p\"}");
     private static final JsonObject THING = JsonObject.newBuilder()
             .set("thingId", THING_ID.toString())
             .set("policyId", THING_ID.toString())
@@ -326,6 +328,68 @@ public final class AdaptableRevokedAccessFilterTest {
         pathToSubject.forEach((path, subject) -> paths.set(JsonFactory.newKey(path),
                 JsonFactory.newArrayBuilder().add(subjectIds.indexOf(subject.getId())).build()));
         return JsonObject.newBuilder().set("subjects", subjects.build()).set("paths", paths.build()).build();
+    }
+
+    @Test
+    public void removesRevokedFieldFromObjectsInArray() {
+        final Adaptable adaptable = thingEvent(JsonPointer.of("/attributes"), USERS_ATTRIBUTES, null,
+                headers(Map.of("attributes/users/password", GROUP_X), null));
+
+        final Adaptable filtered =
+                SubscriberFilters.filter(adaptable, context(ALICE, GROUP_X));
+
+        assertThat(payloadValue(filtered)).isEqualTo(JsonObject.of(
+                "{\"users\":[{\"name\":\"alice\"},\"plain\"],\"pub\":\"p\"}"));
+    }
+
+    @Test
+    public void removesRevokedFieldFromObjectsInArrayOfEventAtTheArray() {
+        final Adaptable adaptable = thingEvent(JsonPointer.of("/attributes/users"),
+                USERS_ATTRIBUTES.getValue("users").orElseThrow(), null,
+                headers(Map.of("attributes/users/password", GROUP_X), null));
+
+        final Adaptable filtered =
+                SubscriberFilters.filter(adaptable, context(ALICE, GROUP_X));
+
+        assertThat(filtered.getPayload().getValue())
+                .contains(JsonFactory.readFrom("[{\"name\":\"alice\"},\"plain\"]"));
+    }
+
+    @Test
+    public void removesRevokedFieldFromObjectsInArrayOfExtraFields() {
+        final JsonObject extra = JsonObject.newBuilder()
+                .set("thingId", THING_ID.toString())
+                .set("attributes", USERS_ATTRIBUTES)
+                .build();
+        final Adaptable adaptable = thingEvent(JsonPointer.of("/attributes/pub"), JsonValue.of("p"), extra,
+                headers(Map.of("attributes/users/password", GROUP_X), null));
+
+        final Adaptable filtered =
+                SubscriberFilters.filter(adaptable, context(ALICE, GROUP_X));
+
+        assertThat(filtered.getPayload().getExtra()).contains(JsonObject.of("{\"thingId\":\"" + THING_ID +
+                "\",\"attributes\":{\"users\":[{\"name\":\"alice\"},\"plain\"],\"pub\":\"p\"}}"));
+    }
+
+    @Test
+    public void filtersObjectsInArrayByPartialAccessPathBelowTheArray() {
+        final Adaptable adaptable = thingEvent(JsonPointer.of("/attributes"), USERS_ATTRIBUTES, null,
+                headers(Map.of(), Map.of("attributes/users/name", PARTIAL)));
+
+        final Adaptable filtered = SubscriberFilters.filter(adaptable, context(PARTIAL));
+
+        assertThat(payloadValue(filtered)).isEqualTo(JsonObject.of("{\"users\":[{\"name\":\"alice\"}]}"));
+    }
+
+    @Test
+    public void doesNotDeliverValueWhichIsNoObjectByPartialAccessPathBelowIt() {
+        final Adaptable adaptable = thingEvent(JsonPointer.of("/attributes"),
+                JsonObject.of("{\"config\":\"secret-config-value\",\"pub\":\"p\"}"), null,
+                headers(Map.of(), Map.of("attributes/config/pin", PARTIAL, "attributes/pub", PARTIAL)));
+
+        final Adaptable filtered = SubscriberFilters.filter(adaptable, context(PARTIAL));
+
+        assertThat(payloadValue(filtered)).isEqualTo(JsonObject.of("{\"pub\":\"p\"}"));
     }
 
     private static Adaptable thingEvent(final JsonPointer path, final JsonValue value,

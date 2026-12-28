@@ -120,8 +120,8 @@ final class ModifyPolicyImportStrategy extends AbstractPolicyCommandStrategy<Mod
     public Optional<EntityTag> previousEntityTag(final ModifyPolicyImport command,
             @Nullable final Policy previousEntity) {
         return Optional.ofNullable(previousEntity)
-                .flatMap(p -> EntityTag.fromEntity(
-                        p.getEntryFor(command.getPolicyImport().getImportedPolicyId()).orElse(null)));
+                .flatMap(p -> p.getPolicyImports().getPolicyImport(command.getPolicyImport().getImportedPolicyId()))
+                .flatMap(EntityTag::fromEntity);
     }
 
     @Override

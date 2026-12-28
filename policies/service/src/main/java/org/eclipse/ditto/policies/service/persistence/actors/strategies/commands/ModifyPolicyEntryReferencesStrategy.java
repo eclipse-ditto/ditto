@@ -91,6 +91,11 @@ final class ModifyPolicyEntryReferencesStrategy
         if (integrityError.isPresent()) {
             return integrityError.get();
         }
+        final Optional<Result<PolicyEvent<?>>> invalid = validateModifiedPolicy(policyId, label,
+                nonNullPolicy.toBuilder().setReferencesFor(label, references).build(), dittoHeaders, command);
+        if (invalid.isPresent()) {
+            return invalid.get();
+        }
 
         final PolicyEntryReferencesModified event =
                 PolicyEntryReferencesModified.of(policyId, label, references, nextRevision,

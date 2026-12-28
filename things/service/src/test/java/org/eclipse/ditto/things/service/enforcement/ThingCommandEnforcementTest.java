@@ -28,6 +28,7 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import org.apache.pekko.actor.ActorRef;
+import org.apache.pekko.actor.ActorSelection;
 import org.apache.pekko.pattern.StatusReply;
 import org.apache.pekko.testkit.javadsl.TestKit;
 import org.assertj.core.api.Assertions;
@@ -72,6 +73,7 @@ import org.eclipse.ditto.policies.model.signals.commands.modify.DeletePolicyResp
 import org.eclipse.ditto.policies.model.signals.commands.query.RetrievePolicy;
 import org.eclipse.ditto.policies.model.signals.commands.query.RetrievePolicyResponse;
 import org.eclipse.ditto.things.api.Permission;
+import org.eclipse.ditto.things.api.commands.sudo.SudoRetrieveThing;
 import org.eclipse.ditto.things.api.commands.sudo.SudoRetrieveThingResponse;
 import org.eclipse.ditto.things.model.Attributes;
 import org.eclipse.ditto.things.model.Feature;
@@ -85,9 +87,11 @@ import org.eclipse.ditto.things.model.signals.commands.exceptions.LiveChannelCon
 import org.eclipse.ditto.things.model.signals.commands.exceptions.PolicyInvalidException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingConditionFailedException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingConditionInvalidException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingConflictException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotAccessibleException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotCreatableException;
 import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingNotModifiableException;
+import org.eclipse.ditto.things.model.signals.commands.exceptions.ThingUnavailableException;
 import org.eclipse.ditto.things.model.signals.commands.modify.CreateThing;
 import org.eclipse.ditto.things.model.signals.commands.modify.CreateThingResponse;
 import org.eclipse.ditto.things.model.signals.commands.modify.MergeThing;
@@ -833,6 +837,385 @@ public final class ThingCommandEnforcementTest extends AbstractThingEnforcementT
         }};
     }
 
+    /**
+     * A CreateThing for an already existing Thing is rejected by the persistence actor (ThingConflictException).
+     * The supervisor then "rolls back" a policy created for that CreateThing. It must not delete the policy which was
+     * created for an earlier, successful CreateThing of the same Thing.
+     */
+    @Test
+    public void rejectedCreateOfExistingThingDoesNotDeletePolicyCreatedByEarlierCreate() {
+        final Thing thing = newThing().build();
+        final PolicyId implicitPolicyId = PolicyId.of(THING_ID);
+        final Policy implicitPolicy = provideDefaultImplicitPolicy(implicitPolicyId);
+        when(policyEnforcerProvider.getPolicyEnforcer(implicitPolicyId))
+                .thenReturn(CompletableFuture.completedFuture(Optional.of(PolicyEnforcer.of(implicitPolicy))));
+
+        final PolicyId otherPolicyId = PolicyId.of("other:policy");
+        final Policy otherPolicy = PoliciesModelFactory.newPolicyBuilder(otherPolicyId)
+                .setRevision(1L)
+                .forLabel("authorize-self")
+                .setSubject(GOOGLE, TestSetup.SUBJECT_ID)
+                .setGrantedPermissions(PoliciesResourceType.thingResource(JsonPointer.empty()),
+                        Permissions.newInstance(Permission.READ, Permission.WRITE))
+                .setGrantedPermissions(PoliciesResourceType.policyResource(JsonPointer.empty()),
+                        Permissions.newInstance(Permission.READ, Permission.WRITE))
+                .build();
+        when(policyEnforcerProvider.getPolicyEnforcer(otherPolicyId))
+                .thenReturn(CompletableFuture.completedFuture(Optional.of(PolicyEnforcer.of(otherPolicy))));
+
+        new TestKit(system) {{
+            // GIVEN: the Thing was successfully created with an implicitly created policy
+            supervisor.tell(CreateThing.of(thing, null, headers()), getRef());
+            policiesShardRegionProbe.expectMsgClass(CreatePolicy.class);
+            policiesShardRegionProbe.reply(CreatePolicyResponse.of(implicitPolicyId, implicitPolicy, headers()));
+            thingPersistenceActorProbe.expectMsgClass(CreateThing.class);
+            thingPersistenceActorProbe.reply(CreateThingResponse.of(thing, headers()));
+            expectMsgClass(CreateThingResponse.class);
+
+            // WHEN: another CreateThing for the same (existing) Thing references another policy
+            supervisor.tell(CreateThing.of(thing.setPolicyId(otherPolicyId), null, headers()), getRef());
+            expectAndAnswerRetrievePolicy(otherPolicyId,
+                    RetrievePolicyResponse.of(otherPolicyId, otherPolicy, headers()));
+            thingPersistenceActorProbe.expectMsgClass(CreateThing.class);
+            thingPersistenceActorProbe.reply(ThingConflictException.newBuilder(THING_ID)
+                    .dittoHeaders(headers())
+                    .build());
+
+            // THEN: the policy of the existing Thing is NOT deleted and the requester gets the conflict
+            policiesShardRegionProbe.expectNoMessage();
+            TestSetup.fishForMsgClass(this, ThingConflictException.class);
+        }};
+    }
+
+    /**
+     * The enforcer reports a policy it created for a CreateThing asynchronously, so the report can arrive late, e.g.
+     * after the supervisor's enforcement of that CreateThing timed out, while the next CreateThing is processed. If
+     * that next CreateThing fails, the policy created for the earlier CreateThing must not be rolled back.
+     */
+    @Test
+    public void failedCreateDoesNotRollBackPolicyReportedLateForAnotherCreate() {
+        final PolicyId referencedPolicyId = PolicyId.of("referenced:policy");
+        final Policy referencedPolicy = policyGrantingRequesterThingAndPolicyAccess(referencedPolicyId);
+        stubPolicyEnforcer(referencedPolicyId, referencedPolicy);
+
+        new TestKit(system) {{
+            // GIVEN: a CreateThing referencing an existing policy is processed
+            supervisor.tell(CreateThing.of(newThing().setPolicyId(referencedPolicyId).build(), null, headers()),
+                    getRef());
+            expectAndAnswerRetrievePolicy(referencedPolicyId,
+                    RetrievePolicyResponse.of(referencedPolicyId, referencedPolicy, headers()));
+            thingPersistenceActorProbe.expectMsgClass(CreateThing.class);
+
+            // AND: the enforcer reports late that it created this policy for an earlier CreateThing
+            supervisor.tell(new ThingPolicyCreated(THING_ID, referencedPolicyId,
+                    headers().toBuilder().correlationId("earlier-create-thing").build()), getRef());
+
+            // WHEN: the CreateThing fails at the persistence actor
+            thingPersistenceActorProbe.reply(ThingUnavailableException.newBuilder(THING_ID)
+                    .dittoHeaders(headers())
+                    .build());
+
+            // THEN: the referenced policy is NOT deleted and the requester gets the error
+            TestSetup.fishForMsgClass(this, ThingUnavailableException.class);
+            policiesShardRegionProbe.expectNoMessage();
+        }};
+    }
+
+    /**
+     * A CreateThing for which the enforcer created a policy fails at the persistence actor. The policy reported for
+     * this very CreateThing is rolled back.
+     */
+    @Test
+    public void failedCreateRollsBackPolicyReportedForIt() {
+        final PolicyId referencedPolicyId = PolicyId.of("referenced:policy");
+        final Policy referencedPolicy = policyGrantingRequesterThingAndPolicyAccess(referencedPolicyId);
+        stubPolicyEnforcer(referencedPolicyId, referencedPolicy);
+
+        new TestKit(system) {{
+            // GIVEN: a CreateThing is processed for which the enforcer reports a created policy
+            supervisor.tell(CreateThing.of(newThing().setPolicyId(referencedPolicyId).build(), null, headers()),
+                    getRef());
+            expectAndAnswerRetrievePolicy(referencedPolicyId,
+                    RetrievePolicyResponse.of(referencedPolicyId, referencedPolicy, headers()));
+            thingPersistenceActorProbe.expectMsgClass(CreateThing.class);
+            supervisor.tell(new ThingPolicyCreated(THING_ID, referencedPolicyId, headers()), getRef());
+
+            // WHEN: the CreateThing fails at the persistence actor
+            thingPersistenceActorProbe.reply(ThingUnavailableException.newBuilder(THING_ID)
+                    .dittoHeaders(headers())
+                    .build());
+
+            // THEN: the policy is deleted
+            final DeletePolicy deletePolicy = policiesShardRegionProbe.expectMsgClass(DeletePolicy.class);
+            assertThat((CharSequence) deletePolicy.getEntityId()).isEqualTo(referencedPolicyId);
+        }};
+    }
+
+    /**
+     * A CreateThing for an existing Thing which references a policy of the requester is rejected by the persistence
+     * actor. Subsequent commands must still be authorized against the persisted policy of the Thing and not against
+     * the policy referenced in the rejected CreateThing.
+     */
+    @Test
+    public void rejectedCreateOfExistingThingWithReferencedPolicyDoesNotChangeEnforcement() {
+        final PolicyId thingsPolicyId = PolicyId.of("owner:policy");
+        final PolicyId requestersPolicyId = PolicyId.of("requester:policy");
+        final Policy requestersPolicy = policyGrantingRequesterThingAndPolicyAccess(requestersPolicyId);
+        stubPolicyEnforcer(thingsPolicyId, policyGrantingOtherSubjectThingAccess(thingsPolicyId));
+        stubPolicyEnforcer(requestersPolicyId, requestersPolicy);
+
+        new TestKit(system) {{
+            // GIVEN: a CreateThing for the existing Thing referencing the requester's policy is rejected
+            supervisor.tell(CreateThing.of(newThing().setPolicyId(requestersPolicyId).build(), null, headers()),
+                    getRef());
+            expectAndAnswerRetrievePolicy(requestersPolicyId,
+                    RetrievePolicyResponse.of(requestersPolicyId, requestersPolicy, headers()));
+            thingPersistenceActorProbe.expectMsgClass(CreateThing.class);
+            thingPersistenceActorProbe.reply(ThingConflictException.newBuilder(THING_ID)
+                    .dittoHeaders(headers())
+                    .build());
+            TestSetup.fishForMsgClass(this, ThingConflictException.class);
+
+            // WHEN: the requester reads the Thing
+            supervisor.tell(getReadCommand(), getRef());
+
+            // THEN: the persisted policy ID is used for enforcement, which does not grant the requester access
+            expectAndAnswerSudoRetrieveThing(SudoRetrieveThingResponse.of(
+                    TestSetup.newThingWithPolicyId(thingsPolicyId), DittoHeaders.empty()));
+            TestSetup.fishForMsgClass(this, ThingNotAccessibleException.class);
+            thingPersistenceActorProbe.expectNoMessage();
+        }};
+    }
+
+    /**
+     * A CreateThing for an existing Thing with an inline policy is rejected by the persistence actor. The inline
+     * policy created for this CreateThing must be rolled back and subsequent commands must be authorized against the
+     * persisted policy of the Thing.
+     */
+    @Test
+    public void rejectedCreateOfExistingThingWithInlinePolicyRollsBackItsPolicyAndDoesNotChangeEnforcement() {
+        final PolicyId thingsPolicyId = PolicyId.of("owner:policy");
+        final PolicyId inlinePolicyId = PolicyId.of("requester:inline-policy");
+        final Policy inlinePolicy = policyGrantingRequesterThingAndPolicyAccess(inlinePolicyId);
+        stubPolicyEnforcer(thingsPolicyId, policyGrantingOtherSubjectThingAccess(thingsPolicyId));
+        stubPolicyEnforcer(inlinePolicyId, inlinePolicy);
+
+        new TestKit(system) {{
+            // GIVEN: a CreateThing for the existing Thing with an inline policy is rejected
+            supervisor.tell(CreateThing.of(newThing().setPolicyId(inlinePolicyId).build(), inlinePolicy.toJson(),
+                    headers()), getRef());
+            policiesShardRegionProbe.expectMsgClass(CreatePolicy.class);
+            policiesShardRegionProbe.reply(CreatePolicyResponse.of(inlinePolicyId, inlinePolicy, headers()));
+            thingPersistenceActorProbe.expectMsgClass(CreateThing.class);
+            thingPersistenceActorProbe.reply(ThingConflictException.newBuilder(THING_ID)
+                    .dittoHeaders(headers())
+                    .build());
+
+            // THEN: the policy created for this CreateThing is rolled back
+            final DeletePolicy deletePolicy = policiesShardRegionProbe.expectMsgClass(DeletePolicy.class);
+            assertThat((CharSequence) deletePolicy.getEntityId()).isEqualTo(inlinePolicyId);
+            policiesShardRegionProbe.reply(DeletePolicyResponse.of(inlinePolicyId, deletePolicy.getDittoHeaders()));
+            TestSetup.fishForMsgClass(this, ThingConflictException.class);
+
+            // WHEN: the requester reads the Thing
+            supervisor.tell(getReadCommand(), getRef());
+
+            // THEN: the persisted policy ID is used for enforcement, which does not grant the requester access
+            expectAndAnswerSudoRetrieveThing(SudoRetrieveThingResponse.of(
+                    TestSetup.newThingWithPolicyId(thingsPolicyId), DittoHeaders.empty()));
+            TestSetup.fishForMsgClass(this, ThingNotAccessibleException.class);
+            thingPersistenceActorProbe.expectNoMessage();
+        }};
+    }
+
+    /**
+     * A CreateThing referencing a policy which can't be retrieved fails during enforcement. Subsequent commands of the
+     * Thing's owner must still be authorized against the persisted policy of the Thing.
+     */
+    @Test
+    public void failedCreateWithInaccessiblePolicyDoesNotChangeEnforcement() {
+        final PolicyId thingsPolicyId = PolicyId.of("owner:policy");
+        final PolicyId inaccessiblePolicyId = PolicyId.of("not:accessible");
+        stubPolicyEnforcer(thingsPolicyId, policyGrantingRequesterThingAndPolicyAccess(thingsPolicyId));
+        when(policyEnforcerProvider.getPolicyEnforcer(inaccessiblePolicyId))
+                .thenReturn(CompletableFuture.completedFuture(Optional.empty()));
+
+        new TestKit(system) {{
+            // GIVEN: a CreateThing referencing a policy which can't be retrieved fails
+            supervisor.tell(CreateThing.of(newThing().setPolicyId(inaccessiblePolicyId).build(), null, headers()),
+                    getRef());
+            expectAndAnswerRetrievePolicy(inaccessiblePolicyId,
+                    PolicyNotAccessibleException.newBuilder(inaccessiblePolicyId).dittoHeaders(headers()).build());
+            TestSetup.fishForMsgClass(this, PolicyNotAccessibleException.class);
+
+            // WHEN: the owner reads the Thing
+            final ThingCommand<?> retrieveThing = getReadCommand();
+            supervisor.tell(retrieveThing, getRef());
+
+            // THEN: the persisted policy ID is used for enforcement, which grants the owner access
+            expectAndAnswerSudoRetrieveThing(SudoRetrieveThingResponse.of(
+                    TestSetup.newThingWithPolicyId(thingsPolicyId), DittoHeaders.empty()));
+            thingPersistenceActorProbe.expectMsgClass(RetrieveThing.class);
+        }};
+    }
+
+    /**
+     * A ModifyPolicyId changes which policy authorizes the Thing. When the policy ID was not cached yet, the policy ID
+     * retrieved for enforcing the ModifyPolicyId must not be cached, as it is outdated once the command is applied.
+     */
+    @Test
+    public void policyIdIsReadAgainAfterModifyPolicyIdWithEmptyCache() {
+        final PolicyId oldPolicyId = PolicyId.of("old:policy");
+        final PolicyId newPolicyId = PolicyId.of("new:policy");
+        stubPolicyEnforcer(oldPolicyId, policyGrantingRequesterThingAndPolicyAccess(oldPolicyId));
+        stubPolicyEnforcer(newPolicyId, policyGrantingOtherSubjectThingAccess(newPolicyId));
+
+        new TestKit(system) {{
+            // GIVEN: the policy ID of the Thing is modified as the first command of the Thing's actors
+            supervisor.tell(ModifyPolicyId.of(THING_ID, newPolicyId, headers()), getRef());
+            expectAndAnswerSudoRetrieveThing(SudoRetrieveThingResponse.of(
+                    TestSetup.newThingWithPolicyId(oldPolicyId), DittoHeaders.empty()));
+            thingPersistenceActorProbe.expectMsgClass(ModifyPolicyId.class);
+            thingPersistenceActorProbe.reply(ModifyPolicyIdResponse.modified(THING_ID, headers()));
+            TestSetup.fishForMsgClass(this, ModifyPolicyIdResponse.class);
+
+            // WHEN: the requester, which has no access via the new policy, reads the Thing
+            supervisor.tell(getReadCommand(), getRef());
+
+            // THEN: the policy ID is read again and the requester is authorized against the new policy and rejected
+            expectAndAnswerSudoRetrieveThing(SudoRetrieveThingResponse.of(
+                    TestSetup.newThingWithPolicyId(newPolicyId), DittoHeaders.empty()));
+            TestSetup.fishForMsgClass(this, ThingNotAccessibleException.class);
+            thingPersistenceActorProbe.expectNoMessage();
+        }};
+    }
+
+    /**
+     * While a ModifyPolicyId is processed, a signal enforced concurrently (e.g. a live response which is filtered via
+     * the enforcer, bypassing the supervisor's stash) retrieves the policy ID before the ModifyPolicyId is persisted.
+     * This outdated policy ID must not be kept in the cache.
+     */
+    @Test
+    public void policyIdRetrievedConcurrentlyToModifyPolicyIdIsNotKept() {
+        final PolicyId oldPolicyId = PolicyId.of("old:policy");
+        final PolicyId newPolicyId = PolicyId.of("new:policy");
+        stubPolicyEnforcer(oldPolicyId, policyGrantingRequesterThingAndPolicyAccess(oldPolicyId));
+        stubPolicyEnforcer(newPolicyId, policyGrantingOtherSubjectThingAccess(newPolicyId));
+
+        new TestKit(system) {{
+            final TestKit concurrentRequester = new TestKit(system);
+
+            // GIVEN: a concurrently enforced signal retrieves the policy ID, the retrieval is not answered yet
+            enforcerChild().tell(RetrieveThing.of(THING_ID, headers().toBuilder().channel("live").build()),
+                    concurrentRequester.getRef());
+            thingPersistenceActorProbe.expectMsgClass(SudoRetrieveThing.class);
+            final ActorRef concurrentRetrieval = thingPersistenceActorProbe.lastSender();
+
+            // WHEN: the policy ID of the Thing is modified
+            supervisor.tell(ModifyPolicyId.of(THING_ID, newPolicyId, headers()), getRef());
+            expectAndAnswerSudoRetrieveThing(SudoRetrieveThingResponse.of(
+                    TestSetup.newThingWithPolicyId(oldPolicyId), DittoHeaders.empty()));
+            thingPersistenceActorProbe.expectMsgClass(ModifyPolicyId.class);
+            final ActorRef modifyPolicyIdSender = thingPersistenceActorProbe.lastSender();
+
+            // AND: the concurrent retrieval is answered with the old policy ID before the ModifyPolicyId is persisted
+            concurrentRetrieval.tell(SudoRetrieveThingResponse.of(
+                    TestSetup.newThingWithPolicyId(oldPolicyId), DittoHeaders.empty()),
+                    thingPersistenceActorProbe.ref());
+            concurrentRequester.expectMsgClass(RetrieveThing.class);
+            modifyPolicyIdSender.tell(ModifyPolicyIdResponse.modified(THING_ID, headers()),
+                    thingPersistenceActorProbe.ref());
+            TestSetup.fishForMsgClass(this, ModifyPolicyIdResponse.class);
+
+            // THEN: a read of the requester, which has no access via the new policy, reads the policy ID again and
+            // is rejected
+            supervisor.tell(getReadCommand(), getRef());
+            expectAndAnswerSudoRetrieveThing(SudoRetrieveThingResponse.of(
+                    TestSetup.newThingWithPolicyId(newPolicyId), DittoHeaders.empty()));
+            TestSetup.fishForMsgClass(this, ThingNotAccessibleException.class);
+            thingPersistenceActorProbe.expectNoMessage();
+        }};
+    }
+
+    /**
+     * A deleted Thing is created again with another policy. While the CreateThing is processed, a signal enforced
+     * concurrently (e.g. a live response which is filtered via the enforcer, bypassing the supervisor's stash)
+     * retrieves the policy ID of the deleted Thing. After the CreateThing was persisted, this policy ID must not be
+     * used for enforcement.
+     */
+    @Test
+    public void policyIdRetrievedWhileCreateThingIsProcessedIsNotKept() {
+        final PolicyId deletedThingsPolicyId = PolicyId.of("deleted:policy");
+        final PolicyId newPolicyId = PolicyId.of("new:policy");
+        final Policy newPolicy = policyGrantingRequesterThingAndPolicyAccess(newPolicyId);
+        stubPolicyEnforcer(deletedThingsPolicyId, policyGrantingOtherSubjectThingAccess(deletedThingsPolicyId));
+        stubPolicyEnforcer(newPolicyId, newPolicy);
+
+        new TestKit(system) {{
+            final TestKit concurrentRequester = new TestKit(system);
+
+            // GIVEN: a CreateThing referencing an existing policy of the requester is processed
+            supervisor.tell(CreateThing.of(newThing().setPolicyId(newPolicyId).build(), null, headers()),
+                    getRef());
+            policiesShardRegionProbe.expectMsgClass(RetrievePolicy.class);
+            final ActorRef retrievePolicySender = policiesShardRegionProbe.lastSender();
+
+            // WHEN: meanwhile a concurrently enforced signal retrieves the policy ID of the deleted Thing
+            enforcerChild().tell(RetrieveThing.of(THING_ID, headers().toBuilder().channel("live").build()),
+                    concurrentRequester.getRef());
+            expectAndAnswerSudoRetrieveThing(SudoRetrieveThingResponse.of(
+                    TestSetup.newThingWithPolicyId(deletedThingsPolicyId), DittoHeaders.empty()));
+            concurrentRequester.expectMsgClass(ThingNotAccessibleException.class);
+
+            // AND: the CreateThing is persisted afterwards
+            retrievePolicySender.tell(RetrievePolicyResponse.of(newPolicyId, newPolicy, headers()),
+                    policiesShardRegionProbe.ref());
+            thingPersistenceActorProbe.expectMsgClass(CreateThing.class);
+            thingPersistenceActorProbe.reply(CreateThingResponse.of(
+                    newThing().setPolicyId(newPolicyId).build(), headers()));
+            TestSetup.fishForMsgClass(this, CreateThingResponse.class);
+
+            // THEN: a read of the requester reads the persisted policy ID again and is authorized by the new policy
+            supervisor.tell(getReadCommand(), getRef());
+            expectAndAnswerSudoRetrieveThing(SudoRetrieveThingResponse.of(
+                    TestSetup.newThingWithPolicyId(newPolicyId), DittoHeaders.empty()));
+            thingPersistenceActorProbe.expectMsgClass(RetrieveThing.class);
+        }};
+    }
+
+    private ActorSelection enforcerChild() {
+        return system.actorSelection(supervisor.path().child("en"));
+    }
+
+    private void stubPolicyEnforcer(final PolicyId policyId, final Policy policy) {
+        when(policyEnforcerProvider.getPolicyEnforcer(policyId))
+                .thenReturn(CompletableFuture.completedFuture(Optional.of(PolicyEnforcer.of(policy))));
+    }
+
+    private static Policy policyGrantingRequesterThingAndPolicyAccess(final PolicyId policyId) {
+        return PoliciesModelFactory.newPolicyBuilder(policyId)
+                .setRevision(1L)
+                .forLabel("requester")
+                .setSubject(GOOGLE, TestSetup.SUBJECT_ID)
+                .setGrantedPermissions(PoliciesResourceType.thingResource(JsonPointer.empty()),
+                        Permissions.newInstance(Permission.READ, Permission.WRITE))
+                .setGrantedPermissions(PoliciesResourceType.policyResource(JsonPointer.empty()),
+                        Permissions.newInstance(Permission.READ, Permission.WRITE))
+                .build();
+    }
+
+    private static Policy policyGrantingOtherSubjectThingAccess(final PolicyId policyId) {
+        return PoliciesModelFactory.newPolicyBuilder(policyId)
+                .setRevision(1L)
+                .forLabel("owner")
+                .setSubject(GOOGLE, "another-subject")
+                .setGrantedPermissions(PoliciesResourceType.thingResource(JsonPointer.empty()),
+                        Permissions.newInstance(Permission.READ, Permission.WRITE))
+                .setGrantedPermissions(PoliciesResourceType.policyResource(JsonPointer.empty()),
+                        Permissions.newInstance(Permission.READ, Permission.WRITE))
+                .build();
+    }
+
     @Test
     public void testParallelEnforcementTaskScheduling() {
         final Thing thing = newThing().build();
@@ -891,6 +1274,8 @@ public final class ThingCommandEnforcementTest extends AbstractThingEnforcementT
 
             expectMsgClass(CreateThingResponse.class);
 
+            // the policy ID of a CreateThing is never cached, so it is read from the persisted Thing:
+            expectAndAnswerSudoRetrieveThing(sudoRetrieveThingResponse);
             thingPersistenceActorProbe.expectMsgClass(RetrieveThing.class);
             final ActorRef retrieveThingSender = thingPersistenceActorProbe.lastSender();
             retrieveThingSender.tell(retrieveThingResponse, ActorRef.noSender());

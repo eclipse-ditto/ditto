@@ -105,11 +105,12 @@ final class CallerReadablePolicyLoader implements Function<PolicyId, CompletionS
         // merge, a caller whose READ on the source comes only via the namespace-root (e.g. a global devops
         // admin) has no READ on any entry of the source and silently loses all imported entries in the
         // resolved view.
+        // Narrowed to the namespace of the policy, as for a direct read of it.
         return memoize(sourceEnforcers, policyId, () -> loadRawPolicy(policyId)
                 .thenCompose(policyOpt -> policyOpt
                         .map(policy -> PolicyEnforcer.withResolvedImportsAndNamespacePolicies(policy,
                                         this::loadRawPolicy, namespacePoliciesConfig)
-                                .thenApply(Optional::of))
+                                .thenApply(enforcer -> Optional.of(enforcer.forNamespace(policyId.getNamespace()))))
                         .orElseGet(() -> CompletableFuture.completedFuture(Optional.empty()))));
     }
 

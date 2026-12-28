@@ -14,6 +14,7 @@ package org.eclipse.ditto.policies.service.persistence.actors.strategies.command
 
 import static org.eclipse.ditto.base.model.common.ConditionChecker.checkNotNull;
 
+import java.util.Collections;
 import java.util.Optional;
 
 import javax.annotation.Nullable;
@@ -59,6 +60,12 @@ final class DeletePolicyEntryReferencesStrategy
         final DittoHeaders dittoHeaders = command.getDittoHeaders();
 
         if (nonNullPolicy.getEntryFor(label).isPresent()) {
+            final Optional<Result<PolicyEvent<?>>> invalid = validateModifiedPolicy(policyId, label,
+                    nonNullPolicy.toBuilder().setReferencesFor(label, Collections.emptyList()).build(),
+                    dittoHeaders, command);
+            if (invalid.isPresent()) {
+                return invalid.get();
+            }
             final PolicyEntryReferencesDeleted event =
                     PolicyEntryReferencesDeleted.of(policyId, label, nextRevision,
                             getEventTimestamp(), dittoHeaders, metadata);
