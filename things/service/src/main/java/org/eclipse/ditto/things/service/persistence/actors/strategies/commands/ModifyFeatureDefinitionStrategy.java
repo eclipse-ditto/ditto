@@ -70,15 +70,17 @@ final class ModifyFeatureDefinitionStrategy extends AbstractThingModifyCommandSt
             @Nullable final Thing previousThing,
             @Nullable final Thing previewThing
     ) {
-        return wotThingModelValidator.validateFeatureDefinitionModification(
-                Optional.ofNullable(previousThing).flatMap(Thing::getDefinition).orElse(null),
+        final Thing thing = Optional.ofNullable(previousThing).orElseThrow();
+        return validateFeatureDefinitionDeletions(thing,
+                thing.setFeatureDefinition(command.getFeatureId(), command.getDefinition()).getFeatures().orElse(null),
+                command.getDittoHeaders()
+        ).thenCompose(aVoid -> wotThingModelValidator.validateFeatureDefinitionModification(
+                thing.getDefinition().orElse(null),
                 command.getDefinition(),
-                Optional.ofNullable(previousThing)
-                        .flatMap(t -> t.getFeatures().flatMap(f -> f.getFeature(command.getFeatureId())))
-                        .orElseThrow(),
+                thing.getFeatures().flatMap(f -> f.getFeature(command.getFeatureId())).orElseThrow(),
                 command.getResourcePath(),
                 command.getDittoHeaders()
-        ).thenApply(aVoid -> command);
+        )).thenApply(aVoid -> command);
     }
 
     private Optional<Feature> extractFeature(final ModifyFeatureDefinition command, final @Nullable Thing thing) {

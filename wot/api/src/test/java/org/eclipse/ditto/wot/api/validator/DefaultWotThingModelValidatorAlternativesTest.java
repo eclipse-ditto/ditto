@@ -102,7 +102,7 @@ public final class DefaultWotThingModelValidatorAlternativesTest {
 
     @BeforeClass
     public static void createValidator() {
-        underTest = DefaultWotThingModelValidator.getInstance(RESOLVER, Runnable::run, config(""));
+        underTest = new DefaultWotThingModelValidator(RESOLVER, Runnable::run, config(""));
     }
 
     @Before
@@ -156,6 +156,17 @@ public final class DefaultWotThingModelValidatorAlternativesTest {
         assertThat(error).isInstanceOf(WotThingModelPayloadValidationException.class);
         assertThat(((WotThingModelPayloadValidationException) error).toJson())
                 .isEqualTo(((WotThingModelPayloadValidationException) primaryError).toJson());
+    }
+
+    @Test
+    public void thingWithChangedDefinitionIsNotAcceptedByAnAlternative() {
+        final Thing v8Shaped = thing(attributes("a", 42), FeatureProperties.newBuilder().set("temp", 20).build())
+                .setDefinition(definition(V9));
+        underTest.updateConfig(config(section(V9, V8)));
+
+        assertSucceeds(underTest.validateThing(definition(V9), v8Shaped, JsonPointer.empty(), DITTO_HEADERS));
+        assertFailsWithPayloadValidationException(
+                underTest.validateThingWithChangedDefinition(definition(V9), v8Shaped, DITTO_HEADERS));
     }
 
     @Test

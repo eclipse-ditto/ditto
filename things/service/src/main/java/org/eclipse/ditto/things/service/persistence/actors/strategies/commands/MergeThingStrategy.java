@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import javax.annotation.Nullable;
@@ -36,6 +37,7 @@ import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.json.JsonRuntimeException;
 import org.eclipse.ditto.json.JsonValue;
 import org.eclipse.ditto.things.model.Thing;
+import org.eclipse.ditto.things.model.ThingDefinition;
 import org.eclipse.ditto.things.model.ThingId;
 import org.eclipse.ditto.things.model.ThingsModelFactory;
 import org.eclipse.ditto.things.model.signals.commands.ThingCommandSizeValidator;
@@ -90,15 +92,21 @@ final class MergeThingStrategy extends AbstractThingModifyCommandStrategy<MergeT
             @Nullable final Thing previousThing,
             @Nullable final Thing previewThing
     ) {
-        return wotThingModelValidator.validateMergeThing(
-                Optional.ofNullable(previewThing).flatMap(Thing::getDefinition)
-                        .or(() -> Optional.ofNullable(previousThing).flatMap(Thing::getDefinition))
-                        .orElse(null),
-                command,
-                Optional.ofNullable(previewThing).orElseThrow(),
-                command.getResourcePath(),
-                command.getDittoHeaders()
-        ).thenApply(aVoid -> command);
+        final Thing mergedThing = Optional.ofNullable(previewThing).orElseThrow();
+        final ThingDefinition previousDefinition =
+                Optional.ofNullable(previousThing).flatMap(Thing::getDefinition).orElse(null);
+        final DittoHeaders dittoHeaders = command.getDittoHeaders();
+        final Function<ThingDefinition, CompletionStage<Void>> validationAgainstNewModel = definition -> {
+            final CompletionStage<Void> wholeThingValidation = definition.equals(previousDefinition) ?
+                    CompletableFuture.completedStage(null) :
+                    wotThingModelValidator.validateThingDefinitionModification(definition, mergedThing, dittoHeaders);
+            return wholeThingValidation.thenCompose(aVoid -> wotThingModelValidator.validateMergeThing(
+                    definition, command, mergedThing, command.getResourcePath(), dittoHeaders));
+        };
+        return validateFeatureDefinitionDeletions(previousThing, mergedThing.getFeatures().orElse(null), dittoHeaders)
+                .thenCompose(aVoid -> validateDefinitionTransition(previousThing,
+                        mergedThing.getDefinition().orElse(null), dittoHeaders, validationAgainstNewModel))
+                .thenApply(aVoid -> command);
     }
 
     private Result<ThingEvent<?>> handleMergeExisting(final Context<ThingId> context,

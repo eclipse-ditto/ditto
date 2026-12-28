@@ -55,6 +55,12 @@ public interface ThingValidationConfig {
     boolean isForbidThingDescriptionDeletion();
 
     /**
+     * @return whether to forbid changing an existing Thing's definition other than by migrating it
+     * @since 4.0.0
+     */
+    boolean isForbidThingDefinitionChangeOutsideMigration();
+
+    /**
      * @return whether to forbid persisting attributes which are not defined as properties in the WoT model.
      */
     boolean isForbidNonModeledAttributes();
@@ -86,6 +92,8 @@ public interface ThingValidationConfig {
         ENFORCE_OUTBOX_MESSAGES("enforce.outbox-messages", true),
 
         FORBID_THING_DESCRIPTION_DELETION("forbid.thing-description-deletion", true),
+
+        FORBID_THING_DEFINITION_CHANGE_OUTSIDE_MIGRATION("forbid.thing-definition-change-outside-migration", false),
 
         FORBID_NON_MODELED_ATTRIBUTES("forbid.non-modeled-attributes", true),
 

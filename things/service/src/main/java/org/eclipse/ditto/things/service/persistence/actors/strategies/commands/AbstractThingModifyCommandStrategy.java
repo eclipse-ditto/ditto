@@ -12,9 +12,12 @@
  */
 package org.eclipse.ditto.things.service.persistence.actors.strategies.commands;
 
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
+import java.util.function.Function;
 
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
@@ -26,7 +29,12 @@ import org.eclipse.ditto.internal.utils.metrics.DittoMetrics;
 import org.eclipse.ditto.internal.utils.metrics.instruments.tag.Tag;
 import org.eclipse.ditto.internal.utils.tracing.DittoTracing;
 import org.eclipse.ditto.internal.utils.tracing.span.SpanTagKey;
+import org.eclipse.ditto.things.model.DefinitionIdentifier;
+import org.eclipse.ditto.things.model.Feature;
+import org.eclipse.ditto.things.model.FeatureDefinition;
+import org.eclipse.ditto.things.model.Features;
 import org.eclipse.ditto.things.model.Thing;
+import org.eclipse.ditto.things.model.ThingDefinition;
 import org.eclipse.ditto.things.model.signals.commands.modify.ThingModifyCommand;
 import org.eclipse.ditto.wot.integration.DittoWotIntegration;
 
@@ -113,6 +121,75 @@ abstract class AbstractThingModifyCommandStrategy<C extends ThingModifyCommand<C
                     }
                 }, wotValidationExecutor);
 
+    }
+
+    /**
+     * Validates that the Thing's definition may go from the one of {@code previousThing} to {@code newDefinition}.
+     * Ending up without a definition linking a ThingModel is validated as a deletion of the definition, otherwise
+     * {@code validationAgainstNewModel} is applied with the new definition.
+     *
+     * @param previousThing the (previous) thing state
+     * @param newDefinition the definition the Thing would have afterwards
+     * @param dittoHeaders the DittoHeaders of the command
+     * @param validationAgainstNewModel the validation to apply with a new definition linking a ThingModel
+     * @return a CompletionStage which fails with a
+     * {@link org.eclipse.ditto.wot.validation.WotThingModelPayloadValidationException} if the validation failed
+     */
+    protected CompletionStage<Void> validateDefinitionTransition(@Nullable final Thing previousThing,
+            @Nullable final ThingDefinition newDefinition,
+            final DittoHeaders dittoHeaders,
+            final Function<ThingDefinition, CompletionStage<Void>> validationAgainstNewModel
+    ) {
+        final ThingDefinition previousDefinition =
+                Optional.ofNullable(previousThing).flatMap(Thing::getDefinition).orElse(null);
+        final Optional<ThingDefinition> newModelDefinition =
+                Optional.ofNullable(newDefinition).filter(definition -> definition.getUrl().isPresent());
+        if (newModelDefinition.isEmpty()) {
+            return Optional.ofNullable(previousDefinition)
+                    .filter(definition -> definition.getUrl().isPresent())
+                    .map(definition -> wotThingModelValidator.validateThingDefinitionDeletion(definition,
+                            dittoHeaders))
+                    .orElseGet(() -> CompletableFuture.completedStage(null));
+        }
+        return wotThingModelValidator.validateThingDefinitionChange(previousDefinition, newModelDefinition.get(),
+                        dittoHeaders)
+                .thenCompose(aVoid -> validationAgainstNewModel.apply(newModelDefinition.get()));
+    }
+
+    /**
+     * Validates a deletion of the definition for each Feature of {@code previousThing} whose definition links a
+     * ThingModel and which is still contained in {@code newFeatures} without such a definition.
+     *
+     * @param previousThing the (previous) thing state
+     * @param newFeatures the Features the Thing would have afterwards
+     * @param dittoHeaders the DittoHeaders of the command
+     * @return a CompletionStage which fails with a
+     * {@link org.eclipse.ditto.wot.validation.WotThingModelPayloadValidationException} if the validation failed
+     */
+    protected CompletionStage<Void> validateFeatureDefinitionDeletions(@Nullable final Thing previousThing,
+            @Nullable final Features newFeatures,
+            final DittoHeaders dittoHeaders
+    ) {
+        final Optional<Thing> previous = Optional.ofNullable(previousThing);
+        final ThingDefinition thingDefinition = previous.flatMap(Thing::getDefinition).orElse(null);
+        return CompletableFuture.allOf(previous.flatMap(Thing::getFeatures).stream()
+                .flatMap(Features::stream)
+                .filter(previousFeature -> hasModelDefinition(previousFeature) &&
+                        Optional.ofNullable(newFeatures)
+                                .flatMap(features -> features.getFeature(previousFeature.getId()))
+                                .filter(newFeature -> !hasModelDefinition(newFeature))
+                                .isPresent())
+                .map(previousFeature -> wotThingModelValidator.validateFeatureDefinitionDeletion(thingDefinition,
+                        previousFeature.getDefinition().orElseThrow(), previousFeature.getId(), dittoHeaders))
+                .map(CompletionStage::toCompletableFuture)
+                .toArray(CompletableFuture[]::new));
+    }
+
+    private static boolean hasModelDefinition(final Feature feature) {
+        return feature.getDefinition()
+                .map(FeatureDefinition::getFirstIdentifier)
+                .flatMap(DefinitionIdentifier::getUrl)
+                .isPresent();
     }
 
     /**

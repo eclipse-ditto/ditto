@@ -38,6 +38,9 @@ final class ImmutableThingValidationForbidConfig implements ThingValidationForbi
 
     private static final JsonFieldDefinition<Boolean> THING_DESCRIPTION_DELETION =
             JsonFactory.newBooleanFieldDefinition("thing-description-deletion", FieldType.REGULAR, JsonSchemaVersion.V_2);
+    private static final JsonFieldDefinition<Boolean> THING_DEFINITION_CHANGE_OUTSIDE_MIGRATION =
+            JsonFactory.newBooleanFieldDefinition("thing-definition-change-outside-migration", FieldType.REGULAR,
+                    JsonSchemaVersion.V_2);
     private static final JsonFieldDefinition<Boolean> NON_MODELED_ATTRIBUTES =
             JsonFactory.newBooleanFieldDefinition("non-modeled-attributes", FieldType.REGULAR, JsonSchemaVersion.V_2);
     private static final JsonFieldDefinition<Boolean> NON_MODELED_INBOX_MESSAGES =
@@ -46,16 +49,19 @@ final class ImmutableThingValidationForbidConfig implements ThingValidationForbi
             JsonFactory.newBooleanFieldDefinition("non-modeled-outbox-messages", FieldType.REGULAR, JsonSchemaVersion.V_2);
 
     @Nullable private final Boolean thingDescriptionDeletion;
+    @Nullable private final Boolean thingDefinitionChangeOutsideMigration;
     @Nullable private final Boolean nonModeledAttributes;
     @Nullable private final Boolean nonModeledInboxMessages;
     @Nullable private final Boolean nonModeledOutboxMessages;
 
     private ImmutableThingValidationForbidConfig(
             @Nullable final Boolean thingDescriptionDeletion,
+            @Nullable final Boolean thingDefinitionChangeOutsideMigration,
             @Nullable final Boolean nonModeledAttributes,
             @Nullable final Boolean nonModeledInboxMessages,
             @Nullable final Boolean nonModeledOutboxMessages) {
         this.thingDescriptionDeletion = thingDescriptionDeletion;
+        this.thingDefinitionChangeOutsideMigration = thingDefinitionChangeOutsideMigration;
         this.nonModeledAttributes = nonModeledAttributes;
         this.nonModeledInboxMessages = nonModeledInboxMessages;
         this.nonModeledOutboxMessages = nonModeledOutboxMessages;
@@ -75,8 +81,19 @@ final class ImmutableThingValidationForbidConfig implements ThingValidationForbi
             @Nullable final Boolean nonModeledAttributes,
             @Nullable final Boolean nonModeledInboxMessages,
             @Nullable final Boolean nonModeledOutboxMessages) {
+        return of(thingDescriptionDeletion, null, nonModeledAttributes, nonModeledInboxMessages,
+                nonModeledOutboxMessages);
+    }
+
+    static ImmutableThingValidationForbidConfig of(
+            @Nullable final Boolean thingDescriptionDeletion,
+            @Nullable final Boolean thingDefinitionChangeOutsideMigration,
+            @Nullable final Boolean nonModeledAttributes,
+            @Nullable final Boolean nonModeledInboxMessages,
+            @Nullable final Boolean nonModeledOutboxMessages) {
         return new ImmutableThingValidationForbidConfig(
                 thingDescriptionDeletion,
+                thingDefinitionChangeOutsideMigration,
                 nonModeledAttributes,
                 nonModeledInboxMessages,
                 nonModeledOutboxMessages);
@@ -85,6 +102,11 @@ final class ImmutableThingValidationForbidConfig implements ThingValidationForbi
     @Override
     public Optional<Boolean> isThingDescriptionDeletion() {
         return Optional.ofNullable(thingDescriptionDeletion);
+    }
+
+    @Override
+    public Optional<Boolean> isThingDefinitionChangeOutsideMigration() {
+        return Optional.ofNullable(thingDefinitionChangeOutsideMigration);
     }
 
     @Override
@@ -106,6 +128,8 @@ final class ImmutableThingValidationForbidConfig implements ThingValidationForbi
     public JsonObject toJson() {
         final JsonObjectBuilder builder = JsonFactory.newObjectBuilder();
         isThingDescriptionDeletion().ifPresent(value -> builder.set(THING_DESCRIPTION_DELETION, value));
+        isThingDefinitionChangeOutsideMigration().ifPresent(value ->
+                builder.set(THING_DEFINITION_CHANGE_OUTSIDE_MIGRATION, value));
         isNonModeledAttributes().ifPresent(value -> builder.set(NON_MODELED_ATTRIBUTES, value));
         isNonModeledInboxMessages().ifPresent(value -> builder.set(NON_MODELED_INBOX_MESSAGES, value));
         isNonModeledOutboxMessages().ifPresent(value -> builder.set(NON_MODELED_OUTBOX_MESSAGES, value));
@@ -117,6 +141,8 @@ final class ImmutableThingValidationForbidConfig implements ThingValidationForbi
      * The JSON object should contain the following fields:
      * <ul>
      *     <li>{@code thingDescriptionDeletion} (optional): Whether to forbid thing description deletion</li>
+     *     <li>{@code thing-definition-change-outside-migration} (optional): Whether to forbid changing the definition
+     *     other than by migrating it</li>
      *     <li>{@code nonModeledThings} (optional): Whether to forbid non-modeled things</li>
      *     <li>{@code nonModeledAttributes} (optional): Whether to forbid non-modeled attributes</li>
      *     <li>{@code nonModeledInboxMessages} (optional): Whether to forbid non-modeled inbox messages</li>
@@ -131,6 +157,9 @@ final class ImmutableThingValidationForbidConfig implements ThingValidationForbi
         final Boolean thingDescriptionDeletion = jsonObject.getValue(THING_DESCRIPTION_DELETION)
                 .orElse(null);
 
+        final Boolean thingDefinitionChangeOutsideMigration =
+                jsonObject.getValue(THING_DEFINITION_CHANGE_OUTSIDE_MIGRATION).orElse(null);
+
         final Boolean nonModeledAttributes = jsonObject.getValue(NON_MODELED_ATTRIBUTES)
                 .orElse(null);
 
@@ -142,6 +171,7 @@ final class ImmutableThingValidationForbidConfig implements ThingValidationForbi
 
         return of(
                 thingDescriptionDeletion,
+                thingDefinitionChangeOutsideMigration,
                 nonModeledAttributes,
                 nonModeledInboxMessages,
                 nonModeledOutboxMessages
@@ -158,6 +188,7 @@ final class ImmutableThingValidationForbidConfig implements ThingValidationForbi
         }
         final ImmutableThingValidationForbidConfig that = (ImmutableThingValidationForbidConfig) o;
         return Objects.equals(thingDescriptionDeletion, that.thingDescriptionDeletion) &&
+                Objects.equals(thingDefinitionChangeOutsideMigration, that.thingDefinitionChangeOutsideMigration) &&
                 Objects.equals(nonModeledAttributes, that.nonModeledAttributes) &&
                 Objects.equals(nonModeledInboxMessages, that.nonModeledInboxMessages) &&
                 Objects.equals(nonModeledOutboxMessages, that.nonModeledOutboxMessages);
@@ -167,6 +198,7 @@ final class ImmutableThingValidationForbidConfig implements ThingValidationForbi
     public int hashCode() {
         return Objects.hash(
                 thingDescriptionDeletion,
+                thingDefinitionChangeOutsideMigration,
                 nonModeledAttributes,
                 nonModeledInboxMessages,
                 nonModeledOutboxMessages);
@@ -176,6 +208,7 @@ final class ImmutableThingValidationForbidConfig implements ThingValidationForbi
     public String toString() {
         return getClass().getSimpleName() + " [" +
                 "thingDescriptionDeletion=" + thingDescriptionDeletion +
+                ", thingDefinitionChangeOutsideMigration=" + thingDefinitionChangeOutsideMigration +
                 ", nonModeledAttributes=" + nonModeledAttributes +
                 ", nonModeledInboxMessages=" + nonModeledInboxMessages +
                 ", nonModeledOutboxMessages=" + nonModeledOutboxMessages +

@@ -36,6 +36,7 @@ final class DefaultThingValidationConfig implements ThingValidationConfig {
     private final boolean enforceInboxMessagesOutput;
     private final boolean enforceOutboxMessages;
     private final boolean forbidThingDescriptionDeletion;
+    private final boolean forbidThingDefinitionChangeOutsideMigration;
     private final boolean forbidNonModeledAttributes;
     private final boolean forbidNonModeledInboxMessages;
     private final boolean forbidNonModeledOutboxMessages;
@@ -53,6 +54,8 @@ final class DefaultThingValidationConfig implements ThingValidationConfig {
                 scopedConfig.getBoolean(ConfigValue.ENFORCE_OUTBOX_MESSAGES.getConfigPath());
         forbidThingDescriptionDeletion =
                 scopedConfig.getBoolean(ConfigValue.FORBID_THING_DESCRIPTION_DELETION.getConfigPath());
+        forbidThingDefinitionChangeOutsideMigration = scopedConfig.getBoolean(
+                ConfigValue.FORBID_THING_DEFINITION_CHANGE_OUTSIDE_MIGRATION.getConfigPath());
         forbidNonModeledAttributes =
                 scopedConfig.getBoolean(ConfigValue.FORBID_NON_MODELED_ATTRIBUTES.getConfigPath());
         forbidNonModeledInboxMessages =
@@ -104,6 +107,11 @@ final class DefaultThingValidationConfig implements ThingValidationConfig {
     }
 
     @Override
+    public boolean isForbidThingDefinitionChangeOutsideMigration() {
+        return forbidThingDefinitionChangeOutsideMigration;
+    }
+
+    @Override
     public boolean isForbidNonModeledAttributes() {
         return forbidNonModeledAttributes;
     }
@@ -129,6 +137,7 @@ final class DefaultThingValidationConfig implements ThingValidationConfig {
                 enforceInboxMessagesOutput == that.enforceInboxMessagesOutput &&
                 enforceOutboxMessages == that.enforceOutboxMessages &&
                 forbidThingDescriptionDeletion == that.forbidThingDescriptionDeletion &&
+                forbidThingDefinitionChangeOutsideMigration == that.forbidThingDefinitionChangeOutsideMigration &&
                 forbidNonModeledAttributes == that.forbidNonModeledAttributes &&
                 forbidNonModeledInboxMessages == that.forbidNonModeledInboxMessages &&
                 forbidNonModeledOutboxMessages == that.forbidNonModeledOutboxMessages;
@@ -138,7 +147,8 @@ final class DefaultThingValidationConfig implements ThingValidationConfig {
     public int hashCode() {
         return Objects.hash(enforceThingDescriptionModification, enforceAttributes, enforceInboxMessagesInput,
                 enforceInboxMessagesOutput, enforceOutboxMessages, forbidThingDescriptionDeletion,
-                forbidNonModeledAttributes, forbidNonModeledInboxMessages, forbidNonModeledOutboxMessages);
+                forbidThingDefinitionChangeOutsideMigration, forbidNonModeledAttributes, forbidNonModeledInboxMessages,
+                forbidNonModeledOutboxMessages);
     }
 
     @Override
@@ -150,6 +160,7 @@ final class DefaultThingValidationConfig implements ThingValidationConfig {
                 ", enforceInboxMessagesOutput=" + enforceInboxMessagesOutput +
                 ", enforceOutboxMessages=" + enforceOutboxMessages +
                 ", forbidThingDescriptionDeletion=" + forbidThingDescriptionDeletion +
+                ", forbidThingDefinitionChangeOutsideMigration=" + forbidThingDefinitionChangeOutsideMigration +
                 ", forbidNonModeledAttributes=" + forbidNonModeledAttributes +
                 ", forbidNonModeledInboxMessages=" + forbidNonModeledInboxMessages +
                 ", forbidNonModeledOutboxMessages=" + forbidNonModeledOutboxMessages +
