@@ -302,7 +302,8 @@ public final class ThingDefinitionChangeWotValidationTest {
 
         await(underTest.performWotValidation(command, thing(V1), migrated));
 
-        verify(validator).validateThing(eq(migrated), any(), eq(HEADERS));
+        verify(validator).validateThingWithChangedDefinition(V2, migrated, HEADERS);
+        verify(validator, never()).validateThing(any(), any(), any());
         verify(validator, never()).validateThingDefinitionChange(any(), any(), any());
     }
 

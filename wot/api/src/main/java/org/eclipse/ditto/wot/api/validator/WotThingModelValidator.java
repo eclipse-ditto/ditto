@@ -162,8 +162,8 @@ public interface WotThingModelValidator {
     );
 
     /**
-     * Validates the provided {@code thing}, whose complete content is replaced together with its definition, against
-     * its new {@code thingDefinition}.
+     * Validates the complete provided {@code thing}, whose definition is replaced or migrated, against its new
+     * {@code thingDefinition}.
      * In contrast to {@link #validateThingDefinitionModification(ThingDefinition, Thing, DittoHeaders)} this does not
      * depend on whether modifications of the definition are configured to be enforced. Alternative Thing definitions
      * are not considered.

@@ -14,6 +14,7 @@ package org.eclipse.ditto.things.service.persistence.actors.strategies.commands;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
 import javax.annotation.Nullable;
@@ -441,10 +442,11 @@ public final class MigrateThingDefinitionStrategy extends AbstractThingModifyCom
     @Override
     protected CompletionStage<MigrateThingDefinition> performWotValidation(final MigrateThingDefinition command,
             @Nullable final Thing previousThing, @Nullable final Thing previewThing) {
-        return wotThingModelValidator.validateThing(
-                Optional.ofNullable(previewThing).orElseThrow(),
-                command.getResourcePath(),
-                command.getDittoHeaders()
-        ).thenApply(aVoid -> command);
+        final Thing migratedThing = Optional.ofNullable(previewThing).orElseThrow();
+        return migratedThing.getDefinition()
+                .map(definition -> wotThingModelValidator.validateThingWithChangedDefinition(definition,
+                        migratedThing, command.getDittoHeaders()))
+                .orElseGet(() -> CompletableFuture.completedStage(null))
+                .thenApply(aVoid -> command);
     }
 }
