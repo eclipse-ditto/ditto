@@ -15,7 +15,6 @@ package org.eclipse.ditto.timeseries.model;
 import static org.eclipse.ditto.base.model.common.ConditionChecker.checkNotNull;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -48,9 +47,9 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
 
     private static final String PARENT = "..";
     private static final Pattern FEATURE_ID_PLACEHOLDER = Pattern.compile("\\{\\{\\s*feature:id\\s*}}");
-    private static final String ATTRIBUTES = "attributes";
     private static final String FEATURES = "features";
     private static final String PROPERTIES = "properties";
+    private static final int FEATURE_PROPERTIES_LEVELS = 3;
     private static final Pattern DURATION = Pattern.compile("([1-9][0-9]{0,8})([smhd])");
 
     private final Ingest ingest;
@@ -169,8 +168,8 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
         }
         throw new DittoJsonException(JsonParseException.newBuilder()
                 .message("Field <" + JsonFields.TIME.getPointer() + "> has an invalid value: <" + time + ">.")
-                .description("Expected a path to a field below \"attributes\" or \"features/<id>/properties\", " +
-                        "either from the Thing root, e.g. \"features/{{ feature:id }}/properties/status/updatedAt\", " +
+                .description("Expected a path to a property of the same feature, either from the Thing root, " +
+                        "e.g. \"features/{{ feature:id }}/properties/status/updatedAt\", " +
                         "or relative to the annotated property, e.g. \"../updatedAt\".")
                 .build());
     }
@@ -192,9 +191,8 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
     }
 
     private static boolean isTimeLocation(final List<String> segments) {
-        final int size = segments.size();
-        return ATTRIBUTES.equals(segments.get(0)) && size > 1 ||
-                FEATURES.equals(segments.get(0)) && size > 3 && PROPERTIES.equals(segments.get(2));
+        return segments.size() > FEATURE_PROPERTIES_LEVELS && FEATURES.equals(segments.get(0)) &&
+                FEATURE_ID_PLACEHOLDER.matcher(segments.get(1)).matches() && PROPERTIES.equals(segments.get(2));
     }
 
     private static List<String> segments(final String time) {
@@ -260,9 +258,9 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
         }
         final List<String> segments = segments(time);
         final int parents = parentCount(segments);
-        if (parents > annotatedPropertyPath.getLevelCount()) {
-            throw new IllegalArgumentException("The time <" + time + "> leads above the Thing from <" +
-                    annotatedPropertyPath + ">.");
+        if (parents > annotatedPropertyPath.getLevelCount() - FEATURE_PROPERTIES_LEVELS) {
+            throw new IllegalArgumentException("The time <" + time + "> leads out of the properties of the feature " +
+                    "from <" + annotatedPropertyPath + ">.");
         }
         JsonPointer path = parents == 0 ? JsonPointer.empty() : annotatedPropertyPath;
         for (int i = 0; i < parents; i++) {
@@ -271,12 +269,6 @@ final class ImmutableWotTimeseriesAnnotation implements WotTimeseriesAnnotation 
         for (final String segment : segments.subList(parents, segments.size())) {
             path = path.addLeaf(JsonKey.of(FEATURE_ID_PLACEHOLDER.matcher(segment).matches()
                     ? featureId.toString() : segment));
-        }
-        final List<String> resolved = new ArrayList<>(path.getLevelCount());
-        path.forEach(key -> resolved.add(key.toString()));
-        if (!isTimeLocation(resolved)) {
-            throw new IllegalArgumentException("The time <" + time + "> resolves to <" + path + "> from <" +
-                    annotatedPropertyPath + ">, which is not below \"attributes\" or \"features/<id>/properties\".");
         }
         return Optional.of(path);
     }

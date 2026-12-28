@@ -467,11 +467,12 @@ The Things service does not publish events for the Timeseries service. `ThingPer
 event with the Thing snapshot to `TimeseriesIngestPublisher` (one per things node), which:
 
 1. resolves the Thing's WoT model and the annotated leaves of the changed paths (`ResolvedLeafCache`,
-   `WotLeafResolver`), dropping tags that break the tag rules (`TagRules`, section 4.2);
-2. builds one `TimeseriesDataPoint` per annotated leaf, with the measurement time from the annotation's `time` field
-   (missing, invalid, in the future or older than `max-measurement-age` → event time, the Thing's `_modified`; a
-   rejected time is logged at WARN at most once per Thing, property and reason in 10 minutes), the resolved tags and
-   the requested retention;
+   `WotLeafResolver`), dropping tags that break the tag rules (`TagRules`, section 4.2) and an invalid
+   `retention`;
+2. builds one `TimeseriesDataPoint` per annotated leaf, with the measurement time from the annotation's `time` field,
+   a property of the same feature (missing, invalid, in the future or older than `max-measurement-age` → event time,
+   the Thing's `_modified`; a rejected time is logged at WARN at most once per Thing, property and reason in
+   10 minutes), the resolved tags and the requested retention;
 3. asks the Timeseries shard region with `IngestDataPoints` (5 s ask timeout) and retries an unacknowledged batch
    with backoff (`ingest-retry`, capped number of pending retries, `timeseries_ingest_dropped` on give-up).
 
@@ -479,8 +480,9 @@ On the Timeseries side, `TimeseriesIngestActor` is sharded per Thing. It applies
 remembers, plus a lookup of up to 256 windows per `occupiedRanges` call for unknown ones), resolves retentions to
 tiers, writes through the adapter's `writeBatch(points, retentions)` and replies once the write completed. A batch
 it rejects (invalid data) is acknowledged without being written. Delivery is best-effort with bounded retries: after
-`max-attempts`, or with `max-pending-retries` batches already waiting, a batch is dropped and counted in
-`timeseries_ingest_dropped`; a retry after a lost acknowledgement can store a point twice.
+`max-attempts`, with `max-pending-retries` batches already waiting, or when the things node stops, a batch is dropped
+and counted in `timeseries_ingest_dropped` with its `reason` (approximately for a stop); a retry after a lost
+acknowledgement can store a point twice.
 
 Direct writes (`ModifyTimeseriesData`, HTTP `POST /api/2/timeseries/things/{thingId}` or the Ditto Protocol) go to
 the same actor, need `WRITE`, are not sampled and keep the namespace retention.

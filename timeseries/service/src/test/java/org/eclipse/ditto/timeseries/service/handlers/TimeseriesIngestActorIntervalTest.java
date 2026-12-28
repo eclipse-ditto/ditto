@@ -541,6 +541,7 @@ public final class TimeseriesIngestActorIntervalTest {
         new TestKit(actorSystem) {{
             final ThingId thingId = newThingId();
             final StoringAdapter adapter = new StoringAdapter();
+            adapter.namespaceRetention = Duration.ofDays(365);
             final RetentionTiers tiers = RetentionTiers.of(List.of(Duration.ofDays(30), Duration.ofDays(90)),
                     Duration.ofDays(3650));
             final ActorRef ingest = actorSystem.actorOf(TimeseriesIngestActor.propsForTest(adapter,

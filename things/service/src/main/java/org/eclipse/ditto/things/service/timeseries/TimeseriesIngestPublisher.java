@@ -134,15 +134,18 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
     private static final Counter RESENT = DittoMetrics.counter("timeseries_ingest_resent");
 
     /**
-     * Kamon {@code timeseries_ingest_dropped} — incremented per batch given up after retries or failing to build, and
-     * by {@link ResolvedLeafCache} per property with an invalid annotation.
+     * Kamon {@code timeseries_ingest_dropped} — incremented per dropped batch, and by {@link ResolvedLeafCache} per
+     * property with an invalid annotation, always with a {@code reason} tag. Events whose ThingModel cannot be resolved
+     * are not counted.
      */
-    private static final Counter DROPPED_BATCHES =
-            DittoMetrics.counter("timeseries_ingest_dropped");
+    private static final Counter DROPPED_BUILD_FAILED =
+            DittoMetrics.counter("timeseries_ingest_dropped").tag("reason", "build_failed");
     private static final Counter DROPPED_RETRIES_EXHAUSTED =
             DittoMetrics.counter("timeseries_ingest_dropped").tag("reason", "retries_exhausted");
     private static final Counter DROPPED_RETRY_CAP =
             DittoMetrics.counter("timeseries_ingest_dropped").tag("reason", "retry_cap");
+    private static final Counter DROPPED_SHUTDOWN =
+            DittoMetrics.counter("timeseries_ingest_dropped").tag("reason", "shutdown");
 
     /** Kamon {@code timeseries_ingest_pending_retries} — batches of this node waiting for a retry. */
     private static final Gauge PENDING_RETRIES = DittoMetrics.gauge("timeseries_ingest_pending_retries");
@@ -175,6 +178,11 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
 
     @Override
     public void postStop() throws Exception {
+        if (!pendingRetries.isEmpty()) {
+            DROPPED_SHUTDOWN.increment(pendingRetries.size());
+            LOGGER.warn("Dropping <{}> batches of timeseries data points waiting for a retry: the publisher stops.",
+                    pendingRetries.size());
+        }
         PENDING_RETRIES.set(0L);
         super.postStop();
     }
@@ -288,7 +296,6 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
                         // receiving entity, which dedups via a bounded `recentlyApplied` ring.
                         self.tell(new RetrySend(command, attempt + 1), self);
                     } else {
-                        DROPPED_BATCHES.increment();
                         DROPPED_RETRIES_EXHAUSTED.increment();
                         LOGGER.warn("Giving up on IngestDataPoints for thing <{}> after <{}> attempts: {}",
                                 command.getEntityId(), maxAttempts, describe(failure));
@@ -303,7 +310,6 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
         final String key = retryKey(retry.command());
         if (!pendingRetries.contains(key)) {
             if (pendingRetries.size() >= ingestConfig.getRetryMaxPendingRetries()) {
-                DROPPED_BATCHES.increment();
                 DROPPED_RETRY_CAP.increment();
                 LOGGER.debug("Dropping IngestDataPoints for thing <{}>: <{}> batches already wait for a retry.",
                         retry.command().getEntityId(), pendingRetries.size());
@@ -369,7 +375,7 @@ public final class TimeseriesIngestPublisher extends AbstractActorWithTimers {
             return buildDataPoints(thingId, leaves, thing, previousThing, submodels, event, leafCache,
                     fallbackWarnings, maxMeasurementAge);
         } catch (final RuntimeException e) {
-            DROPPED_BATCHES.increment();
+            DROPPED_BUILD_FAILED.increment();
             LOGGER.warn("Dropping timeseries data points of thing <{}> for event <{}>: {}",
                     thingId, event.getType(), e.toString());
             return new Batch(List.of(), Map.of(), Map.of());

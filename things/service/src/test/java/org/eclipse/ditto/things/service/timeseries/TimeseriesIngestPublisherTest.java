@@ -37,6 +37,8 @@ import org.apache.pekko.testkit.TestProbe;
 import org.apache.pekko.testkit.javadsl.TestKit;
 import org.eclipse.ditto.base.model.exceptions.DittoInternalErrorException;
 import org.eclipse.ditto.base.model.headers.DittoHeaders;
+import org.eclipse.ditto.internal.utils.metrics.DittoMetrics;
+import org.eclipse.ditto.internal.utils.metrics.instruments.counter.Counter;
 import org.eclipse.ditto.json.JsonArray;
 import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonObject;
@@ -323,6 +325,108 @@ public final class TimeseriesIngestPublisherTest {
         assertThat(command.getRetentions())
                 .containsExactly(Map.entry(JsonPointer.of("/features/env/properties/temperature"),
                         Duration.ofDays(3650)));
+    }
+
+    @Test
+    public void invalidRetentionIsIgnoredAndThePropertyIsStillIngested() {
+        for (final JsonValue invalid : List.of(JsonValue.of("1y"), JsonValue.of(3650), JsonValue.nullLiteral())) {
+            final IngestDataPoints command = ingest(submodelWithAnnotation(JsonFactory.newObjectBuilder()
+                            .set("ingest", "6h")
+                            .set("retention", invalid)
+                            .build()),
+                    sampleEvent(JsonValue.of(21.5)), thingWithDefinition());
+
+            assertThat(command.getDataPoints()).as("retention %s", invalid).hasSize(1);
+            assertThat(command.getRetentions()).isEmpty();
+            assertThat(command.getIngestIntervals()).containsValue(Duration.ofHours(6));
+        }
+    }
+
+    @Test
+    public void invalidAnnotationIsCountedOnceWithItsReason() {
+        final long untagged = dropped(null);
+        final long before = dropped("invalid_annotation");
+        new TestKit(actorSystem) {{
+            final TestProbe shardProbe = new TestProbe(actorSystem);
+            final ActorRef publisher = actorSystem.actorOf(TimeseriesIngestPublisher.props(shardProbe.ref(),
+                    resolverWith(submodelWithHumidity(JsonObject.newBuilder().set("ingest", "ALL")
+                            .set("time", "updatedAt").build())), INGEST_CONFIG, Duration.ofSeconds(2)));
+            for (int i = 0; i < 2; i++) {
+                publisher.tell(new TimeseriesIngestPublisher.IngestRequest(temperatureAndHumidityEvent(),
+                        thingWithDefinition()), getRef());
+                final IngestDataPoints command = shardProbe.expectMsgClass(IngestDataPoints.class);
+                shardProbe.reply(IngestDataPointsResponse.of(THING_ID, command.getDittoHeaders()));
+            }
+        }};
+
+        assertThat(dropped("invalid_annotation")).isEqualTo(before + 1);
+        assertThat(dropped(null)).isEqualTo(untagged);
+    }
+
+    @Test
+    public void invalidRetentionDoesNotHideAnotherInvalidField() {
+        final IngestDataPoints command = ingest(submodelWithHumidity(JsonObject.newBuilder()
+                        .set("ingest", "ALL")
+                        .set("retention", "1y")
+                        .set("time", "updatedAt")
+                        .build()), temperatureAndHumidityEvent(), thingWithDefinition());
+
+        assertThat(command.getDataPoints()).extracting(point -> (Object) point.getPath())
+                .containsExactly(JsonPointer.of("/features/env/properties/temperature"));
+    }
+
+    @Test
+    public void retryDropsAreCountedOnceWithTheirReason() {
+        new TestKit(actorSystem) {{
+            final long untagged = dropped(null);
+            final long retryCap = dropped("retry_cap");
+            final long exhausted = dropped("retries_exhausted");
+            final TestProbe shardProbe = new TestProbe(actorSystem);
+            final ActorRef noRetries = actorSystem.actorOf(TimeseriesIngestPublisher.props(shardProbe.ref(),
+                    resolverWith(annotatedSubmodel("ALL", Map.of())),
+                    ingestConfig("ingest-retry.max-pending-retries = 0"), Duration.ofSeconds(2)));
+            final ActorRef oneAttempt = actorSystem.actorOf(TimeseriesIngestPublisher.props(shardProbe.ref(),
+                    resolverWith(annotatedSubmodel("ALL", Map.of())),
+                    ingestConfig("ingest-retry.max-attempts = 1"), Duration.ofSeconds(2)));
+
+            failFirstAttempt(noRetries, shardProbe, 1.0);
+            failFirstAttempt(oneAttempt, shardProbe, 2.0);
+
+            awaitAssert(() -> {
+                assertThat(dropped("retry_cap")).isEqualTo(retryCap + 1);
+                assertThat(dropped("retries_exhausted")).isEqualTo(exhausted + 1);
+                return null;
+            });
+            assertThat(dropped(null)).isEqualTo(untagged);
+        }};
+    }
+
+    @Test
+    public void batchesWaitingForARetryAreCountedWhenThePublisherStops() {
+        new TestKit(actorSystem) {{
+            final long before = dropped("shutdown");
+            final TestProbe shardProbe = new TestProbe(actorSystem);
+            final ActorRef publisher = actorSystem.actorOf(TimeseriesIngestPublisher.props(shardProbe.ref(),
+                    resolverWith(annotatedSubmodel("ALL", Map.of())),
+                    ingestConfig("ingest-retry { backoff = 1m, max-backoff = 1m }"), Duration.ofSeconds(2)));
+            failFirstAttempt(publisher, shardProbe, 1.0);
+            failFirstAttempt(publisher, shardProbe, 2.0);
+            awaitAssert(() -> {
+                assertThat(DittoMetrics.gauge("timeseries_ingest_pending_retries").get()).isEqualTo(2L);
+                return null;
+            });
+
+            watch(publisher);
+            actorSystem.stop(publisher);
+            expectTerminated(publisher);
+
+            assertThat(dropped("shutdown")).isEqualTo(before + 2);
+        }};
+    }
+
+    private static long dropped(@Nullable final String reason) {
+        final Counter counter = DittoMetrics.counter("timeseries_ingest_dropped");
+        return (reason == null ? counter : counter.tag("reason", reason)).getCount();
     }
 
     @Test
@@ -834,7 +938,9 @@ public final class TimeseriesIngestPublisherTest {
     @Test
     public void invalidTimeAnnotationSkipsOnlyItsProperty() {
         for (final String time : List.of("{{ thing-json:features/env/properties/updatedAt }}", "updatedAt",
-                "../../../../../updatedAt", "../../definition", "../../../../thingId")) {
+                "../../../../../updatedAt", "../../definition", "../../../../thingId", "attributes/measuredAt",
+                "../../../../attributes/measuredAt", "features/other/properties/updatedAt",
+                "../../../other/properties/updatedAt", "../../../feature/properties/updatedAt")) {
             assertThat(ingestWithInvalidHumidityTime(time).getDataPoints()).as(time)
                     .extracting(point -> (Object) point.getPath())
                     .containsExactly(JsonPointer.of("/features/env/properties/temperature"));
@@ -842,6 +948,11 @@ public final class TimeseriesIngestPublisherTest {
     }
 
     private static IngestDataPoints ingestWithInvalidHumidityTime(final String time) {
+        return ingest(submodelWithHumidity(JsonObject.newBuilder().set("ingest", "ALL").set("time", time).build()),
+                temperatureAndHumidityEvent(), thingWithDefinition());
+    }
+
+    private static ThingModel submodelWithHumidity(final JsonObject humidityAnnotation) {
         final JsonObject properties = JsonFactory.newObjectBuilder()
                 .set(PROPERTY_NAME, JsonFactory.newObjectBuilder()
                         .set("type", "number")
@@ -849,22 +960,20 @@ public final class TimeseriesIngestPublisherTest {
                         .build())
                 .set("humidity", JsonFactory.newObjectBuilder()
                         .set("type", "number")
-                        .set("ditto:timeseries", JsonObject.newBuilder()
-                                .set("ingest", "ALL")
-                                .set("time", time)
-                                .build())
+                        .set("ditto:timeseries", humidityAnnotation)
                         .build())
                 .build();
-        final ThingModel submodel = ThingModel.fromJson(JsonObject.newBuilder()
+        return ThingModel.fromJson(JsonObject.newBuilder()
                 .set("@context", DITTO_CONTEXT)
                 .set("@type", "tm:ThingModel")
                 .set("properties", properties)
                 .build());
-        final ThingMerged event = ThingMerged.of(THING_ID, JsonPointer.of("/features/env/properties"),
+    }
+
+    private static ThingMerged temperatureAndHumidityEvent() {
+        return ThingMerged.of(THING_ID, JsonPointer.of("/features/env/properties"),
                 JsonObject.newBuilder().set(PROPERTY_NAME, 21.5).set("humidity", 40).build(), 1L, EVENT_TIME,
                 DittoHeaders.empty(), null);
-
-        return ingest(submodel, event, thingWithDefinition());
     }
 
     @Test
@@ -965,7 +1074,7 @@ public final class TimeseriesIngestPublisherTest {
     public void timeIsReadFromEveryPathFormNamingTheSameField() {
         for (final String time : List.of("../updatedAt", "../../status/updatedAt",
                 "features/{{ feature:id }}/properties/status/updatedAt",
-                "/features/{{feature:id}}/properties/status/updatedAt", "features/env/properties/status/updatedAt")) {
+                "/features/{{feature:id}}/properties/status/updatedAt")) {
             final IngestDataPoints command =
                     ingest(timedSubmodel(time), mergeStatus(status(55.0, "2025-12-31T23:00:00Z")));
 
@@ -1022,21 +1131,6 @@ public final class TimeseriesIngestPublisherTest {
                 DittoHeaders.empty(), null);
 
         final IngestDataPoints command = ingest(categorisedAnnotatedSubmodel("../updatedAt"), event, thing);
-
-        assertThat(command.getDataPoints().get(0).getTimestamp()).isEqualTo(Instant.parse("2025-12-31T23:00:00Z"));
-    }
-
-    @Test
-    public void timeIsReadFromAnAttributeWrittenByTheSameEvent() {
-        final Thing thing = ThingsModelFactory.newThingBuilder(
-                        thingWithStatus(JsonFactory.newObjectBuilder().set("temperature", 55.0).build()))
-                .setAttribute(JsonPointer.of("measuredAt"), JsonValue.of("2025-12-31T23:00:00Z"))
-                .build();
-        final ThingMerged event =
-                ThingMerged.of(THING_ID, JsonPointer.empty(), thing.toJson(), 1L, EVENT_TIME, DittoHeaders.empty(),
-                        null);
-
-        final IngestDataPoints command = ingest(timedSubmodel("attributes/measuredAt"), event, thing);
 
         assertThat(command.getDataPoints().get(0).getTimestamp()).isEqualTo(Instant.parse("2025-12-31T23:00:00Z"));
     }

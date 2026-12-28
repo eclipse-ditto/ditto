@@ -112,7 +112,8 @@ public interface WotTimeseriesAnnotation extends Jsonifiable<JsonObject> {
      * @throws NullPointerException if {@code jsonObject} is {@code null}.
      * @throws org.eclipse.ditto.json.JsonMissingFieldException if {@code ingest} is missing.
      * @throws org.eclipse.ditto.json.JsonParseException if {@code ingest} is neither {@code ALL}, {@code NONE} nor an
-     * interval such as {@code 6h}, a tag value is not a JSON string, or {@code time} is no valid path.
+     * interval such as {@code 6h}, a tag value is not a JSON string, {@code retention} is no duration such as
+     * {@code 3650d}, or {@code time} is no valid path.
      */
     static WotTimeseriesAnnotation fromJson(final JsonObject jsonObject) {
         return ImmutableWotTimeseriesAnnotation.fromJson(jsonObject);
@@ -174,7 +175,7 @@ public interface WotTimeseriesAnnotation extends Jsonifiable<JsonObject> {
 
     /**
      * @return the declared path of the field holding the measurement time of the data points; empty when they take
-     * the time of the event. The field lies below {@code attributes} or {@code features/<id>/properties}. The path
+     * the time of the event. The field is a property of the same feature as the annotated property. The path
      * is either from the Thing root, where a segment {@code {{ feature:id }}} stands for the feature holding the
      * value, e.g. {@code features/{{ feature:id }}/properties/status/updatedAt}, or relative to the annotated
      * property, starting with {@code ../}, e.g. {@code ../updatedAt} for a sibling of the annotated property.
@@ -189,8 +190,7 @@ public interface WotTimeseriesAnnotation extends Jsonifiable<JsonObject> {
      * {@code /features/env/properties/status/temperature}, which a relative time is resolved against.
      * @return the path of the field holding the measurement time from the Thing root; empty without a declared time.
      * @throws NullPointerException if any argument is {@code null}.
-     * @throws IllegalArgumentException if a relative time leads above the Thing root or to a field not below
-     * {@code attributes} or {@code features/<id>/properties}.
+     * @throws IllegalArgumentException if a relative time leads out of the properties of the feature.
      */
     Optional<JsonPointer> resolveTimePath(CharSequence featureId, JsonPointer annotatedPropertyPath);
 

@@ -25,6 +25,7 @@ import java.util.Map;
 
 import org.eclipse.ditto.json.JsonFactory;
 import org.eclipse.ditto.json.JsonObject;
+import org.eclipse.ditto.json.JsonParseException;
 import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.json.JsonValue;
 import org.junit.Test;
@@ -182,6 +183,17 @@ public final class ImmutableTimeseriesDataSeriesTest {
         assertInvalid(() -> parse("{\"path\": \"" + PATH + "\", \"data\": [{\"t\": \"" + T1 + "\"}]}"));
         assertInvalid(() -> parse("{\"path\": \"" + PATH + "\", \"data\": [{\"t\": \"" + T1 + "\", \"v\": null}]}"));
         assertInvalid(() -> parse("{\"path\": \"" + PATH + "\", \"data\": [{\"t\": \"" + T1 + "\", \"v\": [1]}]}"));
+    }
+
+    @Test
+    public void numberThatDoesNotFitInADoubleIsNoReadableJson() {
+        for (final String number : new String[]{"1e400", "-1e400"}) {
+            assertThatExceptionOfType(JsonParseException.class).isThrownBy(() -> parse("{\"path\": \"" + PATH +
+                    "\", \"data\": [{\"t\": \"" + T1 + "\", \"v\": " + number + "}]}"));
+            assertThatExceptionOfType(JsonParseException.class).isThrownBy(() -> parse("{\"path\": \"" + PATH +
+                    "\", \"tags\": {\"attributes/a\": " + number + "}, \"data\": [{\"t\": \"" + T1 +
+                    "\", \"v\": 1}]}"));
+        }
     }
 
     @Test

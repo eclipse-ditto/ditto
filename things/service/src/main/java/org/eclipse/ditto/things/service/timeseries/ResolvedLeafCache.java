@@ -33,16 +33,18 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 
 /**
  * Caches the {@code ditto:timeseries} annotation resolved for a property path of a submodel. A path whose
- * annotation cannot be parsed is cached as not ingested and counted in {@code timeseries_ingest_dropped}, and a tag
- * breaking {@link TagRules} is left out and counted in {@code timeseries_ingest_tags_skipped}, so an invalid model
- * fails once per model version instead of on every event.
+ * annotation cannot be parsed is cached as not ingested and counted in {@code timeseries_ingest_dropped}, a tag
+ * breaking {@link TagRules} is left out and counted in {@code timeseries_ingest_tags_skipped}, and an invalid
+ * {@code retention} is ignored with a warning, so an invalid model is reported once per model version instead of on
+ * every event.
  */
 @ThreadSafe
 final class ResolvedLeafCache {
 
     private static final ThreadSafeDittoLogger LOGGER = DittoLoggerFactory.getThreadSafeLogger(ResolvedLeafCache.class);
 
-    private static final Counter DROPPED = DittoMetrics.counter("timeseries_ingest_dropped");
+    private static final Counter DROPPED =
+            DittoMetrics.counter("timeseries_ingest_dropped").tag("reason", "invalid_annotation");
 
     private final Cache<LeafKey, CachedLeaf> cache;
 
@@ -71,7 +73,11 @@ final class ResolvedLeafCache {
             final JsonPointer path) {
 
         try {
-            return WotLeafResolver.resolveLeaf(submodelTm, path).map(leaf -> withRecordableTags(submodel, path, leaf));
+            final Optional<ResolvedLeaf> resolved = WotLeafResolver.resolveLeaf(submodelTm, path);
+            resolved.map(ResolvedLeaf::invalidRetention).ifPresent(retention ->
+                    LOGGER.warn("Ignoring the invalid retention <{}> of property <{}> of model <{}>: its data points " +
+                            "keep the retention of their namespace", retention, path, submodel));
+            return resolved.map(leaf -> withRecordableTags(submodel, path, leaf));
         } catch (final RuntimeException e) {
             DROPPED.increment();
             LOGGER.warn("Not ingesting property <{}> of model <{}>: invalid ditto:timeseries annotation: {}",
@@ -92,7 +98,8 @@ final class ResolvedLeafCache {
                 }));
         return recordable.size() == leaf.tags().size()
                 ? leaf
-                : new ResolvedLeaf(leaf.annotation(), leaf.annotatedProperty(), leaf.unit(), recordable);
+                : new ResolvedLeaf(leaf.annotation(), leaf.annotatedProperty(), leaf.unit(), recordable,
+                        leaf.invalidRetention());
     }
 
     private record LeafKey(IRI submodel, JsonPointer path) {}

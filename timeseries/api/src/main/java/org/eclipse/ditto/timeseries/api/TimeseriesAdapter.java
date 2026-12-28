@@ -320,7 +320,8 @@ public interface TimeseriesAdapter extends DittoExtensionPoint {
 
     /**
      * Returns how long the data points of a namespace are kept. A point older than that is removed shortly after it
-     * is written, so the write API refuses it instead of acknowledging data that is about to disappear.
+     * is written, so the write API refuses it instead of acknowledging data that is about to disappear. An adapter that
+     * supports per-property retention must report it: empty counts as unlimited when a requested retention is capped.
      *
      * @param namespace the Thing namespace.
      * @return the retention, or empty when points of the namespace do not expire or the adapter does not report it.

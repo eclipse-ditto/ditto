@@ -107,6 +107,15 @@ public final class RetentionTiersTest {
     }
 
     @Test
+    public void aCappedRequestIsNeverKeptShorterThanTheNamespace() {
+        assertThat(TIERS.resolve(days(5000), days(7300))).as("request between maximum and namespace").isEmpty();
+        assertThat(TIERS.resolve(days(5000), days(5000))).isEmpty();
+        assertThat(TIERS.resolve(days(5000), days(3650))).isEmpty();
+        assertThat(TIERS.resolve(days(5000), days(3649))).contains(days(3650));
+        assertThat(TIERS.resolve(days(36500), null)).as("unlimited namespace").isEmpty();
+    }
+
+    @Test
     public void formatUsesTheLargestWholeUnit() {
         assertThat(RetentionTiers.format(days(3650))).isEqualTo("3650d");
         assertThat(RetentionTiers.format(Duration.ofHours(36))).isEqualTo("36h");

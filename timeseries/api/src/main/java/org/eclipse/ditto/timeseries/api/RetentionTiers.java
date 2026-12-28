@@ -145,21 +145,20 @@ public final class RetentionTiers {
     /**
      * @param requested the retention a property requests.
      * @param namespaceRetention the retention of the property's namespace, {@code null} for unlimited.
-     * @return the retention to keep the property's points for, or empty to keep them as long as the namespace, which
-     * is the case whenever the namespace retention lies between the request and its tier: a request longer than the
-     * namespace retention never ends up shorter than it, even when capped, and a shorter one never longer than it.
+     * @return the retention to keep the property's points for, or empty to keep them as long as the namespace: when
+     * the namespace retention lies between the request and its tier, so rounding up never outlasts the namespace, or
+     * when the request is capped and the namespace keeps its points at least as long as the maximum.
      */
     public Optional<Duration> resolve(final Duration requested, @Nullable final Duration namespaceRetention) {
         final Duration resolved = resolve(requested);
-        if (namespaceRetention != null) {
-            final boolean requestedFirst = requested.compareTo(resolved) <= 0;
-            final Duration lower = requestedFirst ? requested : resolved;
-            final Duration upper = requestedFirst ? resolved : requested;
-            if (lower.compareTo(namespaceRetention) <= 0 && namespaceRetention.compareTo(upper) <= 0) {
-                return Optional.empty();
-            }
+        final boolean keepNamespaceRetention;
+        if (isCapped(requested)) {
+            keepNamespaceRetention = namespaceRetention == null || namespaceRetention.compareTo(max) >= 0;
+        } else {
+            keepNamespaceRetention = namespaceRetention != null && requested.compareTo(namespaceRetention) <= 0 &&
+                    namespaceRetention.compareTo(resolved) <= 0;
         }
-        return Optional.of(resolved);
+        return keepNamespaceRetention ? Optional.empty() : Optional.of(resolved);
     }
 
     /**

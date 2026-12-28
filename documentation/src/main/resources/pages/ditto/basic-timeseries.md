@@ -102,7 +102,7 @@ A data point carries the time of the event that changed the property: the timest
 ```
 
 {%raw%}
-`time` names a field below `attributes` or `features/<id>/properties` in one of two forms:
+`time` names a property of the same feature in one of two forms:
 
 - **Relative to the annotated property**, starting with `../`: each `../` goes up one level, like in a file system. For `temperature` above, `../updatedAt` is its sibling `status/updatedAt`, and `../../meta/measuredAt` would be `meta/measuredAt` in the same feature.
 - **From the Thing root**, like the paths of [tags](#tags). A segment `{{ feature:id }}` stands for the feature holding the value: `features/{{ feature:id }}/properties/status/updatedAt` names the same field as `../updatedAt` above.
@@ -121,9 +121,9 @@ Both forms keep a ThingModel working under whatever name a Thing mounts it as a 
 }
 ```
 
-A `time` in another form, or one leading to no field below `attributes` or `features/<id>/properties`, makes the annotation invalid, so its property is not ingested and `timeseries_ingest_dropped` is incremented. The field holds a date-time with seconds and a `Z` or `±HH:MM` offset, such as `2026-01-01T10:00:00+01:00`; dates without a time and epoch numbers are not read.
+A `time` in another form, or one leading out of the properties of the feature, such as to `attributes` or another feature, makes the annotation invalid, so its property is not ingested and `timeseries_ingest_dropped` is incremented with the `reason` `invalid_annotation`. The field holds a date-time with seconds and a `Z` or `±HH:MM` offset, such as `2026-01-01T10:00:00+01:00`; dates without a time and epoch numbers are not read.
 
-The value and its time must be written by the same event, e.g. one merge of the object holding both. A time in `attributes` is written together with a feature value only by a merge or replace of the whole Thing; with a merge into the feature, the point takes the event time. For a Thing holding `{"temperature": 21.5, "updatedAt": "2026-11-22T08:00:00Z"}` under `status`, an event at 09:00 merging into `status`:
+The value and its time must be written by the same event, e.g. one merge of the object holding both. For a Thing holding `{"temperature": 21.5, "updatedAt": "2026-11-22T08:00:00Z"}` under `status`, an event at 09:00 merging into `status`:
 
 | Event writes | Data point | `reason` |
 |---|---|---|
@@ -145,6 +145,8 @@ Every point taking the event time instead of its declared time increments the `t
 
 Whenever no `time` is declared, or the declared one cannot be used, the point takes the event time. Every Thing change the things service persists has a timestamp; an event without one would take the time it is processed.
 
+The declared time becomes the `t` of the data points, so everyone who may read the series learns it, even without `READ` on the `time` field itself.
+
 Declare the annotation on the value itself, not on the object holding the value and its time: an annotation applies to every value below it, so the time would be recorded as a series of its own.
 
 ### Delivery
@@ -160,7 +162,21 @@ The retry is configured under `ditto.things.timeseries.ingest-retry` of the thin
 | `max-backoff` | `30s` | `THINGS_TIMESERIES_INGEST_RETRY_MAX_BACKOFF` | Upper bound of a single delay, at most `1h`. |
 | `max-pending-retries` | `20000` | `THINGS_TIMESERIES_INGEST_RETRY_MAX_PENDING_RETRIES` | Batches allowed to wait for a retry at once per things instance. |
 
-`timeseries_ingest_pending_retries` shows how many batches wait for a retry. A batch dropped after its last attempt, or because `max-pending-retries` batches already wait, increments `timeseries_ingest_dropped`, tagged with the `reason` `retries_exhausted` or `retry_cap`. Raise `max-pending-retries` when the things service ingests more batches per second than it can hold for a restart of the storage; each waiting batch holds a few kilobytes of heap.
+`timeseries_ingest_pending_retries` shows how many batches wait for a retry. Drops are counted in `timeseries_ingest_dropped`, tagged with their `reason`:
+
+| `reason` | Counted | Meaning |
+|---|---|---|
+| `retries_exhausted` | per batch | The last attempt failed. |
+| `retry_cap` | per batch | `max-pending-retries` batches already wait. |
+| `shutdown` | per batch | The things service stopped while the batch waited for a retry. |
+| `build_failed` | per batch | The data points of an event could not be built. |
+| `invalid_annotation` | per property and model version | The annotation is invalid, so the property is not ingested. |
+
+Waiting batches are held in memory only, so restarting the things service while the storage is down loses them. The number lost is also logged as a warning, because the instance may be gone before its metrics are collected again. It is approximate: a batch being sent at that moment may be missed, or counted although it is stored.
+
+An event whose ThingModel cannot be loaded records nothing and is not counted, because without the model it is unknown whether the Thing opted in.
+
+Raise `max-pending-retries` when the things service ingests more batches per second than it can hold for a restart of the storage; each waiting batch holds a few kilobytes of heap.
 
 When the timeseries service restarts or scales down, or a Thing's entity is passivated, the entity waits for its writes in progress before it stops, for at most `ditto.timeseries.shutdown-timeout` (default `12s`, environment variable `TIMESERIES_SHUTDOWN_TIMEOUT`). A write still running after that, or one that takes longer than the things service waits for its acknowledgement (5 seconds), is retried by the things service and may be recorded twice.
 
@@ -330,7 +346,7 @@ retention-tiers = [ 30d, 90d, 365d, 730d, 1825d, 3650d ]
 max-property-retention = 3650d
 ```
 
-A requested retention is rounded up to the next tier, or to `max-property-retention` when it is longer than every tier, so a point is kept at least as long as asked: `45d` is kept for `90d`, `3650d` for `3650d`. A retention longer than `max-property-retention` is capped at it and counted in `timeseries_ingest_retention_capped` (per point sent to storage, so a retried write counts again); a capped retention never ends up shorter than the namespace retention, so when the cap falls below the namespace retention it keeps that instead. A property may ask for less than its namespace: `20d` in a `90d` namespace is kept for `30d`. A shorter retention whose tier would be longer than the namespace keeps the namespace retention. A property without `retention` keeps the retention of its namespace. Changing the annotation affects new points only. Direct writes keep the retention of their namespace. Without tiers, `retention` is ignored.
+A requested retention is rounded up to the next tier, or to `max-property-retention` when it is longer than every tier, so a point is kept at least as long as asked: `45d` is kept for `90d`, `3650d` for `3650d`. A retention longer than `max-property-retention` is capped at it and counted in `timeseries_ingest_retention_capped` (per point sent to storage, so a retried write counts again); a capped retention never ends up shorter than the namespace retention, so when the namespace keeps its points at least as long as `max-property-retention`, or without limit, the property keeps the namespace retention instead. A property may ask for less than its namespace: `20d` in a `90d` namespace is kept for `30d`. A shorter retention whose tier would be longer than the namespace keeps the namespace retention. A property without `retention` keeps the retention of its namespace. Changing the annotation affects new points only. Direct writes keep the retention of their namespace. Without tiers, `retention` is ignored. An invalid `retention`, such as `"1y"` or a number, is ignored with a warning in the log of the things service: the property is still ingested and keeps the retention of its namespace.
 
 Whether a backend honours the tiers depends on its adapter. The MongoDB adapter does; with an adapter that does not, the service logs a warning at startup and every point keeps the retention of its namespace.
 

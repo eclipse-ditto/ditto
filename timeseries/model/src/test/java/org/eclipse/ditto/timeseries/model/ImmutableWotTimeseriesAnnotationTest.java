@@ -282,8 +282,6 @@ public final class ImmutableWotTimeseriesAnnotationTest {
                 .contains(JsonPointer.of("/features/env/properties/status/updatedAt"));
         assertThat(timeOf("../../meta/measuredAt").resolveTimePath("env", TEMPERATURE))
                 .contains(JsonPointer.of("/features/env/properties/meta/measuredAt"));
-        assertThat(timeOf("../../../../../attributes/measuredAt").resolveTimePath("env", TEMPERATURE))
-                .contains(JsonPointer.of("/attributes/measuredAt"));
     }
 
     @Test
@@ -294,14 +292,13 @@ public final class ImmutableWotTimeseriesAnnotationTest {
                     .as(time)
                     .contains(JsonPointer.of("/features/heating-2/properties/status/updatedAt"));
         }
-        assertThat(timeOf("attributes/measuredAt").resolveTimePath("env", TEMPERATURE))
-                .contains(JsonPointer.of("/attributes/measuredAt"));
     }
 
     @Test
-    public void resolvingRelativeTimeToNoAttributeOrFeaturePropertyFails() {
+    public void resolvingRelativeTimeOutsideThePropertiesOfTheFeatureFails() {
         for (final String time : new String[] {"../../../../../../updatedAt", "../../../../../thingId",
-                "../../../definition", "../../../../env/properties"}) {
+                "../../../definition", "../../../../env/properties",
+                "../../../../other/properties/updatedAt", "../../../../../attributes/measuredAt"}) {
             assertThatExceptionOfType(IllegalArgumentException.class)
                     .as(time)
                     .isThrownBy(() -> timeOf(time).resolveTimePath("env", TEMPERATURE));
@@ -323,6 +320,8 @@ public final class ImmutableWotTimeseriesAnnotationTest {
                 JsonValue.of("status/updatedAt"),
                 JsonValue.of("thingId"),
                 JsonValue.of("attributes"),
+                JsonValue.of("attributes/measuredAt"),
+                JsonValue.of("features/env/properties/status/updatedAt"),
                 JsonValue.of("features/env"),
                 JsonValue.of("features/env/definition"),
                 JsonValue.of("features/{{ feature:id }}/properties"),

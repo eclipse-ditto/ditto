@@ -17,6 +17,8 @@ import java.util.Optional;
 
 import javax.annotation.Nullable;
 
+import org.eclipse.ditto.base.model.exceptions.DittoJsonException;
+import org.eclipse.ditto.json.JsonObject;
 import org.eclipse.ditto.json.JsonPointer;
 import org.eclipse.ditto.json.JsonValue;
 import org.eclipse.ditto.timeseries.model.Ingest;
@@ -55,9 +57,9 @@ final class WotLeafResolver {
      * ancestor along the path (the deepest, most specific one wins). The reported unit is the
      * leaf schema's own {@code unit}, when declared.
      *
-     * @throws org.eclipse.ditto.base.model.exceptions.DittoJsonException if an annotation along the path is invalid.
-     * @throws IllegalArgumentException if the annotation's {@code time} resolves to no field below
-     * {@code attributes} or {@code features/<id>/properties}.
+     * @throws DittoJsonException if an annotation along the path is invalid,
+     * other than by its {@code retention}, which is then left out and reported in the result.
+     * @throws IllegalArgumentException if the annotation's {@code time} leads out of the properties of the feature.
      */
     static Optional<ResolvedLeaf> resolveLeaf(final ThingModel submodelTm,
             final JsonPointer propertyPath) {
@@ -75,8 +77,7 @@ final class WotLeafResolver {
             return Optional.empty();
         }
         SingleDataSchema schema = matched.schema();
-        WotTimeseriesAnnotation found =
-                WotTimeseriesAnnotation.findInProperty(schema.toJson(), timeseriesKey).orElse(null);
+        ParsedAnnotation found = findAnnotation(schema.toJson(), timeseriesKey);
         JsonPointer remaining = matched.remaining();
         int annotatedLevels = propertyPath.getLevelCount() - remaining.getLevelCount();
         while (!remaining.isEmpty()) {
@@ -88,24 +89,40 @@ final class WotLeafResolver {
                 break;
             }
             schema = nested;
-            final WotTimeseriesAnnotation deeper =
-                    WotTimeseriesAnnotation.findInProperty(schema.toJson(), timeseriesKey).orElse(null);
+            final ParsedAnnotation deeper = findAnnotation(schema.toJson(), timeseriesKey);
             if (deeper != null) {
                 found = deeper;
                 annotatedLevels = propertyPath.getLevelCount() - remaining.getLevelCount() + 1;
             }
             remaining = remaining.nextLevel();
         }
-        if (found == null || found.getIngest() != Ingest.ALL) {
+        if (found == null || found.annotation().getIngest() != Ingest.ALL) {
             return Optional.empty();
         }
         JsonPointer annotatedProperty = propertyPath;
         for (int level = annotatedLevels; level < propertyPath.getLevelCount(); level++) {
             annotatedProperty = annotatedProperty.cutLeaf();
         }
-        found.resolveTimePath("feature", ANY_FEATURE_PROPERTIES.append(annotatedProperty));
+        found.annotation().resolveTimePath("feature", ANY_FEATURE_PROPERTIES.append(annotatedProperty));
         final String unit = (schema == null) ? null : schema.getUnit().orElse(null);
-        return Optional.of(new ResolvedLeaf(found, annotatedProperty, unit, found.getTags()));
+        return Optional.of(new ResolvedLeaf(found.annotation(), annotatedProperty, unit,
+                found.annotation().getTags(), found.invalidRetention()));
+    }
+
+    @Nullable
+    private static ParsedAnnotation findAnnotation(final JsonObject schema, final String timeseriesKey) {
+        try {
+            return WotTimeseriesAnnotation.findInProperty(schema, timeseriesKey)
+                    .map(annotation -> new ParsedAnnotation(annotation, null))
+                    .orElse(null);
+        } catch (final DittoJsonException e) {
+            final JsonPointer retentionPath =
+                    JsonPointer.of(timeseriesKey).append(WotTimeseriesAnnotation.JsonFields.RETENTION.getPointer());
+            final JsonValue retention = schema.getValue(retentionPath).orElseThrow(() -> e);
+            return WotTimeseriesAnnotation.findInProperty(schema.remove(retentionPath), timeseriesKey)
+                    .map(annotation -> new ParsedAnnotation(annotation, retention))
+                    .orElse(null);
+        }
     }
 
     @Nullable
@@ -155,9 +172,12 @@ final class WotLeafResolver {
     /**
      * @param annotatedProperty the path of the property carrying the annotation within the feature's properties.
      * @param tags the declared tags to record.
+     * @param invalidRetention the declared retention when it is invalid and therefore ignored.
      */
     record ResolvedLeaf(WotTimeseriesAnnotation annotation, JsonPointer annotatedProperty, @Nullable String unit,
-            Map<String, String> tags) {}
+            Map<String, String> tags, @Nullable JsonValue invalidRetention) {}
+
+    private record ParsedAnnotation(WotTimeseriesAnnotation annotation, @Nullable JsonValue invalidRetention) {}
 
     private record MatchedProperty(SingleDataSchema schema, JsonPointer remaining) {}
 }
