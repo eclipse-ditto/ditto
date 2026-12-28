@@ -1,0 +1,69 @@
+# Copyright (c) 2026 Contributors to the Eclipse Foundation
+#
+# See the NOTICE file(s) distributed with this work for additional
+# information regarding copyright ownership.
+#
+# This program and the accompanying materials are made available under the
+# terms of the Eclipse Public License 2.0 which is available at
+# http://www.eclipse.org/legal/epl-2.0
+#
+# SPDX-License-Identifier: EPL-2.0
+type: array
+description: One entry per property path, each carrying its data points.
+items:
+  type: object
+  required:
+    - path
+    - data
+  properties:
+    path:
+      type: string
+      description: JSON pointer of the property, relative to the Thing root.
+      example: /features/readout/properties/actual
+    unit:
+      type: string
+      description: Unit stored with every point of this entry.
+      example: m3
+    tags:
+      type: object
+      description: |-
+        Tags stored with every point of this entry. A key is the Thing path of the field it records, a
+        leading `/` is dropped, and it needs `WRITE` on that field; a value is a string, number or boolean.
+      additionalProperties:
+        oneOf:
+          - type: string
+          - type: number
+          - type: boolean
+      example:
+        attributes/location: room-1
+    revision:
+      type: integer
+      format: int64
+      minimum: 0
+      description: Revision stored with every point of this entry; `0` when omitted.
+    data:
+      type: array
+      items:
+        type: object
+        required:
+          - t
+          - v
+        properties:
+          t:
+            type: string
+            format: date-time
+            description: ISO-8601 instant of the data point, from 1970 to one minute in the future and within the namespace's retention.
+          v:
+            description: Value of the data point; a number, string or boolean.
+            oneOf:
+              - type: number
+              - type: string
+              - type: boolean
+example:
+  - path: /features/readout/properties/actual
+    unit: m3
+    data:
+      - t: '2026-10-31T23:59:59Z'
+        v: 12.5
+      - t: '2026-11-30T23:59:59Z'
+        v: 14.0

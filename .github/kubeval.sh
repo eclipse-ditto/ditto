@@ -34,3 +34,6 @@ helm dependency build "${CHART_DIR}"
 
 echo "kubeval(idating) ${CHART_DIR} chart..."
 helm template "${CHART_DIR}" | kubeval --strict --ignore-missing-schemas --kubernetes-version "${KUBERNETES_VERSION#v}" --schema-location "${SCHEMA_LOCATION}"
+
+echo "kubeval(idating) ${CHART_DIR} chart with timeseries enabled..."
+helm template "${CHART_DIR}" --set timeseries.enabled=true --set-json timeseries.replicaCount=2 | kubeval --strict --ignore-missing-schemas --kubernetes-version "${KUBERNETES_VERSION#v}" --schema-location "${SCHEMA_LOCATION}"
