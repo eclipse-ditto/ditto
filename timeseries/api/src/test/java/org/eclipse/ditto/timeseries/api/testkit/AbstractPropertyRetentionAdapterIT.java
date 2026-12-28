@@ -115,6 +115,9 @@ public abstract class AbstractPropertyRetentionAdapterIT {
 
         final long deadline = System.nanoTime() + expiryTimeout().toNanos();
         while ((count(SHORT) > 0 || count(DEFAULT) > 1) && System.nanoTime() < deadline) {
+            if (adapter.getExpiryInterval().isPresent()) {
+                adapter.deleteExpired().toCompletableFuture().get(30, TimeUnit.SECONDS);
+            }
             TimeUnit.SECONDS.sleep(2);
         }
 
