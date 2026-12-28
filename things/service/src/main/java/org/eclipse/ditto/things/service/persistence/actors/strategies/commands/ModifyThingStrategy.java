@@ -92,7 +92,7 @@ final class ModifyThingStrategy extends AbstractThingModifyCommandStrategy<Modif
                         definition -> definition.equals(previousDefinition) ?
                                 wotThingModelValidator.validateThing(definition, newThing,
                                         command.getResourcePath(), dittoHeaders) :
-                                wotThingModelValidator.validateThingDefinitionModification(definition, newThing,
+                                wotThingModelValidator.validateThingWithChangedDefinition(definition, newThing,
                                         dittoHeaders)
                 ))
                 .thenApply(aVoid -> command);

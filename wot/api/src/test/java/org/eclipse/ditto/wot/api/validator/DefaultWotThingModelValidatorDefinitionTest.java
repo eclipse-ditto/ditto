@@ -167,6 +167,19 @@ public final class DefaultWotThingModelValidatorDefinitionTest {
     }
 
     @Test
+    public void dynamicConfigurationIsMatchedAgainstTheNewDefinitionForAThingWithoutOne() {
+        final WotThingModelValidator underTest = validator(forbidChange(false) + "\n" +
+                "dynamic-configuration = [{\n" +
+                "  validation-context.thing-definition-patterns =\n" +
+                "    [\"^https://models\\\\.example\\\\.org/lamp-.*$\"]\n" +
+                "  config-overrides." + forbidChange(true) + "\n" +
+                "}]");
+
+        assertRejected(underTest.validateThingDefinitionChange(null, V2, HEADERS));
+        assertRejected(underTest.validateThingDefinitionChange(ThingsModelFactory.nullDefinition(), V2, HEADERS));
+    }
+
+    @Test
     public void dynamicConfigurationCanSwitchAForbiddenChangeToLogOnly() {
         final WotThingModelValidator underTest = validator(forbidChange(true) + "\n" +
                 "dynamic-configuration = [{\n" +
@@ -193,6 +206,35 @@ public final class DefaultWotThingModelValidatorDefinitionTest {
                 validator("thing.enforce.thing-description-modification = false");
 
         assertAccepted(underTest.validateThingDefinitionModification(V2, lamp(null).setDefinition(V2), HEADERS));
+    }
+
+    @Test
+    public void thingWithChangedDefinitionIsValidatedEvenWhenDefinitionModificationIsNotEnforced() {
+        final WotThingModelValidator underTest =
+                validator("thing.enforce.thing-description-modification = false");
+
+        assertAccepted(underTest.validateThingWithChangedDefinition(V2, lamp(true).setDefinition(V2), HEADERS));
+        assertRejected(underTest.validateThingWithChangedDefinition(V2, lamp(null).setDefinition(V2), HEADERS));
+    }
+
+    @Test
+    public void invalidThingWithChangedDefinitionOnlyLogsInLogWarningMode() {
+        final WotThingModelValidator underTest = validator("log-warning-instead-of-failing-api-calls = true");
+
+        assertAccepted(underTest.validateThingWithChangedDefinition(V2, lamp(null).setDefinition(V2), HEADERS));
+    }
+
+    @Test
+    public void thingWithChangedDefinitionIsNotValidatedWhenDisabledViaDynamicConfiguration() {
+        final WotThingModelValidator underTest = validator("dynamic-configuration = [{\n" +
+                "  validation-context.ditto-headers-patterns = [{ ditto-originator = \"^pre:admin$\" }]\n" +
+                "  config-overrides.enabled = false\n" +
+                "}]");
+        final Thing invalid = lamp(null).setDefinition(V2);
+
+        assertRejected(underTest.validateThingWithChangedDefinition(V2, invalid, HEADERS));
+        assertAccepted(underTest.validateThingWithChangedDefinition(V2, invalid,
+                DittoHeaders.newBuilder().putHeader("ditto-originator", "pre:admin").build()));
     }
 
     @Test

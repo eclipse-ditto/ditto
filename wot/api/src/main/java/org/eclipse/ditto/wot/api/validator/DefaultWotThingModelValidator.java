@@ -269,15 +269,37 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
                 .filter(validationConfig -> validationConfig.isEnabled() &&
                         validationConfig.getThingValidationConfig().isEnforceThingDescriptionModification()
                 )
-                .map(validationConfig -> fetchResolveAndValidateWith(thingDefinition, dittoHeaders, thingModel ->
-                        doValidateThing(thingDefinition, thingModel, thing, context, validationConfig)
-                                .handleAsync(
-                                        applyLogingErrorOnlyStrategy(validationConfig, context,
-                                                "validateThingDefinitionModification"),
-                                        executor
-                                )
-                ))
+                .map(validationConfig -> validateAgainstNewDefinition(thingDefinition, thing, context,
+                        validationConfig, "validateThingDefinitionModification"))
                 .orElseGet(DefaultWotThingModelValidator::success);
+    }
+
+    @Override
+    public CompletionStage<Void> validateThingWithChangedDefinition(final ThingDefinition thingDefinition,
+            final Thing thing,
+            final DittoHeaders dittoHeaders
+    ) {
+        final ValidationContext context = buildValidationContext(dittoHeaders, thingDefinition);
+        return provideValidationConfigIfWotValidationEnabled(context)
+                .filter(TmValidationConfig::isEnabled)
+                .map(validationConfig -> validateAgainstNewDefinition(thingDefinition, thing, context,
+                        validationConfig, "validateThingWithChangedDefinition"))
+                .orElseGet(DefaultWotThingModelValidator::success);
+    }
+
+    private CompletionStage<Void> validateAgainstNewDefinition(final ThingDefinition newDefinition,
+            final Thing thing,
+            final ValidationContext context,
+            final TmValidationConfig validationConfig,
+            final String loggingHintSource
+    ) {
+        return fetchResolveAndValidateWith(newDefinition, context.dittoHeaders(), thingModel ->
+                doValidateThing(newDefinition, thingModel, thing, context, validationConfig)
+                        .handleAsync(
+                                applyLogingErrorOnlyStrategy(validationConfig, context, loggingHintSource),
+                                executor
+                        )
+        );
     }
 
     @Override
@@ -306,7 +328,9 @@ public final class DefaultWotThingModelValidator implements WotThingModelValidat
             return success();
         }
         final ValidationContext context = buildValidationContext(dittoHeaders,
-                Optional.ofNullable(previousDefinition).orElse(newDefinition));
+                Optional.ofNullable(previousDefinition)
+                        .filter(definition -> !definition.toJson().isNull())
+                        .orElse(newDefinition));
         return provideValidationConfigIfWotValidationEnabled(context)
                 .filter(validationConfig -> validationConfig.isEnabled() &&
                         validationConfig.getThingValidationConfig().isForbidThingDefinitionChangeOutsideMigration()

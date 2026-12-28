@@ -88,6 +88,7 @@ public final class ThingDefinitionChangeWotValidationTest {
         when(validator.validateThing(any(), any(), any())).thenReturn(success());
         when(validator.validateMergeThing(any(), any(), any(), any(), any())).thenReturn(success());
         when(validator.validateThingDefinitionModification(any(), any(), any())).thenReturn(success());
+        when(validator.validateThingWithChangedDefinition(any(), any(), any())).thenReturn(success());
         when(validator.validateThingDefinitionDeletion(any(), any())).thenReturn(success());
         when(validator.validateThingDefinitionChange(any(), any(), any())).thenReturn(success());
         when(validator.validateFeatures(any(), any(), any(), any())).thenReturn(success());
@@ -173,7 +174,7 @@ public final class ThingDefinitionChangeWotValidationTest {
         await(underTest.performWotValidation(ModifyThing.of(THING_ID, newThing, null, HEADERS), thing(V1), null));
 
         verify(validator).validateThingDefinitionChange(V1, V2, HEADERS);
-        verify(validator).validateThingDefinitionModification(V2, newThing, HEADERS);
+        verify(validator).validateThingWithChangedDefinition(V2, newThing, HEADERS);
         verify(validator, never()).validateThing(any(), any(), any(), any());
     }
 
@@ -186,7 +187,7 @@ public final class ThingDefinitionChangeWotValidationTest {
 
         verify(validator).validateThingDefinitionChange(V1, V1, HEADERS);
         verify(validator).validateThing(eq(V1), eq(newThing), any(), eq(HEADERS));
-        verify(validator, never()).validateThingDefinitionModification(any(), any(), any());
+        verify(validator, never()).validateThingWithChangedDefinition(any(), any(), any());
     }
 
     @Test
@@ -231,7 +232,7 @@ public final class ThingDefinitionChangeWotValidationTest {
         assertRejected(underTest.performWotValidation(ModifyThing.of(THING_ID, thing(V2), null, HEADERS),
                 thing(V1), null));
         verify(validator, never()).validateThing(any(), any(), any(), any());
-        verify(validator, never()).validateThingDefinitionModification(any(), any(), any());
+        verify(validator, never()).validateThingWithChangedDefinition(any(), any(), any());
     }
 
     @Test

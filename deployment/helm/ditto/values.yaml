@@ -1354,6 +1354,7 @@ things:
           # enforce holds all configuration relating to enforcing the model
           enforce:
             # thing-description-modification whether to enforce/validate a thing whenever its description is modified
+            #  when disabled, content written together with the new definition is still validated against the new model
             thing-description-modification: true
             # attributes whether to enforce/validate attributes of a thing following the defined WoT properties
             attributes: true

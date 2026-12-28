@@ -162,6 +162,25 @@ public interface WotThingModelValidator {
     );
 
     /**
+     * Validates the provided {@code thing}, whose complete content is replaced together with its definition, against
+     * its new {@code thingDefinition}.
+     * In contrast to {@link #validateThingDefinitionModification(ThingDefinition, Thing, DittoHeaders)} this does not
+     * depend on whether modifications of the definition are configured to be enforced. Alternative Thing definitions
+     * are not considered.
+     *
+     * @param thingDefinition the new ThingDefinition to retrieve the WoT TM from to validate against
+     * @param thing the Thing to validate
+     * @param dittoHeaders the DittoHeaders to use in order to build a potential exception
+     * @return a CompletionStage finished successfully with {@code null} or finished exceptionally in case of a
+     * validation error - exceptionally finished with a {@link org.eclipse.ditto.wot.validation.WotThingModelPayloadValidationException}
+     * @since 4.0.0
+     */
+    CompletionStage<Void> validateThingWithChangedDefinition(ThingDefinition thingDefinition,
+            Thing thing,
+            DittoHeaders dittoHeaders
+    );
+
+    /**
      * Validates if the deletion of the Thing's {@code thingDefinition} is allowed to do.
      * Does so by just checking the configuration.
      *
