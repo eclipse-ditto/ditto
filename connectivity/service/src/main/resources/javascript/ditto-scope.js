@@ -133,11 +133,38 @@ let Ditto = (function () {
     return dcodeIO.ByteBuffer.wrap(new Uint8Array(arrayBuffer));
   }
 
+  const TEXT_OR_JSON_PATTERNS = [
+    /^text\/.*$/,
+    /^application\/((vnd\.)?.+\+)?(javascript|ecmascript)$/,
+    /^application\/((vnd\.)?.+\+)?json$/
+  ];
+
+  /**
+   * Checks if a message payload with the passed content type is passed as-is (text or JSON) instead of base64-encoded.
+   *
+   * @param {string} [contentType] the content type to check
+   * @returns {boolean} true if the payload is passed as-is, false if it is base64-encoded
+   */
+  function isTextOrJsonContentType(contentType) {
+    if (!contentType) {
+      return false;
+    }
+
+    const clearedContentType = contentType.split(';')[0].toLowerCase();
+
+    if (clearedContentType === "application/merge-patch+json") {
+      return false;
+    }
+
+    return TEXT_OR_JSON_PATTERNS.some((re) => re.test(clearedContentType));
+  }
+
   return {
     buildDittoProtocolMsg: buildDittoProtocolMsg,
     buildExternalMsg: buildExternalMsg,
     arrayBufferToString: arrayBufferToString,
     stringToArrayBuffer: stringToArrayBuffer,
-    asByteBuffer: asByteBuffer
+    asByteBuffer: asByteBuffer,
+    isTextOrJsonContentType: isTextOrJsonContentType,
   }
 })();

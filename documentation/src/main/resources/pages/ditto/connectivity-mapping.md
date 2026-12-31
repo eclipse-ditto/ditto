@@ -586,9 +586,28 @@ function stringToArrayBuffer(string) {
 // Transforms an ArrayBuffer to a ByteBuffer (requires bytebuffer.js).
 function asByteBuffer(arrayBuffer) {
 
-  let byteBuffer = new ArrayBuffer(arrayBuffer.byteLength);
-  new Uint8Array(byteBuffer).set(new Uint8Array(arrayBuffer));
-  return dcodeIO.ByteBuffer.wrap(byteBuffer);
+  return dcodeIO.ByteBuffer.wrap(new Uint8Array(arrayBuffer));
+}
+
+const TEXT_OR_JSON_PATTERNS = [
+  /^text\/.*$/,
+  /^application\/((vnd\.)?.+\+)?(javascript|ecmascript)$/,
+  /^application\/((vnd\.)?.+\+)?json$/
+];
+
+// Checks if a message payload with this content type is passed as-is (text or JSON) instead of base64-encoded.
+function isTextOrJsonContentType(contentType) {
+  if (!contentType) {
+    return false;
+  }
+
+  const clearedContentType = contentType.split(';')[0].toLowerCase();
+
+  if (clearedContentType === "application/merge-patch+json") {
+    return false;
+  }
+
+  return TEXT_OR_JSON_PATTERNS.some((re) => re.test(clearedContentType));
 }
 ```
 
@@ -712,6 +731,28 @@ function mapFromDittoProtocolMsgWrapper(dittoProtocolMsg) {
   let extra = dittoProtocolMsg.extra;
 
   return mapFromDittoProtocolMsg(namespace, name, group, channel, criterion, action, path, dittoHeaders, value, status, extra);
+}
+```
+
+#### Payload of live messages
+
+For live messages, `value` holds text and JSON payloads as-is and all other payloads base64-encoded,
+depending on `dittoHeaders['content-type']`. Check which one with `Ditto.isTextOrJsonContentType`
+(requires `"loadBytebufferJS": "true"` for the decoding below):
+
+```javascript
+function mapFromDittoProtocolMsg(namespace, name, group, channel,
+    criterion, action, path, dittoHeaders, value, status, extra) {
+  if (criterion !== 'messages') {
+    return null; // only live messages are mapped by this example
+  }
+  const contentType = dittoHeaders['content-type'];
+  if (Ditto.isTextOrJsonContentType(contentType)) {
+    const textPayload = typeof value === 'string' ? value : JSON.stringify(value);
+    return Ditto.buildExternalMsg(dittoHeaders, textPayload, null, contentType);
+  }
+  const bytePayload = dcodeIO.ByteBuffer.fromBase64(value).toArrayBuffer();
+  return Ditto.buildExternalMsg(dittoHeaders, null, bytePayload, contentType);
 }
 ```
 
