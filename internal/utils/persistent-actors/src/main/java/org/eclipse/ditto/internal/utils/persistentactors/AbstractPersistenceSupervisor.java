@@ -22,6 +22,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import javax.annotation.Nullable;
 
@@ -257,48 +258,65 @@ public abstract class AbstractPersistenceSupervisor<E extends EntityId, S extend
 
         final Optional<Instant> fromHistoricalTimestamp = subscribeForPersistedEvents.getFromHistoricalTimestamp();
         final Optional<Instant> toHistoricalTimestamp = subscribeForPersistedEvents.getToHistoricalTimestamp();
-        final Source<Long, NotUsed> startRevisionSource = fromHistoricalTimestamp
-                .map(fromTs -> mongoReadJournal.getLastSnapshotSequenceNumberBeforeTimestamp(persistenceId, fromTs)
-                        .mergePrioritized(
-                                Source.single(subscribeForPersistedEvents.getFromHistoricalRevision()),
-                                2,
-                                1,
-                                false
-                        )
-                )
-                .orElseGet(() -> Source.single(subscribeForPersistedEvents.getFromHistoricalRevision()));
 
         final ActorRef sender = getSender();
+        final ActorRef self = getSelf();
+        final ActorSystem system = getContext().getSystem();
         askEnforcerChild(subscribeForPersistedEvents)
                 .whenCompleteAsync((enforcedStreamPersistedEvents, throwable) -> {
                     if (enforcedStreamPersistedEvents instanceof DittoRuntimeException dre) {
                         log.withCorrelationId(subscribeForPersistedEvents)
                                 .info("Got DittoRuntimeException handling SubscribeForPersistedEvents: " +
                                                 "<{}: {}>", dre.getClass().getSimpleName(), dre.getMessage());
-                        sender.tell(dre, getSelf());
+                        sender.tell(dre, self);
                     } else if (null != enforcedStreamPersistedEvents) {
+                        final Predicate<Event<?>> persistedEventFilter;
+                        try {
+                            persistedEventFilter = createPersistedEventFilter(subscribeForPersistedEvents);
+                        } catch (final DittoRuntimeException dre) {
+                            log.withCorrelationId(subscribeForPersistedEvents)
+                                    .info("Got DittoRuntimeException creating persisted-event filter: " +
+                                                    "<{}: {}>", dre.getClass().getSimpleName(), dre.getMessage());
+                            sender.tell(dre, self);
+                            return;
+                        }
+                        final Source<Long, NotUsed> startRevisionSource = fromHistoricalTimestamp
+                                .map(fromTs -> mongoReadJournal.getLastSnapshotSequenceNumberBeforeTimestamp(
+                                                persistenceId, fromTs)
+                                        .mergePrioritized(
+                                                Source.single(subscribeForPersistedEvents
+                                                        .getFromHistoricalRevision()),
+                                                2,
+                                                1,
+                                                false
+                                        )
+                                )
+                                .orElseGet(() ->
+                                        Source.single(subscribeForPersistedEvents.getFromHistoricalRevision()));
                         final var sourceRef = startRevisionSource
-                                .flatMapConcat(startRevision -> mongoReadJournal.currentEventsByPersistenceId(
-                                        persistenceId,
-                                        startRevision,
-                                        subscribeForPersistedEvents.getToHistoricalRevision()
-                                ))
+                                .flatMapConcat(startRevision ->
+                                        mongoReadJournal.currentEventsByPersistenceId(
+                                                persistenceId,
+                                                startRevision,
+                                                subscribeForPersistedEvents.getToHistoricalRevision()
+                                        ))
                                 .map(eventEnvelope ->
                                         mapJournalEntryToEvent(
-                                                (SubscribeForPersistedEvents) enforcedStreamPersistedEvents, eventEnvelope))
+                                                (SubscribeForPersistedEvents) enforcedStreamPersistedEvents,
+                                                eventEnvelope))
                                 .filter(event ->
                                         fromHistoricalTimestamp.flatMap(instant ->
                                                 event.getTimestamp().map(eventTs -> eventTs.isAfter(instant))
                                         ).orElse(true)
                                 )
-                                .filter(event -> applyPersistedEventFilter(event, subscribeForPersistedEvents))
+                                .filter(persistedEventFilter::test)
                                 .takeWhile(event ->
                                         toHistoricalTimestamp.flatMap(instant ->
                                                 event.getTimestamp().map(eventTs -> eventTs.isBefore(instant))
                                         ).orElse(true)
                                 )
-                                .runWith(StreamRefs.sourceRef(), getContext().getSystem());
-                        sender.tell(sourceRef, getSelf());
+                                .runWith(StreamRefs.sourceRef(), system);
+                        sender.tell(sourceRef, self);
                     } else if (null != throwable) {
                         log.withCorrelationId(subscribeForPersistedEvents)
                                 .warning(throwable, "Got throwable: <{}: {}>", throwable.getClass().getSimpleName(),
@@ -308,13 +326,12 @@ public abstract class AbstractPersistenceSupervisor<E extends EntityId, S extend
     }
 
     /**
-     * Applies filtering on the passed {@code event} subscribed to via the passed {@code subscribe} message.
+     * Creates the filter to apply to events subscribed to via the passed {@code subscribe} message.
      *
-     * @param event the event which should be checked for being filtered out
      * @param subscribe the subscribe message containing an RQL "filter" for applying filtering
-     * @return whether the event passes the filter
+     * @return the predicate to apply to each persisted event
      */
-    protected abstract boolean applyPersistedEventFilter(Event<?> event, SubscribeForPersistedEvents subscribe);
+    protected abstract Predicate<Event<?>> createPersistedEventFilter(SubscribeForPersistedEvents subscribe);
 
     private Event<?> mapJournalEntryToEvent(final SubscribeForPersistedEvents enforcedSubscribeForPersistedEvents,
             final EventEnvelope eventEnvelope) {

@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import javax.annotation.Nullable;
 
@@ -145,8 +146,8 @@ public final class PolicySupervisorActor extends AbstractPersistenceSupervisor<P
     }
 
     @Override
-    protected boolean applyPersistedEventFilter(final Event<?> event, final SubscribeForPersistedEvents subscribe) {
-        return true;
+    protected Predicate<Event<?>> createPersistedEventFilter(final SubscribeForPersistedEvents subscribe) {
+        return event -> true;
     }
 
     @Override

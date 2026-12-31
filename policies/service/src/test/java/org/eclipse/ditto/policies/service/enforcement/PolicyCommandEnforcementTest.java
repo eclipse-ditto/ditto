@@ -27,6 +27,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 
 import javax.annotation.Nullable;
 
@@ -1187,8 +1188,8 @@ public final class PolicyCommandEnforcementTest {
         }
 
         @Override
-        protected boolean applyPersistedEventFilter(final Event<?> event, final SubscribeForPersistedEvents subscribe) {
-            return true;
+        protected Predicate<Event<?>> createPersistedEventFilter(final SubscribeForPersistedEvents subscribe) {
+            return event -> true;
         }
 
         @Override
