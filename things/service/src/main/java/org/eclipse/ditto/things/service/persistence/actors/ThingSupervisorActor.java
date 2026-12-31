@@ -21,6 +21,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 import javax.annotation.Nullable;
 
@@ -525,27 +526,30 @@ public final class ThingSupervisorActor extends AbstractPersistenceSupervisor<Th
     }
 
     @Override
-    protected boolean applyPersistedEventFilter(final Event<?> event, final SubscribeForPersistedEvents subscribe) {
-
+    protected Predicate<Event<?>> createPersistedEventFilter(final SubscribeForPersistedEvents subscribe) {
         if (subscribe.getFilter().isEmpty()) {
-            return true;
-        } else if (event instanceof ThingEvent<?> thingEvent) {
+            return event -> true;
+        }
+
+        final Criteria criteria = subscribe.getFilter()
+                .map(filter -> parseCriteria(filter, subscribe.getDittoHeaders()))
+                .orElseThrow();
+        final Predicate<Thing> thingPredicate = ThingPredicateVisitor.apply(criteria);
+        return event -> {
             try {
-                final Criteria criteria = subscribe.getFilter()
-                        .map(f -> parseCriteria(f, subscribe.getDittoHeaders()))
-                        .orElse(null);
-                final Thing thing = ThingEventToThingConverter.thingEventToThing(thingEvent)
-                        .orElseGet(() -> Thing.newBuilder().build());
-                return ThingPredicateVisitor.apply(criteria).test(thing);
+                if (event instanceof ThingEvent<?> thingEvent) {
+                    final Thing thing = ThingEventToThingConverter.thingEventToThing(thingEvent)
+                            .orElseGet(() -> Thing.newBuilder().build());
+                    return thingPredicate.test(thing);
+                }
+                return false;
             } catch (final DittoRuntimeException e) {
-                log.info("Got 'DittoRuntimeException' when parsing 'filter' during " +
+                log.info("Got 'DittoRuntimeException' when applying 'filter' during " +
                                 "'SubscribeForPersistedEvents' processing: {}: <{}>", e.getClass().getSimpleName(),
                         e.getMessage());
                 return false;
             }
-        } else {
-            return false;
-        }
+        };
     }
 
     private static Criteria parseCriteria(final String filter, final DittoHeaders dittoHeaders) {

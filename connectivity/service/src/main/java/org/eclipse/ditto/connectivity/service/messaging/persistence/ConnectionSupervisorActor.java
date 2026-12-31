@@ -21,6 +21,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 import javax.annotation.Nullable;
 import jakarta.jms.JMSRuntimeException;
@@ -165,8 +166,8 @@ public final class ConnectionSupervisorActor
     }
 
     @Override
-    protected boolean applyPersistedEventFilter(final Event<?> event, final SubscribeForPersistedEvents subscribe) {
-        return true;
+    protected Predicate<Event<?>> createPersistedEventFilter(final SubscribeForPersistedEvents subscribe) {
+        return event -> true;
     }
 
     @Override
